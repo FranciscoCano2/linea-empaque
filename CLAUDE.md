@@ -1,10 +1,11 @@
 # linea-empaque
 
-Simulación de una línea de fin de empaque farmacéutico que corre en el navegador: pesaje e inspección de cajas, modo opcional de packs termocontraídos, robot delta que arma kits, SCARA que encajona y paletizador. Es la demo estrella del portfolio y se publica como sitio estático en arya, en `/linea`.
+Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección de cajas, modo opcional de packs termocontraídos, robot delta que arma kits, SCARA que encajona y paletizador. La línea se simula y se optimiza **fuera de línea** (Python + MuJoCo) sobre universos fijos, y el navegador **solo reproduce** el mejor resultado. Es la demo estrella del portfolio y se publica como sitio estático en arya, en `/linea`.
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
-- Fase actual: **F0 · prueba de viabilidad** → `docs/fase-0.md`.
-- Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, no el sistema completo.
+- Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
+- Fase actual: **F0 · viabilidad del precálculo** → `docs/fase-0.md`.
+- Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, que se cierra en F6. No el sistema completo.
 
 ## Reglas de trabajo
 
@@ -16,7 +17,7 @@ Todo plan asigna a cada tarea, de forma explícita, el agente o modelo **suficie
 | --- | --- |
 | Buscar en el código, leer docs, cambios mecánicos (renombrar, mover, formatear, HUD simple) | Haiku / Explore |
 | Implementación normal: componentes, escenas, lógica de estaciones, tests | Sonnet |
-| Arquitectura, cinemática no trivial, depuración difícil, decisiones con varias alternativas | Opus |
+| Arquitectura, cinemática no trivial, optimización, depuración difícil, decisiones con varias alternativas | Opus |
 
 Cada tarea del plan se escribe con su agente: `- [ ] Tarea (agente: sonnet)`. Si una tarea resulta más difícil de lo previsto, se reasigna y se anota el motivo.
 
@@ -24,20 +25,20 @@ Cada tarea del plan se escribe con su agente: `- [ ] Tarea (agente: sonnet)`. Si
 
 Para ahorrar tiempo y tokens, **los tests y las auditorías se hacen al cierre de cada fase**, no después de cada tarea.
 
-- Durante la fase solo se verifica lo mínimo para seguir: que compile y que la página cargue.
+- Durante la fase solo se verifica lo mínimo para seguir: que el precálculo corra, que el reproductor compile y que la página cargue.
 - Al cerrar la fase, en este orden:
-  1. Correr la suite de tests completa y agregar los que falten para lo hecho en la fase.
+  1. Correr la suite de tests completa (`pytest` en `sim/`, `npm test` en `web/`) y agregar los que falten para lo hecho en la fase.
   2. Auditoría de código por un subagente que no escribió ese código: errores, deuda, desvíos del anteproyecto.
   3. Comprobar el criterio de cierre de la fase.
   4. Escribir el informe de la fase en `docs/informes/` y marcar la fase como cerrada acá.
 - Si la auditoría encuentra problemas, se corrigen antes de pasar a la fase siguiente.
-- El procedimiento completo está en la skill del proyecto `cierre-de-fase` (`.claude/skills/cierre-de-fase/SKILL.md`; hasta moverla ahí, la copia está en `skills/cierre-de-fase/SKILL.md`): usarla siempre para cerrar una fase.
+- El procedimiento completo está en la skill del proyecto `cierre-de-fase` (`.claude/skills/cierre-de-fase/SKILL.md`): usarla siempre para cerrar una fase.
 
 ### Herramientas
 
-- **Plugin parallax-threejs:** depuración de three.js, Playwright y Chrome DevTools para abrir la simulación, medir fps y sacar capturas; regresión visual entre fases.
+- **Plugin parallax-threejs:** depuración de three.js, Playwright y Chrome DevTools para abrir el reproductor, medir fps y sacar capturas; regresión visual entre fases.
 - **Plugin code-review:** auditoría de código al cierre de fase.
-- **Skill frontend-design:** para la HMI y la pantalla de configuración. La interfaz no debe verse genérica ni "hecha con IA".
+- **Skill frontend-design:** para la HMI y el selector de universos. La interfaz no debe verse genérica ni "hecha con IA". Todavía no está instalada: instalarla antes de F3.
 - **Skill dataviz:** para el histograma de pesos, los contadores y cualquier gráfico de la HMI.
 
 ### Alcance
@@ -48,39 +49,48 @@ Para ahorrar tiempo y tokens, **los tests y las auditorías se hacen al cierre d
 
 ### Informes
 
-Nombre: `AAAA-MM-DD-rNN-tema.md`. Secciones: pregunta, contexto, qué se probó (con versiones exactas), resultados, recomendación, fuentes y qué queda abierto.
+Nombre: `AAAA-MM-DD-rNN-tema.md`, con `rNN` correlativo dentro de `docs/informes/`. Los informes de cierre de fase usan `tema = fase-N-<asunto>` (por ejemplo, `2026-12-15-r01-fase-0-viabilidad-precalculo.md`). Secciones: pregunta, contexto, qué se probó (con versiones exactas), resultados, recomendación, fuentes y qué queda abierto.
 
 ## Restricciones del proyecto
 
-- Todo corre en el navegador del visitante. El servidor (arya) no tiene GPU y solo sirve archivos estáticos con Caddy.
+- **El navegador solo reproduce.** Simulación, PLC, optimización y visión corren fuera de línea, en la PC del autor. El navegador lee guiones precalculados, interpola, aplica la FK de los robots y dibuja; no simula física ni infiere.
+- El servidor (arya) no tiene GPU y solo sirve archivos estáticos con Caddy: el build del reproductor y los guiones.
+- **Universos reproducibles:** cada universo es una configuración fija más semillas. El mismo universo da siempre el mismo guion. Toda comparación entre candidatos usa las mismas secuencias de cajas.
 - Gasto cero: solo herramientas y datos gratuitos.
 - Cajas lisas, sin marcas. Formatos definidos solo por medidas y peso. Sin marcas reales de medicamentos ni de robots.
-- Robots propios y genéricos, armados con primitivas, con IK analítica.
+- Robots propios y genéricos, armados con primitivas, con IK analítica. En la v0.1 son cinemáticos.
 - El delta toma siempre desde arriba.
 
 ## Stack
 
-- TypeScript + Vite. HTML y CSS propios para la HMI, sin framework de UI pesado.
-- Física: `@mujoco/mujoco` (bindings JS oficiales, todavía en desarrollo). **Fijar la versión exacta** en `package.json`. Respaldo si falla: three.js + Rapier.
-- Render: three.js.
-- Visión (más adelante): Python offline para dataset y entrenamiento, ONNX Runtime Web en un Web Worker.
+- **Fuera de línea (`sim/`):** Python con `mujoco` (bindings oficiales de Python). **Fijar la versión exacta** en las dependencias. PLC virtual en Python. Optimizador: búsqueda exhaustiva para el acomodo y Optuna para los parámetros de la línea. Tests con pytest. Respaldo si MuJoCo complica algún tramo: simulación cinemática pura.
+- **Navegador (`web/`):** TypeScript + Vite + three.js. HTML y CSS propios para la HMI, sin framework de UI pesado.
+- **Guion:** formato por eventos (ángulos articulares, tramos de cinta, poses muestreadas en tramos libres, eventos del PLC). Formato concreto: se decide en F0.
+- **Visión (después de v0.1):** Python para dataset y entrenamiento, ONNX Runtime para inferir fuera de línea; las detecciones se graban en el guion.
 
 ## Estructura del repo
 
 ```
 linea-empaque/
 ├── CLAUDE.md
-├── docs/            # anteproyecto, consignas de fase, informes, tabla de E/S
-├── modelos/         # MJCF: escena, cintas, robots, cajas
-├── web/
-│   ├── src/sim/         # carga de MuJoCo, paso fijo, ventosas
-│   ├── src/cinematica/  # IK/FK por robot, trayectorias + tests
-│   ├── src/plc/         # máquinas de estado, E/S, receta
-│   ├── src/vision/      # worker ONNX y visión simulada
+├── docs/                # anteproyecto, consignas de fase, informes, tabla de E/S
+├── modelos/             # MJCF: escena, cintas, robots, cajas
+├── universos/           # definición de cada universo: configuración + semillas
+├── sim/                 # Python, fuera de línea
+│   ├── linea/
+│   │   ├── escena/      # carga de MuJoCo, paso fijo, cintas, ventosas
+│   │   ├── cinematica/  # IK/FK por robot, trayectorias
+│   │   ├── plc/         # máquinas de estado, E/S, receta
+│   │   ├── optimizador/ # acomodo, búsqueda de parámetros, métricas
+│   │   └── guion/       # exportador del guion
+│   └── tests/
+├── web/                 # navegador: solo reproduce
+│   ├── src/reproductor/ # lectura del guion, interpolación, FK de los robots
 │   ├── src/render/      # three.js, cámaras
-│   └── src/hmi/         # configuración, panel, contadores
-├── vision/          # Python: dataset sintético, entrenamiento, export ONNX
-└── scripts/         # build y despliegue en arya
+│   └── src/hmi/         # selector de universo, panel, contadores, histograma
+├── vision/              # Python: dataset sintético, entrenamiento, inferencia
+├── salidas/             # guiones generados (fuera de git)
+└── scripts/             # precálculo, build y despliegue en arya
 ```
 
 ## Convenciones
@@ -91,11 +101,12 @@ linea-empaque/
 
 ## Estado de fases
 
-- [ ] F0 · Prueba de viabilidad
+- [ ] F0 · Viabilidad del precálculo
 - [ ] F1 · Cintas, cajas y balanza
 - [ ] F2 · Delta
-- [ ] F3 · PLC virtual y HMI básica
+- [ ] F3 · PLC virtual y HMI en el reproductor
 - [ ] F4 · SCARA y caja de envío
-- [ ] F5 · Paletizador, optimizador y volteador
-- [ ] F6 · Visión real y modo pack
-- [ ] F7 · Publicación
+- [ ] F5 · Paletizador, optimizador de acomodo y volteador
+- [ ] F6 · Modo pack simple (cierre de la v0.1)
+- [ ] F7 · Optimización, catálogo y publicación
+- [ ] F8 · Visión real

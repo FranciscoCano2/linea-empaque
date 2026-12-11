@@ -14,14 +14,15 @@ Los tests y las auditorías se hacen solo acá, al final de la fase, todo junto.
 
 ## 2. Tests (agente: sonnet)
 
-- Correr la suite completa: `npm test` en `web/` y, si la fase tocó Python, `pytest` en `vision/`.
+- Correr la suite completa: `pytest` en `sim/`, `npm test` en `web/` y, si la fase tocó visión, `pytest` en `vision/`.
 - Agregar los tests que falten para lo hecho en la fase, como mínimo los que pide `docs/fase-N.md`.
 - Si un test revela un error del código, anotarlo para el paso 5; no corregir de paso.
 
 ## 3. Prueba visual y de rendimiento (agente: sonnet)
 
 - Si el plugin parallax-threejs está instalado, usar sus herramientas (Playwright, Chrome DevTools, threejs-devtools). Si no, Playwright solo.
-- Levantar el servidor de desarrollo, abrir la escena y medir fps y ms por paso de simulación con la carga que pide el criterio.
+- Correr el precálculo de los universos de la fase y comprobar que el guion se repite byte a byte y cuánto pesa.
+- Levantar el servidor de desarrollo, abrir el reproductor con esos guiones y medir fps con la carga que pide el criterio.
 - Guardar capturas en `docs/informes/capturas/fase-N/`.
 
 ## 4. Auditoría independiente (agente: sonnet; opus si la fase tuvo cinemática o arquitectura)
