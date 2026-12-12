@@ -19,10 +19,13 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from . import disposicion as disp_mod
+from .balanza import Balanza
 from .cinta import Cintas
 from .generador import Caja, secuencia_linea
 from .indexada import PerfilIndexado
+from .sensores import Haz
 from .simulacion import CAIDA, V_MAX, Pieza
 from .universo import UniversoLinea
 
@@ -67,6 +70,8 @@ class ResultadoLinea:
     soportes: list[Pieza] = field(default_factory=list)
     # (cinta, error en m) de cada bandeja o caja de envío al terminar cada indexado
     errores_indexado: list[tuple[str, float]] = field(default_factory=list)
+    eventos: list[dict] = field(default_factory=list)
+    empujador: list[tuple[float, float]] = field(default_factory=list)   # (t, carrera en m) muestreado
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -242,6 +247,33 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     soportes: list[Pieza] = []
     errores_indexado: list[tuple[str, float]] = []
 
+    # campo de la entrada: cámara 1, S1, S2, celda de carga, encoder y empujador
+    emp = disp.empujador
+    v_bal = u.cintas[disp.balanza].velocidad
+    if not math.isclose(u.cintas[emp.cinta].velocidad, v_bal):
+        raise ValueError("la balanza y la cinta del empujador tienen que ir a la misma velocidad (un solo encoder)")
+    b_emp = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "empujador")
+    q_emp = m.jnt_qposadr[m.body_jntadr[b_emp]]
+    v_emp = m.jnt_dofadr[m.body_jntadr[b_emp]]
+    camara = Haz("camara1", entrada, disp.camara1, mod.z_cinta, b_emp)
+    haces = {n: Haz(n, disp.cintas[sn.cinta], sn.pos, mod.z_cinta, b_emp) for n, sn in disp.sensores.items()}
+    celda = Balanza(m, disp.balanza)
+    tramo_bal = disp.cintas[disp.balanza]
+    s1 = disp.sensores["s1"].pos
+    plc = Entrada(
+        Geometria(s2=float(np.linalg.norm(disp.sensores["s2"].pos - s1)),
+                  empujador=float(np.linalg.norm(emp.pos - s1)),
+                  asentamiento=u.asentamiento_pesaje,
+                  ventana=u.ventana_pesaje,
+                  adelanto=v_bal * emp.t_salida / 2),
+        {n: FormatoNominal(2 * f.medias[0], f.peso, f.sigma) for n, f in u.formatos.items()},
+        u.tolerancia_sigma,
+    )
+    formato_de_geom = {g: c.formato for cs in mod.cuerpos.values() for c in cs for g in c.geoms}
+    disparo = -math.inf
+    ciclo_emp = 2 * emp.t_salida + emp.t_espera
+    traza_emp: list[tuple[float, float]] = []
+
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
         sop, tr = ind["sop"], ind["tramo"]
         plano = tr.desde + tr.direccion * (ind["s0"] + puesto * ind["paso"])
@@ -347,6 +379,30 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                 siguen.append(a)
         activas = siguen
 
+        # 3b. campo y PLC de la entrada
+        g_cam = camara.leer(m, d)
+        antes = camara.flanco_previo
+        camara.flanco_previo = g_cam >= 0
+        fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
+        for h in haces.values():
+            h.leer(m, d)
+        n_ev = len(plc.eventos)
+        if plc.scan(t, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * t):
+            if t - disparo >= ciclo_emp:
+                disparo = t
+        for ev in plc.eventos[n_ev:]:
+            if ev["tipo"] == "pesaje":
+                sobre = [a for a in activas if a.estado == "linea"
+                         and 0.0 <= tramo_bal.avance(d.xpos[a.cuerpo.body]) <= tramo_bal.largo]
+                if len(sobre) == 1:
+                    ev["id"] = sobre[0].pieza.caja.id
+                    ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
+        x_emp, v_e = _perfil_empujador(t - disparo, emp)
+        d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
+        if k % cada == 0:
+            if not traza_emp or traza_emp[-1][1] != x_emp or x_emp != 0.0:
+                traza_emp.append((t, x_emp))
+
         # 4. muestreo
         if k % cada == 0:
             for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"])]:
@@ -370,8 +426,26 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     for ind in indexadas.values():
         for a, _ in ind["vivos"]:
             a.pieza.desaparece = u.duracion
-    cont["en_linea"] = len(activas)
-    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado)
+    cont["en_linea"] = sum(a.estado != "caida" for a in activas)
+    cont["cayendo_a_rechazo"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
+    cont["cayendo_perdidas"] = sum(a.estado == "caida" and a.destino == "perdida" for a in activas)
+    cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
+    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, traza_emp)
+
+
+def _perfil_empujador(tau: float, emp) -> tuple[float, float]:
+    """(carrera, velocidad) del empujador tau segundos después del disparo: sale con
+    smoothstep, espera y vuelve igual."""
+    ts, te = emp.t_salida, emp.t_espera
+    if not (0.0 <= tau < 2 * ts + te):
+        return 0.0, 0.0
+    if tau < ts:
+        s, signo = tau / ts, 1.0
+    elif tau < ts + te:
+        return emp.carrera, 0.0
+    else:
+        s, signo = 1.0 - (tau - ts - te) / ts, -1.0
+    return emp.carrera * s * s * (3 - 2 * s), signo * emp.carrera * 6 * s * (1 - s) / ts
 
 
 def _en_cola(a: Activa, d: mujoco.MjData, c1, z_cinta: float) -> bool:

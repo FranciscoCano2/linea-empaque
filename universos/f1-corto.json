@@ -106,9 +106,7 @@
       "F2": 25
     }
   },
-  "balanza": {
-    "tolerancia_sigma": 3
-  },
+  "balanza": { "tolerancia_sigma": 3, "asentamiento_ms": 5, "ventana_ms": 100 },
   "final_c1": {
     "cola_objetivo": 10,
     "periodo_retiro_s": 0.45

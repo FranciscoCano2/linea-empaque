@@ -18,8 +18,8 @@
     "s1": { "cinta": "balanza", "pos_mm": [680, 0] },
     "s2": { "cinta": "salida", "pos_mm": [1000, 0] }
   },
-  "empujador": { "cinta": "salida", "pos_mm": [1120, 0], "largo_mm": 140, "alto_mm": 30, "carrera_mm": 300, "empuja_hacia": [0, -1] },
-  "tolva_rechazo": { "x_mm": [980, 1380], "y_mm": [-450, -130], "piso_mm": 400, "alto_pared_mm": 250 },
+  "empujador": { "cinta": "salida", "pos_mm": [1120, 0], "largo_mm": 140, "alto_mm": 30, "carrera_mm": 160, "t_salida_ms": 70, "t_espera_ms": 10, "empuja_hacia": [0, -1] },
+  "tolva_rechazo": { "x_mm": [980, 1380], "y_mm": [-450, -130], "piso_mm": 400, "alto_pared_mm": 600 },
   "topes": { "c1": { "alto_mm": 40 } },
   "zonas": {
     "delta": { "centro_mm": [2480, 270], "radio_mm": 450, "alimenta": "c1" },

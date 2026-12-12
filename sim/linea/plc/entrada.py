@@ -1,0 +1,135 @@
+"""Lógica mínima de la entrada: balanza, seguimiento por encoder y disparo del empujador.
+
+Es lo que en F3 va a ser una máquina de estados del PLC con su tabla de E/S. Por ahora es
+una función de scan que se llama una vez por paso con las entradas del campo y devuelve
+la salida (disparar el empujador). No ve el simulador: solo flancos de sensores, la lectura
+de la celda de carga, el formato que informa la cámara 1 y la posición del encoder.
+
+Recorrido de una caja:
+  1. la cámara 1 informa el formato (cola FIFO de formatos);
+  2. S1 sube: la caja entra a la balanza y toma el primer formato de la cola;
+  3. S1 baja: la caja está entera sobre la balanza; tras un asentamiento corto se promedia
+     la celda durante la ventana;
+  4. al cerrar la ventana se decide: aceptada si el peso queda en nominal ± k·σ del formato;
+  5. una rechazada queda en el registro de seguimiento con la posición del encoder;
+     S2 la confirma (flanco de subida donde se la espera) y, cuando el encoder dice que su
+     centro llega al empujador, se dispara.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+TOL_CONFIRMACION = 0.015     # m: S2 tiene que subir a ± esto de donde se espera el frente
+
+
+@dataclass(frozen=True)
+class Geometria:
+    """Distancias a lo largo de la línea, medidas desde el haz de S1 (m)."""
+
+    s2: float
+    empujador: float
+    asentamiento: float                  # s que se descartan desde que baja S1
+    ventana: float                       # s de pesaje después del asentamiento
+    adelanto: float                      # m antes del centro del empujador en que se dispara
+
+
+@dataclass(frozen=True)
+class FormatoNominal:
+    largo: float                         # m, a lo largo de la cinta
+    peso: float                          # kg nominal
+    sigma: float                         # kg
+
+
+@dataclass
+class Seguida:
+    formato: str
+    s_trasero: float                     # encoder cuando el borde trasero liberó S1
+    confirmada: bool = False
+
+
+@dataclass
+class Entrada:
+    geometria: Geometria
+    formatos: dict[str, FormatoNominal]
+    tolerancia_sigma: float
+    eventos: list[dict] = field(default_factory=list)
+    contadores: dict[str, int] = field(default_factory=lambda: {"camara": 0, "pesadas": 0, "aceptadas": 0,
+                                                                 "rechazadas": 0, "disparos": 0, "sin_confirmar": 0})
+    _cola_formatos: list[str] = field(default_factory=list)
+    _s1: bool = False
+    _s2: bool = False
+    _sobre: str | None = None            # formato de la caja que está entrando a la balanza
+    _pesando: dict | None = None
+    _seguidas: list[Seguida] = field(default_factory=list)
+
+    def scan(self, t: float, s1: bool, s2: bool, camara: str | None, celda_kg: float, encoder: float) -> bool:
+        """Un scan. `camara` es el formato en el flanco de subida de la cámara 1, si hubo.
+        Devuelve True si hay que disparar el empujador en este scan."""
+        g = self.geometria
+        if camara is not None:
+            self._cola_formatos.append(camara)
+            self.contadores["camara"] += 1
+            self.eventos.append({"t": t, "tipo": "camara", "formato": camara})
+
+        # S1
+        if s1 and not self._s1:
+            self.eventos.append({"t": t, "tipo": "s1", "valor": 1})
+            self._sobre = self._cola_formatos.pop(0) if self._cola_formatos else None
+        if not s1 and self._s1:
+            self.eventos.append({"t": t, "tipo": "s1", "valor": 0})
+            if self._sobre is not None:
+                self._pesando = {"formato": self._sobre, "desde": t, "suma": 0.0, "n": 0, "s_trasero": encoder}
+            self._sobre = None
+        self._s1 = s1
+
+        # ventana de pesaje
+        p = self._pesando
+        if p is not None:
+            tau = t - p["desde"]
+            if tau < g.asentamiento - 1e-9:
+                pass
+            elif tau < g.asentamiento + g.ventana - 1e-9:
+                p["suma"] += celda_kg
+                p["n"] += 1
+            else:
+                f = self.formatos[p["formato"]]
+                peso = p["suma"] / max(p["n"], 1)
+                ok = abs(peso - f.peso) <= self.tolerancia_sigma * f.sigma
+                self.contadores["pesadas"] += 1
+                self.contadores["aceptadas" if ok else "rechazadas"] += 1
+                self.eventos.append({"t": t, "tipo": "pesaje", "formato": p["formato"], "peso_kg": peso,
+                                     "aceptada": ok})
+                if not ok:
+                    self._seguidas.append(Seguida(p["formato"], p["s_trasero"]))
+                self._pesando = None
+
+        # S2 confirma la primera seguida sin confirmar si su frente llega donde se la espera
+        disparar = False
+        if s2 and not self._s2:
+            self.eventos.append({"t": t, "tipo": "s2", "valor": 1})
+            for sg in self._seguidas:
+                if sg.confirmada:
+                    continue
+                frente = encoder - sg.s_trasero + self.formatos[sg.formato].largo
+                if abs(frente - g.s2) <= TOL_CONFIRMACION:
+                    sg.confirmada = True
+                break
+        if not s2 and self._s2:
+            self.eventos.append({"t": t, "tipo": "s2", "valor": 0})
+        self._s2 = s2
+
+        # disparo: el centro de la primera seguida llega al empujador
+        if self._seguidas:
+            sg = self._seguidas[0]
+            centro = encoder - sg.s_trasero + self.formatos[sg.formato].largo / 2
+            if centro >= g.empujador - g.adelanto:
+                self._seguidas.pop(0)
+                if sg.confirmada:
+                    disparar = True
+                    self.contadores["disparos"] += 1
+                    self.eventos.append({"t": t, "tipo": "empujador"})
+                else:
+                    self.contadores["sin_confirmar"] += 1
+                    self.eventos.append({"t": t, "tipo": "sin_confirmar"})
+        return disparar

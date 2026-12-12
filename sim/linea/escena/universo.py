@@ -151,6 +151,8 @@ class UniversoLinea:
     formatos: dict[str, Formato]
     generador: GeneradorLinea
     tolerancia_sigma: float
+    asentamiento_pesaje: float           # s que se descartan desde que la caja libera S1
+    ventana_pesaje: float                # s de promedio después del asentamiento
     cola_objetivo: int
     periodo_retiro: float
     retiro_rechazo: float                # s en la tolva de rechazo hasta que se recicla
@@ -221,6 +223,8 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             grupo={k: int(v) for k, v in g["grupo"].items()},
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
+        asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,
+        ventana_pesaje=cfg["balanza"]["ventana_ms"] / 1000,
         cola_objetivo=int(fc1["cola_objetivo"]),
         periodo_retiro=float(fc1["periodo_retiro_s"]),
         retiro_rechazo=float(cfg["retiro_rechazo_s"]),

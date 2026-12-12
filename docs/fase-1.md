@@ -71,8 +71,8 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
 | Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,82; salida 0,82 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
 | Sensor S1 | 0,68 | cruza la entrada de la balanza | abre la ventana de pesaje |
-| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | carrera de 0,30 m |
-| Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m |
+| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | paleta de 140 mm; carrera de 0,16 m en 70 ms, 10 ms afuera y 70 ms de vuelta |
+| Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m; paredes hasta 1,00 m, más altas que la cinta, para frenar las cajas que salen despedidas |
 | Zona del delta (F2) | centro 2,48 | centro 0,27 | Ø 0,9 m: cubre C1 de 2,12 a 2,80 (tope a 0,42 m del centro) y C2 de 2,13 a 2,83 |
 | Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
 | C2 indexada (−x) | 3,10 a 0 | 0,40 a 0,70 | bandejas de kit; el tramo de 3,10 a 2,83 es la espera de la bandeja vacía siguiente |
@@ -103,8 +103,10 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
   - En F1 el soporte del último puesto se retira al empezar cada indexado y entra uno nuevo en el primero al terminar.
 - [x] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
 - [x] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
-- [ ] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
-- [ ] Acumulación contra el tope y retiro desde arriba (agente: sonnet)
+- [x] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
+  - El pesaje descarta los primeros 5 ms después de que baja S1: el haz se libera 1 a 4 ms antes de que la caja deje de tocar la espaciadora, y esas lecturas parciales daban un sesgo de −0,14 %. Con el asentamiento, el error medido en 121 pesajes (1 min de `f1-corto`) es de 0,028 g como máximo.
+  - El empujador hace una carrera corta y rápida (0,16 m en 70 ms, ciclo de 150 ms): alcanza con pasar el centro de la caja más allá del borde de la cinta, y vuelve antes de que llegue la caja siguiente (unos 195 ms con el hueco mínimo). En 1 min, 6 disparos y 6 cajas en la tolva.
+- [x] Acumulación contra el tope y retiro desde arriba (agente: sonnet): el retiro toma la primera caja de la cola cuando la cola tiene al menos `cola_objetivo` cajas quietas (10), cada `periodo_retiro_s` (0,45 s) como mucho; la sube 12 cm en 0,25 s y la devuelve al grupo.
 - [ ] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
 - [ ] Reproductor: escena F1, cintas con su posición grabada, empujador y contadores en el HUD (agente: sonnet)
 

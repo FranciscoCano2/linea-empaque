@@ -69,6 +69,8 @@ class Empujador:
     largo: float             # m, paleta a lo largo de la cinta
     alto: float              # m
     carrera: float           # m
+    t_salida: float          # s que tarda en salir toda la carrera (y lo mismo en volver)
+    t_espera: float          # s que queda afuera
     hacia: np.ndarray        # vector unitario en el plano
 
 
@@ -120,7 +122,8 @@ def cargar(ruta: str | Path) -> Disposicion:
         camara1=_mm(cfg["camara1_mm"]),
         sensores={n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()},
         empujador=Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
-                            e["carrera_mm"] / 1000, hacia / np.linalg.norm(hacia)),
+                            e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
+                            hacia / np.linalg.norm(hacia)),
         tolva=(t["x_mm"][0] / 1000, t["x_mm"][1] / 1000, t["y_mm"][0] / 1000, t["y_mm"][1] / 1000,
                t["piso_mm"] / 1000, t["alto_pared_mm"] / 1000),
         topes={n: v["alto_mm"] / 1000 for n, v in cfg["topes"].items()},
