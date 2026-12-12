@@ -61,6 +61,8 @@ Fuera de alcance: robots, cámara con imagen (pose, daños), máquinas de estado
 
 Las tres cintas son paralelas y avanzan en +x, con la cara de arriba a 0,80 m. y apunta hacia C2. Medidas en metros.
 
+Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el final de la cinta que lo alimenta, con el tope y la cola. El delta cubre el final de C1, el SCARA el final de C2 (a 0,42 m de su centro) y el paletizador el final de C3.
+
 | Elemento | x | y | Notas |
 | --- | --- | --- | --- |
 | C1 continua | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
@@ -69,9 +71,9 @@ Las tres cintas son paralelas y avanzan en +x, con la cara de arriba a 0,80 m. y
 | Balanza | 0,62 a 0,78 | sobre C1 | tramo propio de 0,16 m |
 | Sensor S2 y empujador | 1,05 y 1,15 | empuja hacia −y | carrera de 0,30 m |
 | Tolva de rechazo | 1,00 a 1,30 | −0,15 a −0,45 | piso a 0,40 m |
-| Zona del delta (F2) | centro 2,0 | centro 0,22 | Ø 0,9 m: cubre C1 y C2 |
+| Zona del delta (F2) | centro 2,45 | centro 0,22 | Ø 0,9 m: cubre C1 de 2,06 a 2,80 (tope y cola incluidos) y C2 |
 | Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
-| C2 indexada | 1,40 a 3,60 | 0,30 a 0,60 | bandejas de kit |
+| C2 indexada | 1,80 a 3,60 | 0,30 a 0,60 | bandejas de kit |
 | Zona del SCARA (F4) | centro 3,30 | centro 0,75 | alcance 0,5 m: cubre C2 y C3 |
 | C3 indexada | 2,60 a 4,40 | 0,825 a 1,275 | cajas de envío |
 | Paletizador y palet (F5) | 4,6 y 4,75 a 5,95 | 1,05 y −0,10 a 0,90 | palet de 1200 × 1000 mm |
