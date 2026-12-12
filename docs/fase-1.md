@@ -59,7 +59,7 @@ Fuera de alcance: robots, cámara con imagen (pose, daños), máquinas de estado
 
 ## Disposición en planta: en U (confirmada el 12/12/2026)
 
-C1 avanza en +x, C2 vuelve en −x y C3 avanza otra vez en +x. La cara de arriba de las tres cintas queda a 0,80 m. y apunta hacia C2 y C3. Medidas en metros; la celda ocupa unos 3,3 × 3,1 m.
+C1 avanza en +x, C2 vuelve en −x y C3 avanza otra vez en +x. La cara de arriba de las tres cintas queda a 0,80 m. Medidas en metros; la celda ocupa unos 3,3 × 3,1 m.
 
 La disposición es un dato y no está fija en el XML: un archivo `modelos/disposiciones/en-u.json` con la posición de las cintas, las estaciones y las zonas de los robots, y la escena se arma desde ahí con MjSpec. Cada universo dice qué disposición usa. En la v0.1 hay una sola, la U; la disposición en línea (todo en +x, unos 6 × 2 m) queda para después de la v0.1.
 
@@ -93,8 +93,8 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 ## Tareas
 
 - [x] Proponer la disposición en planta (plano con medidas y lugar de cada estación futura) y confirmarla con el usuario (agente: opus) → en U, hecha en la sesión principal
-- [ ] Universo v2: formatos, mezcla, defectos, tolerancia, cintas (continua o indexada) y estaciones; validación al cargar (agente: sonnet)
-- [ ] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
+- [x] Universo v2: formatos, mezcla, defectos, tolerancia, cintas (continua o indexada) y estaciones; validación al cargar (agente: sonnet)
+- [x] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
 - [ ] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
 - [ ] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
 - [ ] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
