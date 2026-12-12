@@ -69,10 +69,10 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | --- | --- | --- | --- |
 | C1 continua (+x) | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
-| Sensor S1 | 0,55 | cruza C1 | antes de la balanza |
-| Balanza | desde 0,62 | sobre C1 | tramo propio; largo de partida 0,13 m, se mide en su tarea |
-| Sensor S2 y empujador | 1,05 y 1,15 | empuja hacia −y | carrera de 0,30 m |
-| Tolva de rechazo | 1,00 a 1,30 | −0,15 a −0,45 | piso a 0,40 m |
+| Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,86; salida 0,86 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
+| Sensor S1 | 0,68 | cruza la entrada de la balanza | abre la ventana de pesaje |
+| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | carrera de 0,30 m |
+| Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m |
 | Zona del delta (F2) | centro 2,48 | centro 0,27 | Ø 0,9 m: cubre C1 de 2,12 a 2,80 (tope a 0,42 m del centro) y C2 de 2,13 a 2,83 |
 | Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
 | C2 indexada (−x) | 3,10 a 0 | 0,40 a 0,70 | bandejas de kit; el tramo de 3,10 a 2,83 es la espera de la bandeja vacía siguiente |
@@ -81,7 +81,14 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | Paletizador (F5) | 2,80 | 1,55 | final de C3 a 0,44 m |
 | Palet (F5) | 2,00 a 3,20 | 1,65 a 2,65 | 1200 × 1000 mm |
 
-Para que la balanza pese una caja por vez, el generador sortea el **hueco** entre cajas y no el paso de centro a centro. El hueco mínimo es el largo de la balanza menos el de la caja más corta: con 130 mm y F1 de 60 mm, 70 mm. El largo de la balanza sale de la caja más larga (F2, 80 mm) más lo que recorre durante el tiempo de pesaje, que se mide.
+**Controladora de peso con espaciadora (confirmada el 12/12/2026).** Entre la entrada de C1 y el resto de C1 hay tres tramos cortos con motor propio, como en una controladora de peso industrial: espaciadora, balanza y salida. Los tres van más rápido que C1 (por defecto, el doble), así que el hueco entre cajas crece justo antes de pesar sin bajar el ritmo de la línea.
+
+- El generador sortea el **hueco** entre cajas sobre la entrada de C1, no el paso de centro a centro.
+- Sobre los tramos rápidos, hueco = factor × (largo de adelante + hueco en C1) − largo de adelante; con factor 2, largo de adelante + 2 × hueco en C1.
+- Largo de la balanza = caja más larga (F2, 80 mm) + velocidad × tiempo de pesaje. Con 0,5 m/s y 0,2 s, 180 mm; el tiempo de pesaje se mide en su tarea.
+- El hueco necesario en la balanza es su largo menos la caja más corta. Con 180 mm y F1, 120 mm, que en C1 son 30 mm.
+- El empujador va sobre la salida, a la velocidad de la balanza, donde los huecos todavía son grandes: con huecos de 30 mm en C1 la paleta del empujador tocaría la caja siguiente. Es una decisión auxiliar, avisada.
+- La velocidad de la espaciadora es otro parámetro del universo, para el optimizador de F7.
 
 ## Tareas
 
