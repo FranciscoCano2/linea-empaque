@@ -14,7 +14,7 @@ Criterio del anteproyecto: las cajas viajan, se pesan, se acumulan y se cuentan 
 
 ## Alcance
 
-- **Disposición en planta** de C1, C2 y C3 con lugar reservado para la cámara 1, el delta (F2), el SCARA (F4) y el paletizador (F5). Se propone en un plano antes de modelar.
+- **Disposición en planta** en U, como dato (ver abajo), con lugar reservado para la cámara 1, el delta (F2), el SCARA (F4) y el paletizador (F5).
 - **Formatos:** los tres de la tabla del anteproyecto, configurables en el universo; se prueba con dos (F1 y F2). Cada caja apoyada en su cara más estable.
 - **Generador por formato:** mezcla de formatos con proporciones configurables, peso normal por formato y defectos inyectados a una tasa configurable:
   - faltante sin prospecto (−15 % del nominal);
@@ -57,36 +57,39 @@ Fuera de alcance: robots, cámara con imagen (pose, daños), máquinas de estado
 3. **Final de C1 sin delta:** retiro desde arriba, a ritmo fijo, de la primera caja de la cola.
 4. **Valores de los defectos:** −15 %, −40 % y +15 % del nominal, con tasa total del 5 %. Son valores de partida editables en cada universo.
 
-## Disposición en planta (propuesta, a aprobar)
+## Disposición en planta: en U (confirmada el 12/12/2026)
 
-Las tres cintas son paralelas y avanzan en +x, con la cara de arriba a 0,80 m. y apunta hacia C2. Medidas en metros.
+C1 avanza en +x, C2 vuelve en −x y C3 avanza otra vez en +x. La cara de arriba de las tres cintas queda a 0,80 m. y apunta hacia C2 y C3. Medidas en metros; la celda ocupa unos 3,3 × 3,1 m.
 
-Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el final de la cinta que lo alimenta, con el tope y la cola. El delta cubre el final de C1, el SCARA el final de C2 (a 0,42 m de su centro) y el paletizador el final de C3.
+La disposición es un dato y no está fija en el XML: un archivo `modelos/disposiciones/en-u.json` con la posición de las cintas, las estaciones y las zonas de los robots, y la escena se arma desde ahí con MjSpec. Cada universo dice qué disposición usa. En la v0.1 hay una sola, la U; la disposición en línea (todo en +x, unos 6 × 2 m) queda para después de la v0.1.
+
+Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el final de la cinta que lo alimenta, con el tope y la cola.
 
 | Elemento | x | y | Notas |
 | --- | --- | --- | --- |
-| C1 continua | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
+| C1 continua (+x) | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
 | Sensor S1 | 0,55 | cruza C1 | antes de la balanza |
-| Balanza | 0,62 a 0,78 | sobre C1 | tramo propio de 0,16 m |
+| Balanza | desde 0,62 | sobre C1 | tramo propio; largo de partida 0,13 m, se mide en su tarea |
 | Sensor S2 y empujador | 1,05 y 1,15 | empuja hacia −y | carrera de 0,30 m |
 | Tolva de rechazo | 1,00 a 1,30 | −0,15 a −0,45 | piso a 0,40 m |
-| Zona del delta (F2) | centro 2,45 | centro 0,22 | Ø 0,9 m: cubre C1 de 2,06 a 2,80 (tope y cola incluidos) y C2 |
+| Zona del delta (F2) | centro 2,48 | centro 0,27 | Ø 0,9 m: cubre C1 de 2,12 a 2,80 (tope a 0,42 m del centro) y C2 de 2,13 a 2,83 |
 | Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
-| C2 indexada | 1,80 a 3,60 | 0,30 a 0,60 | bandejas de kit |
-| Zona del SCARA (F4) | centro 3,30 | centro 0,75 | alcance 0,5 m: cubre C2 y C3 |
-| C3 indexada | 2,60 a 4,40 | 0,825 a 1,275 | cajas de envío |
-| Paletizador y palet (F5) | 4,6 y 4,75 a 5,95 | 1,05 y −0,10 a 0,90 | palet de 1200 × 1000 mm |
+| C2 indexada (−x) | 3,10 a 0 | 0,40 a 0,70 | bandejas de kit; el tramo de 3,10 a 2,83 es la espera de la bandeja vacía siguiente |
+| Zona del SCARA (F4) | centro 0,25 | centro 0,90 | alcance 0,5 m: final de C2 a 0,43 m; cubre el inicio de C3 |
+| C3 indexada (+x) | 0 a 2,60 | 1,00 a 1,45 | cajas de envío |
+| Paletizador (F5) | 2,80 | 1,55 | final de C3 a 0,44 m |
+| Palet (F5) | 2,00 a 3,20 | 1,65 a 2,65 | 1200 × 1000 mm |
 
-Para que la balanza pese una caja por vez, el generador sortea el **hueco** entre cajas (de 100 a 160 mm) y no el paso de centro a centro: el hueco mínimo tiene que superar el largo de la balanza menos el largo de la caja más corta.
+Para que la balanza pese una caja por vez, el generador sortea el **hueco** entre cajas y no el paso de centro a centro. El hueco mínimo es el largo de la balanza menos el de la caja más corta: con 130 mm y F1 de 60 mm, 70 mm. El largo de la balanza sale de la caja más larga (F2, 80 mm) más lo que recorre durante el tiempo de pesaje, que se mide.
 
 ## Tareas
 
-- [ ] Proponer la disposición en planta (plano con medidas y lugar de cada estación futura) y confirmarla con el usuario (agente: opus)
+- [x] Proponer la disposición en planta (plano con medidas y lugar de cada estación futura) y confirmarla con el usuario (agente: opus) → en U, hecha en la sesión principal
 - [ ] Universo v2: formatos, mezcla, defectos, tolerancia, cintas (continua o indexada) y estaciones; validación al cargar (agente: sonnet)
 - [ ] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
 - [ ] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
-- [ ] Escena F1 en `modelos/escena-f1.xml`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
+- [ ] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
 - [ ] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
 - [ ] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
 - [ ] Acumulación contra el tope y retiro desde arriba (agente: sonnet)
