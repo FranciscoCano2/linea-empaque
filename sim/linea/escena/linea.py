@@ -22,6 +22,7 @@ import numpy as np
 from . import disposicion as disp_mod
 from .cinta import Cintas
 from .generador import Caja, secuencia_linea
+from .indexada import PerfilIndexado
 from .simulacion import CAIDA, V_MAX, Pieza
 from .universo import UniversoLinea
 
@@ -42,7 +43,7 @@ class Cuerpo:
 
     formato: str
     body: int
-    geom: int
+    geoms: list[int]
     qpos: int
     dof: int
     estacion: np.ndarray        # dónde espera cuando no está en la línea
@@ -63,6 +64,9 @@ class ResultadoLinea:
     piezas: list[Pieza]
     max_en_escena: int
     contadores: dict[str, int] = field(default_factory=dict)
+    soportes: list[Pieza] = field(default_factory=list)
+    # (cinta, error en m) de cada bandeja o caja de envío al terminar cada indexado
+    errores_indexado: list[tuple[str, float]] = field(default_factory=list)
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -92,6 +96,17 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
             nombres[f].append(nombre)
             estaciones[f].append(pos)
         fila += (n + 9) // 10
+    for nombre_s, sop in u.soportes.items():
+        nombres[nombre_s], estaciones[nombre_s] = [], []
+        for i in range(sop.grupo):
+            nombre = f"{nombre_s}_{i:02d}"
+            pos = np.array([-1.0 - 0.5 * (i % 4), -0.5 - 0.25 * fila - 0.5 * (i // 4), 0.3])
+            b = spec.worldbody.add_body(name=nombre, pos=pos.tolist(), gravcomp=1.0)
+            b.add_freejoint()
+            _geoms_soporte(b, nombre, sop)
+            nombres[nombre_s].append(nombre)
+            estaciones[nombre_s].append(pos)
+        fila += 2 * ((sop.grupo + 3) // 4)
 
     m = spec.compile()
     cuerpos = {}
@@ -100,8 +115,8 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
         for nombre, est in zip(ns, estaciones[f]):
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, nombre)
             j = m.body_jntadr[b]
-            cuerpos[f].append(Cuerpo(f, b, mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, nombre),
-                                     m.jnt_qposadr[j], m.jnt_dofadr[j], est))
+            geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == b]
+            cuerpos[f].append(Cuerpo(f, b, geoms, m.jnt_qposadr[j], m.jnt_dofadr[j], est))
     return Modelo(m, disp, cuerpos, disp.z_cinta)
 
 
@@ -145,10 +160,33 @@ class Grupo:
         self.libres[c.formato].append(idx)
 
 
+def _geoms_soporte(b, nombre: str, sop) -> None:
+    """Bandeja: una placa. Caja de envío: fondo y cuatro paredes, abierta arriba."""
+    lx, ly, lz = (v / 2 for v in sop.medidas)
+    color = [0.30, 0.34, 0.40, 1.0] if sop.pared == 0 else [0.72, 0.58, 0.40, 1.0]
+    kw = dict(type=mujoco.mjtGeom.mjGEOM_BOX, friction=[MU_CAJA, 0.005, 0.0001], rgba=color,
+              contype=0, conaffinity=0)
+    if sop.pared == 0:
+        b.add_geom(name=nombre, size=[lx, ly, lz], mass=sop.peso, **kw)
+        return
+    e = sop.pared / 2
+    piezas = [
+        ("fondo", [0, 0, -lz + e], [lx, ly, e]),
+        ("pared_x0", [-lx + e, 0, e], [e, ly, lz - e]),
+        ("pared_x1", [lx - e, 0, e], [e, ly, lz - e]),
+        ("pared_y0", [0, -ly + e, e], [lx - 2 * e, e, lz - e]),
+        ("pared_y1", [0, ly - e, e], [lx - 2 * e, e, lz - e]),
+    ]
+    vol = sum(np.prod(t) for _, _, t in piezas)
+    for n, pos, t in piezas:
+        b.add_geom(name=f"{nombre}_{n}", pos=pos, size=t, mass=sop.peso * float(np.prod(t)) / vol, **kw)
+
+
 def _colisiona(m: mujoco.MjModel, c: Cuerpo, grupo: int) -> None:
     # el filtro de la fase amplia usa también el contype/conaffinity del cuerpo (el OR de sus
     # geoms, calculado al compilar): hay que cambiar los dos
-    m.geom_contype[c.geom] = m.geom_conaffinity[c.geom] = grupo
+    for g in c.geoms:
+        m.geom_contype[g] = m.geom_conaffinity[g] = grupo
     m.body_contype[c.body] = m.body_conaffinity[c.body] = grupo
 
 
@@ -187,6 +225,34 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     max_en_escena = 0
     proximo_retiro = 0.0
 
+    # cintas indexadas: cada soporte (bandeja o caja de envío) ocupa un puesto; al empezar un
+    # indexado se retira el del último puesto y al terminar entra uno nuevo en el primero
+    por_nombre = {c.nombre: c for c in cintas.cintas}
+    perfiles = {n: PerfilIndexado(c.indexado) for n, c in u.cintas.items() if c.indexado is not None}
+    indexadas: dict[str, dict] = {}
+    for nombre_s, sop in u.soportes.items():
+        if sop.cinta not in perfiles:
+            raise ValueError(f"los soportes {nombre_s} van en {sop.cinta}, que no es indexada")
+        tr = disp.cintas[sop.cinta]
+        paso_ix = perfiles[sop.cinta].ix.paso
+        s0 = sop.medidas[0] / 2 + 0.01
+        puestos = int((tr.largo - 2 * s0) // paso_ix) + 1
+        indexadas[sop.cinta] = {"nombre": nombre_s, "sop": sop, "tramo": tr, "s0": s0, "paso": paso_ix,
+                                "puestos": puestos, "k": 0, "entra": False, "vivos": []}
+    soportes: list[Pieza] = []
+    errores_indexado: list[tuple[str, float]] = []
+
+    def alta_soporte(ind: dict, puesto: int, t: float) -> None:
+        sop, tr = ind["sop"], ind["tramo"]
+        plano = tr.desde + tr.direccion * (ind["s0"] + puesto * ind["paso"])
+        caja = Caja(len(soportes), t, 0.0, 0.0, sop.peso, ind["nombre"])
+        cu = grupo.alta(d, caja, np.array([*plano, mod.z_cinta + sop.medidas[2] / 2 + 1e-4]), tr.angulo, np.zeros(2))
+        mujoco.mj_kinematics(m, d)
+        p = Pieza(caja, ind["nombre"], t)
+        p.muestrear(t, d, cu.body)
+        soportes.append(p)
+        ind["vivos"].append([Activa(p, cu, desde=t), puesto])
+
     pasos = int(round(u.duracion / u.paso))
     cada = int(round(1.0 / (u.muestreo_hz * u.paso)))
     if cada < 1 or not math.isclose(cada * u.paso * u.muestreo_hz, 1.0, rel_tol=1e-9):
@@ -212,6 +278,34 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
             piezas.append(p)
             cont["entradas"] += 1
         max_en_escena = max(max_en_escena, len(activas))
+
+        # 1b. cintas indexadas
+        for nombre_c, ind in indexadas.items():
+            perfil = perfiles[nombre_c]
+            if k == 0:
+                for puesto in range(ind["puestos"]):
+                    alta_soporte(ind, puesto, t)
+            k_ix, tau = perfil.indice(t)
+            if k_ix > ind["k"]:
+                # empieza un indexado: medir dónde quedó cada soporte (está quieto desde el anterior)
+                tr = ind["tramo"]
+                siguen_s = []
+                for a, puesto in ind["vivos"]:
+                    real = tr.avance(d.xpos[a.cuerpo.body])
+                    if a.pieza.aparece < t - 1e-9 and ind["k"] > 0 and puesto > 0:
+                        errores_indexado.append((nombre_c, real - (ind["s0"] + puesto * ind["paso"])))
+                    if puesto == ind["puestos"] - 1:
+                        if a.pieza.t[-1] != t:
+                            a.pieza.muestrear(t, d, a.cuerpo.body)
+                        a.pieza.desaparece = t
+                        grupo.baja(d, a.cuerpo)
+                    else:
+                        siguen_s.append([a, puesto + 1])
+                ind["vivos"] = siguen_s
+                ind["k"], ind["entra"] = k_ix, True
+            if ind["entra"] and tau >= perfil.duracion:
+                alta_soporte(ind, 0, t)
+                ind["entra"] = False
 
         # 2. retiro desde arriba al final de C1: la primera de la cola, si la cola llegó al objetivo
         if t >= proximo_retiro:
@@ -255,13 +349,15 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
 
         # 4. muestreo
         if k % cada == 0:
-            for a in activas:
+            for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"])]:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, a.cuerpo.body)
 
         if k == pasos:
             break
         # 5. física
+        for nombre_c, perfil in perfiles.items():
+            por_nombre[nombre_c].velocidad = perfil.velocidad(t + 0.5 * u.paso)
         cintas.aplicar(d)
         mujoco.mj_step(m, d)
         if d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number or np.abs(d.qvel).max() > V_MAX:
@@ -271,8 +367,11 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
 
     for a in activas:
         a.pieza.desaparece = u.duracion
+    for ind in indexadas.values():
+        for a, _ in ind["vivos"]:
+            a.pieza.desaparece = u.duracion
     cont["en_linea"] = len(activas)
-    return ResultadoLinea(u, m, piezas, max_en_escena, cont)
+    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado)
 
 
 def _en_cola(a: Activa, d: mujoco.MjData, c1, z_cinta: float) -> bool:

@@ -97,8 +97,11 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 - [x] Proponer la disposición en planta (plano con medidas y lugar de cada estación futura) y confirmarla con el usuario (agente: opus) → en U, hecha en la sesión principal
 - [x] Universo v2: formatos, mezcla, defectos, tolerancia, cintas (continua o indexada) y estaciones; validación al cargar (agente: sonnet)
 - [x] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
-- [ ] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
-- [ ] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
+- [x] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
+  - Medido (12/12/2026, 25 s de `f1-corto`): las bandejas de C2 quedan a 0,036 mm como máximo de su puesto (84 indexados) y las cajas de envío de C3 a menos de 0,001 mm. No resbalan, así que no hacen falta tacos.
+  - Por qué: con el arrastre, el soporte sigue a la cinta con un retraso de a/k (2 m/s² ÷ 200 1/s = 1 cm/s) que se compensa al frenar. Solo resbalaría si la aceleración pasara de μ·g = 5,9 m/s², y los perfiles usan 2 y 1,5 m/s².
+  - En F1 el soporte del último puesto se retira al empezar cada indexado y entra uno nuevo en el primero al terminar.
+- [x] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
 - [x] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
 - [ ] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
 - [ ] Acumulación contra el tope y retiro desde arriba (agente: sonnet)
