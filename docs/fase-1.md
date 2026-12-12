@@ -50,12 +50,33 @@ Criterio del anteproyecto: las cajas viajan, se pesan, se acumulan y se cuentan 
 
 Fuera de alcance: robots, cámara con imagen (pose, daños), máquinas de estado y tabla de E/S (F3), HMI con histograma y selector de universo (F3), alimentador de cajas de envío (F4), modo pack, volteador.
 
-## Decisiones a confirmar antes de empezar
+## Decisiones confirmadas (12/12/2026)
 
 1. **Formatos de prueba:** F1 y F2, mitad y mitad. Si el kit va a llevar F1 a F3, la mezcla se cambia en el universo.
 2. **De dónde sale el formato para la balanza:** cámara 1 simulada mínima que da solo el formato. La alternativa es clasificar por peso; se descarta porque una F2 sin blíster (27 g) cae cerca de una F1.
 3. **Final de C1 sin delta:** retiro desde arriba, a ritmo fijo, de la primera caja de la cola.
 4. **Valores de los defectos:** −15 %, −40 % y +15 % del nominal, con tasa total del 5 %. Son valores de partida editables en cada universo.
+
+## Disposición en planta (propuesta, a aprobar)
+
+Las tres cintas son paralelas y avanzan en +x, con la cara de arriba a 0,80 m. y apunta hacia C2. Medidas en metros.
+
+| Elemento | x | y | Notas |
+| --- | --- | --- | --- |
+| C1 continua | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
+| Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
+| Sensor S1 | 0,55 | cruza C1 | antes de la balanza |
+| Balanza | 0,62 a 0,78 | sobre C1 | tramo propio de 0,16 m |
+| Sensor S2 y empujador | 1,05 y 1,15 | empuja hacia −y | carrera de 0,30 m |
+| Tolva de rechazo | 1,00 a 1,30 | −0,15 a −0,45 | piso a 0,40 m |
+| Zona del delta (F2) | centro 2,0 | centro 0,22 | Ø 0,9 m: cubre C1 y C2 |
+| Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
+| C2 indexada | 1,40 a 3,60 | 0,30 a 0,60 | bandejas de kit |
+| Zona del SCARA (F4) | centro 3,30 | centro 0,75 | alcance 0,5 m: cubre C2 y C3 |
+| C3 indexada | 2,60 a 4,40 | 0,825 a 1,275 | cajas de envío |
+| Paletizador y palet (F5) | 4,6 y 4,75 a 5,95 | 1,05 y −0,10 a 0,90 | palet de 1200 × 1000 mm |
+
+Para que la balanza pese una caja por vez, el generador sortea el **hueco** entre cajas (de 100 a 160 mm) y no el paso de centro a centro: el hueco mínimo tiene que superar el largo de la balanza menos el largo de la caja más corta.
 
 ## Tareas
 
