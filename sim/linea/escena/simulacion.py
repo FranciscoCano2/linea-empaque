@@ -19,7 +19,7 @@ from .universo import Universo
 
 PLANTILLA = "caja"
 CAIDA = 0.10          # m por debajo de la cinta: la caja ya cayó a la tolva
-V_MAX = 20.0          # m/s o rad/s: por encima, la simulación se volvió inestable
+V_MAX = 100.0         # m/s o rad/s: un vuelco normal llega a ~40 rad/s; una explosión pasa de 100
 
 
 @dataclass
