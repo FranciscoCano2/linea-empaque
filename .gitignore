@@ -18,3 +18,4 @@ salidas/
 # Sistema
 .DS_Store
 Thumbs.db
+MUJOCO_LOG.TXT

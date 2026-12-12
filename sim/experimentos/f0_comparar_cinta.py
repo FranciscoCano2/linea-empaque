@@ -19,6 +19,14 @@ Dos pruebas por opción:
   2. cola: 10 cajas contra un tope fijo, la cinta sigue andando 6 s debajo.
 
 Uso:  sim/.venv/Scripts/python sim/experimentos/f0_comparar_cinta.py
+
+Resultado (mujoco 3.17.0, paso 2 ms, v = 0,25 m/s, 11/12/2026):
+  transporte  A: error de velocidad 0,000 mm/s, desvío de z 0,0 µm
+              B: error de velocidad 0,000 mm/s, desvío de z 0,0 µm
+  cola        A: velocidad media en la cola 0,000 mm/s, solape máximo 0,27 mm
+              B: velocidad media en la cola 9,3 mm/s, desvío de z 100 µm, solape 0,92 mm
+  La cola de B sigue temblando con cono elíptico, noslip, paso de 1 ms, contactos más
+  rígidos o amortiguados y otra fricción. Se elige A.
 """
 
 from __future__ import annotations
@@ -41,7 +49,9 @@ PASO = 0.002        # s
 def mjcf(opcion: str, n: int, tope: bool) -> str:
     hx, hy, hz = CAJA
     friccion_cinta = "0 0 0" if opcion == "A" else f"{MU} 0.005 0.0001"
-    condim_cinta = "1" if opcion == "A" else "3"
+    # en A la cinta manda sobre la caja (priority): si no, MuJoCo toma el condim y la
+    # fricción más altos de los dos geoms y la caja frota contra una cinta quieta
+    condim_cinta = '1" priority="1' if opcion == "A" else "3"
     if opcion == "B":
         # geom con el largo justo: el diente de sierra lo corre ±2,5 mm como mucho
         cinta = f"""
