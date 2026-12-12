@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .universo import Formato, Generador
+from .universo import Formato, Generador, GeneradorLinea
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,8 @@ class Caja:
     y: float            # m, desvío lateral
     giro: float         # rad, desvío de giro alrededor de z
     peso: float         # kg
+    formato: str = ""
+    defecto: str = ""   # "" si está sana; si no, el nombre del defecto inyectado
 
 
 def secuencia(gen: Generador, formato: Formato, velocidad: float, duracion: float) -> list[Caja]:
@@ -42,3 +44,52 @@ def secuencia(gen: Generador, formato: Formato, velocidad: float, duracion: floa
         cajas.append(Caja(len(cajas), t, float(y), float(giro), float(peso)))
         t += float(sep) / velocidad
     return cajas
+
+
+def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float,
+                    duracion: float) -> list[Caja]:
+    """Cajas de varios formatos, con defectos inyectados, que entran en [0, duracion).
+
+    Se sortea el hueco entre el borde trasero de una caja y el delantero de la siguiente,
+    no el paso de centro a centro: con formatos de largos distintos, lo que necesita la
+    balanza es hueco. Todas las cajas aparecen con el borde trasero en el mismo lugar, así
+    que la siguiente entra cuando la anterior avanzó su largo más el hueco... del largo
+    de la nueva: t_k = t_(k-1) + (largo_k + hueco_k) / velocidad.
+
+    Cada caja saca sus siete números en el mismo orden (formato, hueco, desvío lateral,
+    giro, ¿defectuosa?, tipo de defecto, peso), así que la secuencia no depende de la
+    duración.
+    """
+    if velocidad <= 0:
+        raise ValueError("la cinta de entrada tiene que avanzar")
+    if gen.hueco[0] <= 0:
+        raise ValueError("el hueco mínimo tiene que ser positivo")
+    nombres = list(gen.mezcla)
+    acum_formato = np.cumsum([gen.mezcla[n] for n in nombres])
+    acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
+    rng = np.random.Generator(np.random.PCG64(gen.semilla))
+    cajas: list[Caja] = []
+    t = 0.0
+    while True:
+        u_formato, hueco, y, giro, u_defecto, u_tipo, z = (
+            rng.random(),
+            rng.uniform(*gen.hueco),
+            rng.uniform(-gen.desvio_lateral, gen.desvio_lateral),
+            rng.uniform(-gen.desvio_giro, gen.desvio_giro),
+            rng.random(),
+            rng.random(),
+            rng.standard_normal(),
+        )
+        f = formatos[nombres[min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)]]
+        if cajas:
+            # la nueva aparece cuando la anterior dejó libre su largo más el hueco
+            t += (2 * f.medias[0] + float(hueco)) / velocidad
+        if t >= duracion:
+            return cajas
+        peso = f.peso + f.sigma * float(z)
+        defecto = ""
+        if gen.defectos and u_defecto < gen.tasa_defectos:
+            d = gen.defectos[min(int(np.searchsorted(acum_defecto, u_tipo, side="right")), len(gen.defectos) - 1)]
+            defecto = d.nombre
+            peso += d.peso_relativo * f.peso
+        cajas.append(Caja(len(cajas), t, float(y), float(giro), float(peso), f.nombre, defecto))

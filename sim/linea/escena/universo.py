@@ -48,9 +48,11 @@ class Universo:
     config: dict                         # el JSON tal cual, para grabarlo en el guion
 
 
-def cargar(ruta: str | Path) -> Universo:
+def cargar(ruta: str | Path) -> "Universo | UniversoLinea":
     ruta = Path(ruta)
     cfg = json.loads(ruta.read_text(encoding="utf-8"))
+    if cfg.get("version", 1) == 2:
+        return _cargar_linea(cfg)
     f, g, tol = cfg["formato"], cfg["generador"], cfg["tolerancia_guion"]
     med = f["medidas_mm"]
     escena = Path(cfg["escena"])
@@ -79,6 +81,150 @@ def cargar(ruta: str | Path) -> Universo:
             grupo=int(g["grupo"]),
         ),
         retiro=float(cfg["retiro_s"]),
+        tol_posicion=tol["posicion_mm"] / 1000,
+        tol_giro=math.radians(tol["giro_grados"]),
+        config=cfg,
+    )
+
+
+# ---------------------------------------------------------------------------------------
+# Universo v2 (desde F1): disposición en planta, varios formatos, defectos, cintas
+# continuas o indexadas. `cargar` elige la versión por el campo "version" del JSON.
+# ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Defecto:
+    nombre: str
+    peso_relativo: float                 # fracción del peso nominal que se suma (negativa si falta algo)
+    proporcion: float                    # entre los defectos, qué fracción es de este tipo
+
+
+@dataclass(frozen=True)
+class GeneradorLinea:
+    semilla: int
+    cinta: str
+    borde_trasero: float                 # m a lo largo de la cinta: dónde queda el borde trasero al aparecer
+    mezcla: dict[str, float]             # formato -> proporción
+    hueco: tuple[float, float]           # m, hueco entre cajas sobre la cinta de entrada, uniforme
+    desvio_lateral: float                # m
+    desvio_giro: float                   # rad
+    tasa_defectos: float
+    defectos: tuple[Defecto, ...]
+    grupo: dict[str, int]                # formato -> cuerpos que se reciclan
+
+
+@dataclass(frozen=True)
+class Indexado:
+    paso: float                          # m por indexado
+    periodo: float                       # s entre comienzos de indexado
+    velocidad: float                     # m/s, velocidad máxima
+    aceleracion: float                   # m/s²
+    desfase: float                       # s, cuándo empieza el primero
+
+
+@dataclass(frozen=True)
+class CintaU:
+    velocidad: float                     # m/s (continua) o 0 si es indexada
+    indexado: Indexado | None
+
+
+@dataclass(frozen=True)
+class Soporte:
+    """Bandejas (C2) o cajas de envío (C3): lo que viajan las cintas indexadas."""
+    cinta: str
+    medidas: tuple[float, float, float]  # m, largo (avance), ancho, alto
+    pared: float                         # m, espesor de pared (0: plano)
+    peso: float                          # kg
+    grupo: int
+
+
+@dataclass(frozen=True)
+class UniversoLinea:
+    nombre: str
+    disposicion: Path
+    duracion: float
+    paso: float
+    muestreo_hz: float
+    mu_cinta: float
+    cintas: dict[str, CintaU]
+    formatos: dict[str, Formato]
+    generador: GeneradorLinea
+    tolerancia_sigma: float
+    cola_objetivo: int
+    periodo_retiro: float
+    retiro_rechazo: float                # s en la tolva de rechazo hasta que se recicla
+    soportes: dict[str, Soporte]
+    tol_posicion: float
+    tol_giro: float
+    config: dict
+
+    def config_cintas(self) -> dict[str, dict]:
+        """Lo que necesita `Cintas`: velocidad inicial y mu de cada una."""
+        return {n: {"velocidad_m_s": c.velocidad, "mu": self.mu_cinta} for n, c in self.cintas.items()}
+
+
+def _ruta(p: str) -> Path:
+    p = Path(p)
+    return p if p.is_absolute() else RAIZ / p
+
+
+def _cargar_linea(cfg: dict) -> UniversoLinea:
+    g, tol = cfg["generador"], cfg["tolerancia_guion"]
+    formatos = {}
+    for n, f in cfg["formatos"].items():
+        med = f["medidas_mm"]
+        formatos[n] = Formato(n, (med["avance"] / 2000, med["ancho"] / 2000, med["alto"] / 2000),
+                              f["peso_g"] / 1000, f["sigma_g"] / 1000)
+    cintas = {}
+    for n, c in cfg["cintas"].items():
+        ix = c.get("indexado")
+        cintas[n] = CintaU(
+            float(c.get("velocidad_m_s", 0.0)),
+            None if ix is None else Indexado(ix["paso_mm"] / 1000, float(ix["periodo_s"]), float(ix["velocidad_m_s"]),
+                                             float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0))),
+        )
+    mezcla = {k: float(v) for k, v in g["mezcla"].items()}
+    if set(mezcla) - set(formatos):
+        raise ValueError(f"la mezcla usa formatos que no están definidos: {set(mezcla) - set(formatos)}")
+    if not math.isclose(sum(mezcla.values()), 1.0, abs_tol=1e-9):
+        raise ValueError("las proporciones de la mezcla tienen que sumar 1")
+    d = g["defectos"]
+    defectos = tuple(Defecto(n, float(v["peso_relativo"]), float(v["proporcion"])) for n, v in d["tipos"].items())
+    if defectos and not math.isclose(sum(x.proporcion for x in defectos), 1.0, abs_tol=1e-9):
+        raise ValueError("las proporciones de los defectos tienen que sumar 1")
+    soportes = {}
+    for n, s in cfg["soportes"].items():
+        med = s["medidas_mm"]
+        soportes[n] = Soporte(s["cinta"], (med["avance"] / 1000, med["ancho"] / 1000, med["alto"] / 1000),
+                              s.get("pared_mm", 0) / 1000, s["peso_g"] / 1000, int(s["grupo"]))
+    fc1 = cfg["final_c1"]
+    return UniversoLinea(
+        nombre=cfg["nombre"],
+        disposicion=_ruta(cfg["disposicion"]),
+        duracion=float(cfg["duracion_s"]),
+        paso=float(cfg["paso_s"]),
+        muestreo_hz=float(cfg["muestreo_hz"]),
+        mu_cinta=float(cfg["mu_cinta"]),
+        cintas=cintas,
+        formatos=formatos,
+        generador=GeneradorLinea(
+            semilla=int(g["semilla"]),
+            cinta=g["cinta"],
+            borde_trasero=g["borde_trasero_mm"] / 1000,
+            mezcla=mezcla,
+            hueco=(g["hueco_mm"][0] / 1000, g["hueco_mm"][1] / 1000),
+            desvio_lateral=g["desvio_lateral_mm"] / 1000,
+            desvio_giro=math.radians(g["desvio_giro_grados"]),
+            tasa_defectos=float(d["tasa"]),
+            defectos=defectos,
+            grupo={k: int(v) for k, v in g["grupo"].items()},
+        ),
+        tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
+        cola_objetivo=int(fc1["cola_objetivo"]),
+        periodo_retiro=float(fc1["periodo_retiro_s"]),
+        retiro_rechazo=float(cfg["retiro_rechazo_s"]),
+        soportes=soportes,
         tol_posicion=tol["posicion_mm"] / 1000,
         tol_giro=math.radians(tol["giro_grados"]),
         config=cfg,
