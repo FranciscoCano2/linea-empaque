@@ -96,6 +96,7 @@ class Disposicion:
     empujador: Empujador
     tolva: tuple[float, float, float, float, float, float]   # x0, x1, y0, y1, z piso, alto pared
     topes: dict[str, float]                                   # cinta -> alto del tope
+    guias: dict[str, tuple[float, float]]                     # cinta -> (separación, alto) de las guías laterales
     zonas: dict[str, Zona]
     palet: tuple[float, float, float, float]
     config: dict
@@ -129,6 +130,7 @@ def cargar(ruta: str | Path) -> Disposicion:
         tolva=(t["x_mm"][0] / 1000, t["x_mm"][1] / 1000, t["y_mm"][0] / 1000, t["y_mm"][1] / 1000,
                t["piso_mm"] / 1000, t["alto_pared_mm"] / 1000),
         topes={n: v["alto_mm"] / 1000 for n, v in cfg["topes"].items()},
+        guias={n: (v["separacion_mm"] / 1000, v["alto_mm"] / 1000) for n, v in cfg.get("guias", {}).items()},
         zonas={n: Zona(n, _mm(z["centro_mm"]), z["radio_mm"] / 1000, z["alimenta"]) for n, z in cfg["zonas"].items()},
         palet=(p["x"][0] / 1000, p["x"][1] / 1000, p["y"][0] / 1000, p["y"][1] / 1000),
         config=cfg,
@@ -139,7 +141,7 @@ def cargar(ruta: str | Path) -> Disposicion:
 
 def verificar(disp: Disposicion) -> None:
     """Errores de armado que conviene atrapar al cargar, no en la simulación."""
-    for n in [disp.balanza, disp.empujador.cinta, *disp.topes, *(s.cinta for s in disp.sensores.values())]:
+    for n in [disp.balanza, disp.empujador.cinta, *disp.topes, *disp.guias, *(s.cinta for s in disp.sensores.values())]:
         if n not in disp.cintas:
             raise ValueError(f"disposición {disp.nombre}: no hay una cinta {n!r}")
     for z in disp.zonas.values():
@@ -188,9 +190,21 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         caja_fija(f"tope_{n}", [*fin, zc + alto / 2 - 0.002], [0.006, t.ancho / 2 + 0.01, alto / 2], t.angulo,
                   rgba=VERDE_ESTACION)
 
+    # guías laterales: contienen la cola contra el tope, que si no se abre hacia los costados
+    for n, (sep, alto_g) in disp.guias.items():
+        t = disp.cintas[n]
+        lateral = np.array([-t.direccion[1], t.direccion[0]])
+        centro = (t.desde + t.hasta) / 2
+        for k, lado in enumerate((1, -1)):
+            p = centro + lateral * lado * (sep / 2 + 0.002)
+            caja_fija(f"guia_{n}_{k}", [*p, zc + 0.002 + alto_g / 2], [t.largo / 2, 0.002, alto_g / 2], t.angulo,
+                      rgba=GRIS_ESTRUCTURA, friction=[0.15, 0.005, 0.0001], priority=1)
+
     x0, x1, y0, y1, zp, alto = disp.tolva
     cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
     caja_fija("tolva_piso", [cx, cy, zp - 0.01], [mx, my, 0.01])
+    for k, (px, py) in enumerate(((x0 + 0.02, y0 + 0.02), (x1 - 0.02, y0 + 0.02), (x0 + 0.02, y1 - 0.02), (x1 - 0.02, y1 - 0.02))):
+        caja_fija(f"tolva_pata_{k}", [px, py, (zp - 0.02) / 2], [0.015, 0.015, (zp - 0.02) / 2], choca=False)
     caja_fija("tolva_pared_x0", [x0 - 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
     caja_fija("tolva_pared_x1", [x1 + 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
     caja_fija("tolva_pared_y0", [cx, y0 - 0.01, zp + alto / 2], [mx, 0.01, alto / 2], rgba=GUARDA)
@@ -203,7 +217,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         for k, lado in enumerate((1, -1)):
             p = s.pos + lateral * lado * (t.ancho / 2 + 0.02)
-            caja_fija(f"sensor_{s.nombre}_{k}", [*p, zc + 0.03], [0.008, 0.008, 0.04], t.angulo,
+            # del bastidor de la cinta hasta 5 cm sobre la superficie
+            z0, z1 = zc - esp - 0.04, zc + 0.05
+            caja_fija(f"sensor_{s.nombre}_{k}", [*p, (z0 + z1) / 2], [0.008, 0.008, (z1 - z0) / 2], t.angulo,
                       rgba=VERDE_ESTACION, choca=False)
 
     # pórtico de la cámara 1, solo visual
@@ -211,7 +227,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     lateral = np.array([-t.direccion[1], t.direccion[0]])
     for k, lado in enumerate((1, -1)):
         p = disp.camara1 + lateral * lado * (t.ancho / 2 + 0.03)
-        caja_fija(f"camara1_poste_{k}", [*p, zc + 0.15], [0.012, 0.012, 0.15], t.angulo, choca=False)
+        caja_fija(f"camara1_poste_{k}", [*p, (zc + 0.32) / 2], [0.012, 0.012, (zc + 0.32) / 2], t.angulo, choca=False)
     caja_fija("camara1_viga", [*disp.camara1, zc + 0.31], [0.012, t.ancho / 2 + 0.045, 0.012], t.angulo, choca=False)
     caja_fija("camara1", [*disp.camara1, zc + 0.28], [0.03, 0.03, 0.02], t.angulo, rgba=VERDE_ESTACION, choca=False)
 
@@ -229,6 +245,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     b.add_geom(name="empujador", type=mujoco.mjtGeom.mjGEOM_BOX, size=[e.largo / 2, 0.01, e.alto / 2],
                mass=2.0, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001])
     cuerpo_fijo = reposo - e.hacia * 0.06
-    caja_fija("empujador_cilindro", [*cuerpo_fijo, zc + e.alto / 2 + 0.002], [0.03, 0.05, 0.02], t.angulo, choca=False)
+    z_cil = zc + e.alto / 2 + 0.002
+    caja_fija("empujador_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
+    caja_fija("empujador_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
+              choca=False)
 
     return {"empujador": "empujador", "balanza": disp.balanza}

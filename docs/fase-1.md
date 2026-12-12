@@ -28,6 +28,7 @@ Criterio del anteproyecto: las cajas viajan, se pesan, se acumulan y se cuentan 
 - **Formato de cada caja:** lo da una cámara 1 simulada mínima ubicada antes de la balanza. Da solo el formato, sin ruido; la pose y los daños llegan en F2.
 - **Sensores de presencia por haz:** rayos (`mj_ray`) cruzando la cinta. Se graban los flancos y sirven para contar y para disparar la balanza y el empujador.
 - **Empujador de rechazo:** pistón lateral cinemático que saca de C1 la caja rechazada y la tira a la tolva de rechazo. Lo dispara un seguimiento por encoder (registro de desplazamiento desde la balanza) confirmado por un sensor frente al empujador.
+- **Tolva de rechazo:** las cajas rechazadas se juntan adentro y la tolva se vacía entera cuando tiene 6 (`vaciar_tolva_con`), como la vaciaría un operario. Pedido del usuario (12/12/2026).
 - **Final de C1:**
   - tope donde las cajas se acumulan en cola;
   - sin delta todavía: un retiro desde arriba, a ritmo configurable, saca la primera caja de la cola, como lo va a hacer el delta. El cuerpo vuelve al grupo de cajas.
@@ -71,10 +72,10 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
 | Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,82; salida 0,82 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
 | Sensor S1 | 0,68 | cruza la entrada de la balanza | abre la ventana de pesaje |
-| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | paleta de 140 mm; carrera de 0,16 m en 70 ms, 10 ms afuera y 70 ms de vuelta |
+| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | paleta de 140 mm; carrera de 0,20 m en 70 ms, 10 ms afuera y 70 ms de vuelta |
 | Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m; paredes hasta 1,00 m, más altas que la cinta, para frenar las cajas que salen despedidas |
 | Zona del delta (F2) | centro 2,48 | centro 0,27 | Ø 0,9 m: cubre C1 de 2,12 a 2,80 (tope a 0,42 m del centro) y C2 de 2,13 a 2,83 |
-| Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja |
+| Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja; guías laterales de 15 mm de alto, a 180 mm entre sí, en todo el tramo de 1,30 a 2,80 |
 | C2 indexada (−x) | 3,10 a 0 | 0,40 a 0,70 | bandejas de kit; el tramo de 3,10 a 2,83 es la espera de la bandeja vacía siguiente |
 | Zona del SCARA (F4) | centro 0,25 | centro 0,90 | alcance 0,5 m: final de C2 a 0,43 m; cubre el inicio de C3 |
 | C3 indexada (+x) | 0 a 2,60 | 1,00 a 1,45 | cajas de envío |
@@ -105,7 +106,8 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 - [x] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
 - [x] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
   - El pesaje descarta los primeros 5 ms después de que baja S1: el haz se libera 1 a 4 ms antes de que la caja deje de tocar la espaciadora, y esas lecturas parciales daban un sesgo de −0,14 %. Con el asentamiento, el error medido en 121 pesajes (1 min de `f1-corto`) es de 0,028 g como máximo.
-  - El empujador hace una carrera corta y rápida (0,16 m en 70 ms, ciclo de 150 ms): alcanza con pasar el centro de la caja más allá del borde de la cinta, y vuelve antes de que llegue la caja siguiente (unos 195 ms con el hueco mínimo). En 1 min, 6 disparos y 6 cajas en la tolva.
+  - El empujador hace una carrera corta y rápida (0,20 m en 70 ms, ciclo de 150 ms): alcanza con pasar el centro de la caja bien más allá del borde de la cinta, y vuelve antes de que llegue la caja siguiente (unos 195 ms con el hueco mínimo).
+  - Con 0,16 m, en `f1-suelto` dos F1 quedaron con el centro justo sobre el borde de la cinta (y = −0,10), siguieron hasta la cola y la trabaron: la presión de la cola sacó 13 cajas por los costados. Se subió la carrera a 0,20 m y se agregaron guías laterales en el último tramo de C1 (decisión auxiliar, avisada).
 - [x] Acumulación contra el tope y retiro desde arriba (agente: sonnet): el retiro toma la primera caja de la cola cuando la cola tiene al menos `cola_objetivo` cajas quietas (10), cada `periodo_retiro_s` (0,45 s) como mucho; la sube 12 cm en 0,25 s y la devuelve al grupo.
 - [x] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
   - La posición de las cintas indexadas y la carrera del empujador no se graban muestreadas: el guion lleva el perfil y los instantes de arranque (comienzo de cada indexado, cada disparo), y el reproductor calcula con el mismo perfil que la simulación. Pesa casi nada y en F3 sirve igual, cuando los arranques los decida el PLC.

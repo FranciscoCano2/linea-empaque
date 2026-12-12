@@ -38,6 +38,7 @@ MU_CAJA = 0.6
 ALZADA = 0.12            # m que sube la caja en el retiro desde arriba
 T_ALZADA = 0.25          # s que tarda
 V_COLA = 0.02            # m/s: por debajo, la caja está quieta en la cola
+ASIENTO_TOLVA = 1.0     # s: la tolva no se vacía hasta que la última caja lleva esto adentro
 
 
 @dataclass
@@ -358,6 +359,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         mujoco.mj_kinematics(m, d)
 
         # 3. bajas: alzadas que terminaron y caídas que ya pasaron su tiempo en el piso
+        en_tolva = [a for a in activas if a.estado == "caida" and a.destino == "rechazo"]
+        vaciar = len(en_tolva) >= u.vaciar_tolva_con and all(t - a.desde >= ASIENTO_TOLVA for a in en_tolva)
         siguen = []
         for a in activas:
             b = a.cuerpo.body
@@ -365,8 +368,12 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                 x, y = d.xpos[b][:2]
                 a.estado, a.desde = "caida", t
                 a.destino = "rechazo" if (x0 <= x <= x1 and y0 <= y <= y1) else "perdida"
+                cont["rechazo" if a.destino == "rechazo" else "perdidas"] += 1
+            # la tolva de rechazo se vacía entera cuando junta `vaciar_tolva_con` cajas
+            # quietas; las perdidas se retiran solas después de `retiro_rechazo`
             fin = (a.estado == "alzada" and t - a.desde >= T_ALZADA) or \
-                  (a.estado == "caida" and t - a.desde >= u.retiro_rechazo)
+                  (a.estado == "caida" and a.destino == "perdida" and t - a.desde >= u.retiro_rechazo) or \
+                  (a.estado == "caida" and a.destino == "rechazo" and vaciar)
             if fin:
                 if a.estado == "alzada":
                     a.destino = "retirada"
@@ -374,7 +381,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                     a.pieza.muestrear(t, d, b)
                 a.pieza.desaparece = t
                 a.pieza.destino = a.destino
-                cont[{"retirada": "retiradas", "rechazo": "rechazo", "perdida": "perdidas"}[a.destino]] += 1
+                if a.destino == "retirada":
+                    cont["retiradas"] += 1
                 grupo.baja(d, a.cuerpo)
             else:
                 siguen.append(a)
@@ -426,8 +434,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         for a, _ in ind["vivos"]:
             a.pieza.desaparece = u.duracion
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
-    cont["cayendo_a_rechazo"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
-    cont["cayendo_perdidas"] = sum(a.estado == "caida" and a.destino == "perdida" for a in activas)
+    cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos)
 

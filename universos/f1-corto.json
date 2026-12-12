@@ -101,17 +101,15 @@
         }
       }
     },
-    "grupo": {
-      "F1": 25,
-      "F2": 25
-    }
+    "grupo": { "F1": 30, "F2": 30 }
   },
   "balanza": { "tolerancia_sigma": 3, "asentamiento_ms": 5, "ventana_ms": 100 },
   "final_c1": {
     "cola_objetivo": 10,
     "periodo_retiro_s": 0.45
   },
-  "retiro_rechazo_s": 3.0,
+  "retiro_perdidas_s": 3.0,
+  "vaciar_tolva_con": 6,
   "soportes": {
     "bandeja": {
       "cinta": "c2",
