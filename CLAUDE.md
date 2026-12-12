@@ -11,7 +11,13 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 ### Planificación y asignación de agentes
 
-Todo plan asigna a cada tarea, de forma explícita, el agente o modelo **suficiente** para hacerla: el más chico y barato que alcance, no el más capaz.
+Por defecto las tareas se hacen en la sesión principal: un subagente arranca sin contexto y lo tiene
+que reconstruir, así que delegar algo de pocas llamadas a herramientas cuesta más de lo que ahorra.
+Delegar solo trabajo grande, independiente y paralelizable (por ejemplo, varias búsquedas amplias a la
+vez), con un encargo autocontenido: archivos exactos y qué tiene que devolver. La auditoría de cierre
+de fase es la excepción: la hace siempre un subagente que no escribió el código.
+
+Cuando una tarea se delega, usar el modelo más chico que alcance:
 
 | Tipo de tarea | Agente |
 | --- | --- |
@@ -19,7 +25,7 @@ Todo plan asigna a cada tarea, de forma explícita, el agente o modelo **suficie
 | Implementación normal: componentes, escenas, lógica de estaciones, tests | Sonnet |
 | Arquitectura, cinemática no trivial, optimización, depuración difícil, decisiones con varias alternativas | Opus |
 
-Cada tarea del plan se escribe con su agente: `- [ ] Tarea (agente: sonnet)`. Si una tarea resulta más difícil de lo previsto, se reasigna y se anota el motivo.
+Las tareas delegadas se escriben con su agente: `- [ ] Tarea (agente: sonnet)`. Si una resulta más difícil de lo previsto, se reasigna y se anota el motivo.
 
 ### Tests y auditorías: al final de cada etapa
 
@@ -38,7 +44,9 @@ Para ahorrar tiempo y tokens, **los tests y las auditorías se hacen al cierre d
 
 - **Plugin parallax-threejs:** depuración de three.js, Playwright y Chrome DevTools para abrir el reproductor, medir fps y sacar capturas; regresión visual entre fases.
 - **Plugin code-review:** auditoría de código al cierre de fase.
-- **Skill frontend-design:** para la HMI y el selector de universos. La interfaz no debe verse genérica ni "hecha con IA". Todavía no está instalada: instalarla antes de F3.
+- **Skill frontend-design:** para la HMI y el selector de universos. Todavía no está instalada: instalarla antes de F3.
+  No usar fondo crema o blanco roto, palabras en cursiva como acento en los títulos, rótulos de sección
+  numerados "01/02/03", rótulos en tipografía monoespaciada ni botones en forma de píldora.
 - **Skill dataviz:** para el histograma de pesos, los contadores y cualquier gráfico de la HMI.
 
 ### Alcance
