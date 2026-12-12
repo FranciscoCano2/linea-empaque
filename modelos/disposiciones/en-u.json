@@ -6,8 +6,8 @@
   "cintas": {
     "c1_entrada": { "desde_mm": [0, 0], "hasta_mm": [500, 0], "ancho_mm": 200 },
     "espaciadora": { "desde_mm": [500, 0], "hasta_mm": [680, 0], "ancho_mm": 200 },
-    "balanza": { "desde_mm": [680, 0], "hasta_mm": [860, 0], "ancho_mm": 200 },
-    "salida": { "desde_mm": [860, 0], "hasta_mm": [1300, 0], "ancho_mm": 200 },
+    "balanza": { "desde_mm": [680, 0], "hasta_mm": [820, 0], "ancho_mm": 200 },
+    "salida": { "desde_mm": [820, 0], "hasta_mm": [1300, 0], "ancho_mm": 200 },
     "c1": { "desde_mm": [1300, 0], "hasta_mm": [2800, 0], "ancho_mm": 200 },
     "c2": { "desde_mm": [3100, 550], "hasta_mm": [0, 550], "ancho_mm": 300 },
     "c3": { "desde_mm": [0, 1225], "hasta_mm": [2600, 1225], "ancho_mm": 450 }

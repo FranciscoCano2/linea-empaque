@@ -69,7 +69,7 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | --- | --- | --- | --- |
 | C1 continua (+x) | 0 a 2,80 | −0,10 a 0,10 | 0,20 m de ancho (entra F3 de 140 mm a lo ancho) |
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
-| Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,86; salida 0,86 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
+| Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,82; salida 0,82 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
 | Sensor S1 | 0,68 | cruza la entrada de la balanza | abre la ventana de pesaje |
 | Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | carrera de 0,30 m |
 | Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m |
@@ -85,8 +85,10 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 
 - El generador sortea el **hueco** entre cajas sobre la entrada de C1, no el paso de centro a centro.
 - Sobre los tramos rápidos, hueco = factor × (largo de adelante + hueco en C1) − largo de adelante; con factor 2, largo de adelante + 2 × hueco en C1.
-- Largo de la balanza = caja más larga (F2, 80 mm) + velocidad × tiempo de pesaje. Con 0,5 m/s y 0,2 s, 180 mm; el tiempo de pesaje se mide en su tarea.
-- El hueco necesario en la balanza es su largo menos la caja más corta. Con 180 mm y F1, 120 mm, que en C1 son 30 mm.
+- Largo de la balanza = largo de la caja más larga, girada como puede llegar (F2 a 2°: 84 mm) + velocidad × ventana de pesaje.
+- La ventana de pesaje empieza cuando el borde trasero libera S1 (la caja está entera sobre la balanza) y tiene que terminar antes de que entre la caja siguiente: el hueco sobre los tramos rápidos tiene que ser de al menos velocidad × ventana. Con F1 detrás y la espaciadora al doble, ese hueco es de 60 mm + 2 × el de C1, así que alcanza con cualquier hueco en C1.
+- **Medido (12/12/2026, `sim/experimentos/f1_balanza.py`, 38 cajas):** la lectura simulada se asienta en unos 20 ms. Promediando 100 ms desde que se libera S1, el error máximo es de 0,013 g, 15 veces menos que el criterio de 0,2 g. Con 50 ms ya da 0,012 g, pero se deja 100 ms como margen: una celda de carga real necesita filtrar.
+- **Balanza fijada en 140 mm** (84 mm + 0,5 m/s × 0,1 s), con ventana de 100 ms. Medido: cada caja está entera y sola sobre la balanza entre 112 y 159 ms.
 - El empujador va sobre la salida, a la velocidad de la balanza, donde los huecos todavía son grandes: con huecos de 30 mm en C1 la paleta del empujador tocaría la caja siguiente. Es una decisión auxiliar, avisada.
 - La velocidad de la espaciadora es otro parámetro del universo, para el optimizador de F7.
 
@@ -97,7 +99,7 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 - [x] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
 - [ ] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
 - [ ] Escena F1 armada con MjSpec desde `modelos/disposiciones/en-u.json`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
-- [ ] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
+- [x] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
 - [ ] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
 - [ ] Acumulación contra el tope y retiro desde arriba (agente: sonnet)
 - [ ] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)

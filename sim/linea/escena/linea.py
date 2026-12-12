@@ -162,7 +162,9 @@ class Activa:
     destino: str = ""           # cómo terminó: retirada · rechazo · perdida
 
 
-def correr_linea(u: UniversoLinea) -> ResultadoLinea:
+def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
+    """`observador(t, m, d, activas)`, si se pasa, se llama en cada paso después de mj_step
+    (para experimentos y mediciones; no cambia la simulación)."""
     mod = armar_modelo(u)
     m, disp = mod.m, mod.disposicion
     d = mujoco.MjData(m)
@@ -264,6 +266,8 @@ def correr_linea(u: UniversoLinea) -> ResultadoLinea:
         mujoco.mj_step(m, d)
         if d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number or np.abs(d.qvel).max() > V_MAX:
             raise RuntimeError(f"simulación inestable en t = {d.time:.3f} s")
+        if observador is not None:
+            observador(d.time, m, d, activas)
 
     for a in activas:
         a.pieza.desaparece = u.duracion
