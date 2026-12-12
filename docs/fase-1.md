@@ -1,0 +1,93 @@
+# F1 · Cintas, cajas y balanza
+
+## Objetivo
+
+Armar la parte de la línea que mueve y controla cajas, sin robots: C1 continua con balanza dinámica, sensores de presencia y empujador de rechazo, y C2 y C3 indexadas. Desde esta fase cada corrida es un universo con métricas (entradas, aceptadas, rechazadas, perdidas) grabadas en el guion.
+
+Criterio del anteproyecto: las cajas viajan, se pesan, se acumulan y se cuentan sin atravesarse, y las que están fuera de peso salen a rechazo.
+
+## Punto de partida (F0)
+
+- Cinta por arrastre (`sim/linea/escena/cinta.py`): geom fijo sin fricción, condim 1 y prioridad, con una fuerza que imita la fricción contra una superficie que se mueve. Paso de 1 ms.
+- Generador con semilla, simulación con un grupo de cuerpos que se reciclan, guion propio v1 (JSON + claves reducidas) y reproductor three.js con línea de tiempo y HUD.
+- La tolva de F0 era un sumidero de prueba. Se reemplaza por la tolva de rechazo real y un retiro al final de C1.
+
+## Alcance
+
+- **Disposición en planta** de C1, C2 y C3 con lugar reservado para la cámara 1, el delta (F2), el SCARA (F4) y el paletizador (F5). Se propone en un plano antes de modelar.
+- **Formatos:** los tres de la tabla del anteproyecto, configurables en el universo; se prueba con dos (F1 y F2). Cada caja apoyada en su cara más estable.
+- **Generador por formato:** mezcla de formatos con proporciones configurables, peso normal por formato y defectos inyectados a una tasa configurable:
+  - faltante sin prospecto (−15 % del nominal);
+  - faltante sin blíster (−40 %);
+  - sobrepeso (+15 %).
+- **C1 continua** con encoder: posición de la cinta en función del tiempo.
+- **Balanza dinámica:**
+  - tramo de C1 sobre una celda de carga simulada (un geom de cinta propio);
+  - lectura = suma de las fuerzas normales de contacto ÷ g, promediada mientras la caja está entera y sola sobre el tramo;
+  - acepta si el peso queda dentro del nominal del formato ± la tolerancia (por defecto ±3σ).
+- **Formato de cada caja:** lo da una cámara 1 simulada mínima ubicada antes de la balanza. Da solo el formato, sin ruido; la pose y los daños llegan en F2.
+- **Sensores de presencia por haz:** rayos (`mj_ray`) cruzando la cinta. Se graban los flancos y sirven para contar y para disparar la balanza y el empujador.
+- **Empujador de rechazo:** pistón lateral cinemático que saca de C1 la caja rechazada y la tira a la tolva de rechazo. Lo dispara un seguimiento por encoder (registro de desplazamiento desde la balanza) confirmado por un sensor frente al empujador.
+- **Final de C1:**
+  - tope donde las cajas se acumulan en cola;
+  - sin delta todavía: un retiro desde arriba, a ritmo configurable, saca la primera caja de la cola, como lo va a hacer el delta. El cuerpo vuelve al grupo de cajas.
+- **C2 y C3 indexadas:**
+  - perfil de velocidad trapezoidal con aceleración y paso configurables;
+  - llevan bandejas vacías (C2) y cajas de envío vacías (C3) que entran por un extremo y se retiran por el otro;
+  - sin PLC todavía, indexan cada un período fijo.
+- **Lógica mínima de la entrada** en `sim/linea/plc/entrada.py`: función de scan con el seguimiento por encoder, la decisión de la balanza y el disparo del empujador. En F3 se convierte en máquina de estados con la tabla de E/S.
+- **Guion v2:**
+  - posición de cada cinta en función del tiempo (para C2 y C3 indexadas, y para la textura del reproductor);
+  - claves de los mecanismos (empujador);
+  - eventos: flancos de sensores, pesaje (formato, peso medido, aceptada o rechazada) y contadores;
+  - métricas de la corrida en el encabezado.
+- **Reproductor:**
+  - dibuja la escena nueva (tres cintas, balanza, sensores, empujador, tolva de rechazo, tope, bandejas y cajas de envío) y mueve cada cinta según su posición grabada;
+  - el HUD suma contadores (entradas, aceptadas, rechazadas) y el último peso.
+- **Universos:**
+  - `f1-suelto.json`: dos formatos, 5 % de defectos, 10 min;
+  - uno corto para tests.
+
+Fuera de alcance: robots, cámara con imagen (pose, daños), máquinas de estado y tabla de E/S (F3), HMI con histograma y selector de universo (F3), alimentador de cajas de envío (F4), modo pack, volteador.
+
+## Decisiones a confirmar antes de empezar
+
+1. **Formatos de prueba:** F1 y F2, mitad y mitad. Si el kit va a llevar F1 a F3, la mezcla se cambia en el universo.
+2. **De dónde sale el formato para la balanza:** cámara 1 simulada mínima que da solo el formato. La alternativa es clasificar por peso; se descarta porque una F2 sin blíster (27 g) cae cerca de una F1.
+3. **Final de C1 sin delta:** retiro desde arriba, a ritmo fijo, de la primera caja de la cola.
+4. **Valores de los defectos:** −15 %, −40 % y +15 % del nominal, con tasa total del 5 %. Son valores de partida editables en cada universo.
+
+## Tareas
+
+- [ ] Proponer la disposición en planta (plano con medidas y lugar de cada estación futura) y confirmarla con el usuario (agente: opus)
+- [ ] Universo v2: formatos, mezcla, defectos, tolerancia, cintas (continua o indexada) y estaciones; validación al cargar (agente: sonnet)
+- [ ] Generador por formato con defectos inyectados, con secuencia independiente de la duración (agente: sonnet)
+- [ ] Cinta indexada: perfil trapezoidal sobre el modelo por arrastre. Medir cuánto resbalan bandejas y cajas de envío al acelerar y, si resbalan, comparar con tacos fijos a la cinta (agente: opus)
+- [ ] Escena F1 en `modelos/escena-f1.xml`: tres cintas, tramo de balanza, tope, empujador, tolva de rechazo, sensores (agente: sonnet)
+- [ ] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
+- [ ] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
+- [ ] Acumulación contra el tope y retiro desde arriba (agente: sonnet)
+- [ ] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
+- [ ] Reproductor: escena F1, cintas con su posición grabada, empujador y contadores en el HUD (agente: sonnet)
+
+## Cierre de la fase (al final, todo junto)
+
+1. **Tests:** generador por formato y defectos; lectura de la balanza; disparo del empujador; cinta indexada; guion v2 de ida y vuelta; determinismo; lector v2 en el reproductor.
+2. **Auditoría:** revisión del código por un subagente que no lo escribió.
+3. **Criterio de cierre**, sobre `f1-suelto` (10 min simulados):
+   - Ninguna caja perdida: cada caja termina retirada al final de C1, en la tolva de rechazo o todavía en la cinta.
+   - Ninguna caja atraviesa otra ni la cinta (solape < 1 mm) y ninguna se vuelve inestable.
+   - Balanza: error de lectura < 0,2 g en todas las cajas (σ del formato F1: 1 g).
+   - Toda caja cuyo peso real queda fuera de tolerancia va a la tolva de rechazo, y ninguna dentro de tolerancia va a rechazo. Se excluyen las cajas a menos de 0,2 g del límite, que se informan aparte.
+   - Cola de al menos 10 cajas contra el tope sin temblar (velocidad media < 1 mm/s).
+   - C2 y C3 indexan con un error de posición final < 0,5 mm, y bandejas y cajas de envío no resbalan más de 0,5 mm.
+   - Contadores coherentes: entradas = aceptadas + rechazadas + en cinta, y los flancos de los sensores coinciden con las cajas generadas.
+   - El guion sale idéntico byte a byte al repetir el universo y pesa < 0,5 MB por minuto simulado.
+   - Reproductor: 60 fps en Chrome de escritorio y 30 o más en el celular del autor.
+4. **Informe:** `docs/informes/AAAA-MM-DD-rNN-fase-1-cintas-balanza.md`.
+
+## Queda abierto
+
+- El costo del precálculo (45 a 60 s por minuto simulado en F0) va a crecer con más cuerpos. Si `f1-suelto` pasa de 15 min de reloj, conviene acelerarlo antes de F2.
+- El encuadre de la cámara en el celular en vertical (de F0) se resuelve en F3, con la HMI.
+- El modelo del celular con que se mide no está anotado.

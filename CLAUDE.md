@@ -4,7 +4,7 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
 - Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
-- Fase actual: **F1 · cintas, cajas y balanza** (consigna por escribir en `docs/fase-1.md`). F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
+- Fase actual: **F1 · cintas, cajas y balanza** → `docs/fase-1.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
 - Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, que se cierra en F6. No el sistema completo.
 
 ## Reglas de trabajo
