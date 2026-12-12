@@ -103,7 +103,9 @@ class Cintas:
             # la velocidad angular de una junta libre está en ejes del cuerpo: pasarla a z del mundo
             w_local = np.stack([d.qvel[dof + 3], d.qvel[dof + 4], d.qvel[dof + 5]], axis=1)
             w = np.einsum("ij,ij->i", d.xmat[cuerpos_c][:, 6:9], w_local)
-            masa = m.body_subtreemass[cuerpos_c]
+            # body_mass y no body_subtreemass: el simulador cambia la masa de cada caja al darla de
+            # alta y subtreemass no se recalcula (las cajas son cuerpos de un solo nivel)
+            masa = m.body_mass[cuerpos_c]
             v_cinta = c.velocidad * c.direccion[:2]
             f = -K_ARRASTRE * masa[:, None] * (v - v_cinta)
             limite = c.mu * n_c

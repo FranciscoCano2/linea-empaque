@@ -5,7 +5,8 @@ import { leerGuion } from './reproductor/guion';
 import { Reloj } from './reproductor/reloj';
 
 // ?guion=<nombre> elige el guion; por defecto, el universo de prueba de F0
-const nombre = new URLSearchParams(location.search).get('guion') ?? 'f0-prueba';
+const pedido = new URLSearchParams(location.search).get('guion') ?? 'f0-prueba';
+const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : 'f0-prueba';
 
 async function iniciar(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -32,6 +33,9 @@ async function iniciar(): Promise<void> {
 }
 
 iniciar().catch((e: unknown) => {
-  document.body.insertAdjacentHTML('beforeend', `<p class="error">${String(e)}</p>`);
+  const p = document.createElement('p');
+  p.className = 'error';
+  p.textContent = String(e);
+  document.body.appendChild(p);
   console.error(e);
 });

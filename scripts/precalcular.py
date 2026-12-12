@@ -1,4 +1,4 @@
-"""Precálculo de un universo: simula y escribe el guion en salidas/.
+"""Precálculo de un universo: simula y escribe el guion en salidas/guiones/.
 
 Uso (desde la raíz del repo):
     sim/.venv/Scripts/python scripts/precalcular.py universos/f0-prueba.json
@@ -23,7 +23,7 @@ from linea.guion.formato import escribir  # noqa: E402
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("universo", nargs="+", help="archivos JSON de universos")
-    ap.add_argument("--salidas", default=str(RAIZ / "salidas"))
+    ap.add_argument("--salidas", default=str(RAIZ / "salidas" / "guiones"))
     args = ap.parse_args()
     for ruta in args.universo:
         u = cargar(ruta)

@@ -74,6 +74,7 @@ export function* piezasActivas(g: Guion, instante: number): Generator<Pieza> {
   for (let k = primeraCandidata(g, instante); k < g.piezas.length; k++) {
     const p = g.piezas[k];
     if (p.aparece_s > instante) break;
-    if (instante < p.desaparece_s) yield p;
+    // desaparece_s == duración: seguía en escena al terminar, no se retiró
+    if (instante < p.desaparece_s || p.desaparece_s >= g.encabezado.duracion_s) yield p;
   }
 }

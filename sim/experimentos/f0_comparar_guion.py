@@ -7,7 +7,7 @@ tiene de otro modo). Compara tamaños crudos y comprimidos con gzip, y como refe
 el volcado de todas las poses a 30 Hz sin reducir.
 
 Uso (desde la raíz, después de scripts/precalcular.py universos/f0-prueba.json):
-    sim/.venv/Scripts/python sim/experimentos/f0_comparar_guion.py salidas/f0-prueba.guion
+    sim/.venv/Scripts/python sim/experimentos/f0_comparar_guion.py salidas/guiones/f0-prueba.guion
 """
 
 from __future__ import annotations
@@ -64,9 +64,14 @@ def glb(g: Guion) -> bytes:
         a_tr = agregar(c["p"].astype(np.float32), "VEC3", FLOAT)
         q = c["q"][:, [1, 2, 3, 0]].copy()          # glTF: x, y, z, w
         a_rot = agregar(q.astype(np.int16), "VEC4", SHORT, normalizado=True)
-        te = np.array([0.0, p["aparece_s"], p["desaparece_s"]], np.float32)
+        if p["aparece_s"] > 0:
+            te = np.array([0.0, p["aparece_s"], p["desaparece_s"]], np.float32)
+            esc = np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]], np.float32)
+        else:   # glTF pide tiempos estrictamente crecientes
+            te = np.array([0.0, p["desaparece_s"]], np.float32)
+            esc = np.array([[1, 1, 1], [0, 0, 0]], np.float32)
         a_te = agregar(te, "SCALAR", FLOAT, minmax=True)
-        a_esc = agregar(np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]], np.float32), "VEC3", FLOAT)
+        a_esc = agregar(esc, "VEC3", FLOAT)
         for camino, entrada, salida, interp in (
             ("translation", a_t, a_tr, "LINEAR"),
             ("rotation", a_t, a_rot, "LINEAR"),
@@ -101,7 +106,9 @@ def main() -> None:
     enc = g.encabezado
     minutos = enc["duracion_s"] / 60
     b = glb(g)
-    Path(ruta.with_suffix(".glb")).write_bytes(b)
+    destino = ruta.parent.parent / "experimentos" / ruta.with_suffix(".glb").name
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(b)
 
     n_claves = np.array([p["claves"] for p in enc["piezas"]])
     vida = np.array([p["desaparece_s"] - p["aparece_s"] for p in enc["piezas"]])

@@ -48,6 +48,13 @@ def reducir(t: np.ndarray, pos: np.ndarray, quat: np.ndarray, tol_pos: float, to
         i, j = pila.pop()
         if j - i < 2:
             continue
+        if np.dot(quat[i], quat[j]) < 0:
+            # el reproductor iría por el camino corto y esta validación por el largo: partir
+            m = (i + j) // 2
+            guardar[m] = True
+            pila.append((i, m))
+            pila.append((m, j))
+            continue
         k = np.arange(i + 1, j)
         a = (t[k] - t[i]) / (t[j] - t[i])
         p = pos[i] + a[:, None] * (pos[j] - pos[i])

@@ -20,7 +20,7 @@ export class Controles {
     raiz.insertAdjacentHTML(
       'beforeend',
       `<div class="hud">
-        <div class="hud-titulo">${universo}</div>
+        <div class="hud-titulo"></div>
         <dl>
           <dt>fps</dt><dd data-id="fps">–</dd>
           <dt>tiempo</dt><dd data-id="tiempo">–</dd>
@@ -36,6 +36,7 @@ export class Controles {
         </select>
       </div>`,
     );
+    raiz.querySelector('.hud-titulo')!.textContent = universo;
     const $ = <T extends HTMLElement>(id: string) => raiz.querySelector(`[data-id="${id}"]`) as T;
     this.fps = $('fps');
     this.tiempo = $('tiempo');

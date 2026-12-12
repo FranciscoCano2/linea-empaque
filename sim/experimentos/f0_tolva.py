@@ -1,45 +1,49 @@
-"""F0 · Estabilidad de una pila de cajas F1 en la tolva según las opciones del solver.
+"""F0 · Paso de simulación: ¿con qué paso la pila de cajas en la tolva queda estable?
 
-Deja caer 12 cajas desde 0,4 m (como si salieran de la cinta a 0,25 m/s) y mide la
-velocidad angular máxima con la pila ya quieta (de 3 a 6 s). Una pila estable da ~0.
+Corre el universo de prueba (30 s, unas 75 cajas que caen a la tolva) con paso de 2 ms
+y de 1 ms, para tres semillas, sin la guarda de inestabilidad, y cuenta las cajas que
+salen despedidas (alguna posición a más de 3 m del origen).
+
+Uso (desde la raíz del repo):
+    sim/.venv/Scripts/python sim/experimentos/f0_tolva.py
+
+Resultado (mujoco 3.17.0, 12/12/2026):
+  paso 2 ms  semilla 20261211: 1 caja despedida (29); semilla 1: ninguna; semilla 2: 1 (26)
+  paso 1 ms  ninguna en las tres semillas
+  (Antes de corregir la masa del arrastre y el atraso de xpos, con 2 ms y 60 s salían
+  despedidas las cajas 29, 45 y 119.)
+  Otras opciones probadas con 2 ms sin éxito: cono elíptico, armadura y amortiguamiento
+  en las juntas libres, margen de contacto de 1 mm, condim 4. Se elige 1 ms.
 """
+
+from __future__ import annotations
+
+import dataclasses
 import sys
-import numpy as np, mujoco
+from pathlib import Path
 
-ESCENA = "../modelos/escena-f0.xml"
+import numpy as np
 
-def correr(opt: dict, flags: dict, n=12, dur=6.0, semilla=1):
-    spec = mujoco.MjSpec.from_file(ESCENA)
-    pl = spec.body("caja"); g = pl.geoms[0]
-    rng = np.random.default_rng(semilla)
-    for i in range(n):
-        b = spec.worldbody.add_body(name=f"c{i}", pos=[2.1 + rng.uniform(-0.05, 0.15), rng.uniform(-0.05, 0.05), 0.8 + 0.05*i])
-        b.add_freejoint(); b.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=g.size, mass=g.mass, friction=g.friction)
-    spec.delete(pl)
-    m = spec.compile()
-    for k, v in opt.items(): setattr(m.opt, k, v)
-    for k, v in flags.items():
-        if v: m.opt.enableflags |= v
-    d = mujoco.MjData(m)
-    for i in range(n):
-        d.qvel[6*i] = 0.25
-    wmax = 0.0; pasos = int(dur/m.opt.timestep)
-    for k in range(pasos):
-        mujoco.mj_step(m, d)
-        if d.time > 3.0:
-            w = np.abs(d.qvel.reshape(n, 6)[:, 3:]).max(); wmax = max(wmax, w)
-    z = d.qpos.reshape(n, 7)[:, 2]
-    return wmax, z.min(), z.max()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linea.escena.simulacion as S  # noqa: E402
+from linea.escena.universo import RAIZ, cargar  # noqa: E402
 
-casos = {
-  "base (implicitfast, 2 ms)": ({}, {}),
-  "cono elíptico": ({"cone": mujoco.mjtCone.mjCONE_ELLIPTIC}, {}),
-  "paso 1 ms": ({"timestep": 0.001}, {}),
-  "integrador Euler": ({"integrator": mujoco.mjtIntegrator.mjINT_EULER}, {}),
-  "RK4": ({"integrator": mujoco.mjtIntegrator.mjINT_RK4}, {}),
-  "dormir (sleep)": ({}, {"sleep": mujoco.mjtEnableBit.mjENBL_SLEEP}),
-  "noslip 3": ({"noslip_iterations": 3}, {}),
-}
-for nombre, (o, f) in casos.items():
-    res = [correr(o, f, semilla=s) for s in (1, 2, 3)]
-    print(f"{nombre:28s} w_max quieta [rad/s] = {[round(r[0], 3) for r in res]}  z min/max = {[(round(r[1],3), round(r[2],3)) for r in res]}")
+
+def despedidas(paso: float, semilla: int, duracion: float = 30.0) -> list[int]:
+    u = cargar(RAIZ / "universos" / "f0-prueba.json")
+    u = dataclasses.replace(
+        u, paso=paso, duracion=duracion, generador=dataclasses.replace(u.generador, semilla=semilla)
+    )
+    guarda, S.V_MAX = S.V_MAX, float("inf")
+    try:
+        r = S.correr(u)
+    finally:
+        S.V_MAX = guarda
+    return [p.caja.id for p in r.piezas if np.abs(np.asarray(p.pos)).max() > 3]
+
+
+if __name__ == "__main__":
+    for paso in (0.002, 0.001):
+        for semilla in (20261211, 1, 2):
+            malas = despedidas(paso, semilla)
+            print(f"paso {paso * 1e3:.0f} ms  semilla {semilla}: {len(malas)} cajas despedidas {malas}", flush=True)

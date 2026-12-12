@@ -103,6 +103,9 @@ def correr(u: Universo) -> Resultado:
 
     for k in range(pasos + 1):
         t = k * u.paso
+        # mj_step deja xpos/xquat con el estado de antes de integrar: recalcularlos para
+        # que lo que se muestrea y lo que se compara sea el estado en t
+        mujoco.mj_kinematics(m, d)
 
         # altas: las cajas cuyo tiempo de entrada ya llegó
         while proxima < len(cajas) and cajas[proxima].t <= t + 1e-12:
