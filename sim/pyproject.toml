@@ -1,0 +1,9 @@
+[project]
+name = "linea"
+version = "0.0.0"
+description = "Precálculo fuera de línea de la línea de empaque"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
