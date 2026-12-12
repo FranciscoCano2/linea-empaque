@@ -6,7 +6,7 @@ import { contadores } from './reproductor/movimientos';
 import { Reloj } from './reproductor/reloj';
 
 // ?guion=<nombre> elige el guion; por defecto, el universo de F1
-const POR_DEFECTO = 'f1-corto';
+const POR_DEFECTO = 'f1-suelto';
 const pedido = new URLSearchParams(location.search).get('guion') ?? POR_DEFECTO;
 const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : POR_DEFECTO;
 
