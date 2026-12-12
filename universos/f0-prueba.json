@@ -1,0 +1,28 @@
+{
+  "nombre": "f0-prueba",
+  "descripcion": "F0: una cinta de 2 m con unas 20 cajas F1 encima, que caen a una tolva al final.",
+  "escena": "modelos/escena-f0.xml",
+  "duracion_s": 60,
+  "paso_s": 0.001,
+  "muestreo_hz": 100,
+  "cintas": {
+    "cinta_c1": { "velocidad_m_s": 0.25, "mu": 0.6 }
+  },
+  "formato": {
+    "nombre": "F1",
+    "medidas_mm": { "avance": 60, "ancho": 100, "alto": 20 },
+    "peso_g": 25,
+    "sigma_g": 1
+  },
+  "generador": {
+    "semilla": 20261211,
+    "cinta": "cinta_c1",
+    "entrada_m": [0.04, 0.0],
+    "separacion_mm": [80, 120],
+    "desvio_lateral_mm": 5,
+    "desvio_giro_grados": 2,
+    "grupo": 28
+  },
+  "retiro_s": 1.5,
+  "tolerancia_guion": { "posicion_mm": 0.5, "giro_grados": 0.5 }
+}
