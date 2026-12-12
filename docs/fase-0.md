@@ -51,4 +51,6 @@ Si el criterio no se cumple, no se sigue a F1: se propone la alternativa (simula
 
 ## Queda abierto
 
-- Qué celular de gama media se usa para medir.
+- ~~Qué celular de gama media se usa para medir.~~ Se midió en el celular del autor: 60 fps.
+
+**Cerrada el 12/12/2026.** Informe: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.

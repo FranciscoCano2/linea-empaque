@@ -64,9 +64,11 @@ Tests: 20 en `sim/` (`pytest`) y 9 en `web/` (`npm test`), todos pasan. Uno de l
 | Guion idéntico byte a byte al repetir el universo | Dos corridas del universo completo: sha256 `76fd31b69e21593a…` en ambas (`cmp` sin diferencias); test `test_guion_determinista` | Sí |
 | Menos de 0,5 MB de guion por minuto, con 20 cajas | 0,204 MB/min con 20 a 25 cajas a la vez | Sí |
 | 60 fps en Chrome de escritorio con 20 cajas | 120 fps (tope de la pantalla), cuadro p99 8,8 ms, 23 a 25 cajas, 1600 × 900 | Sí |
-| 30 fps o más en un celular de gama media, por la red local | Sin medir en un teléfono real. Referencia: emulando 412 × 915 con la CPU 6 veces más lenta, 87 fps (pero con la GPU de la PC) | **Pendiente** |
+| 30 fps o más en un celular de gama media, por la red local | 60 fps (tope de la pantalla) en el celular del autor, por Wi-Fi desde `http://192.168.100.250:5173/`, medido por el autor con el HUD. Como referencia, la emulación (412 × 915, CPU 6 veces más lenta) dio 87 fps | Sí |
 | Las cajas viajan sin atravesar la cinta ni temblar | Sobre la cinta: hundimiento < 0,5 mm, desvío de altura < 10 µm, velocidad 0,250 m/s; test `test_cajas_viajan_sin_atravesar_ni_temblar` | Sí |
 | A ×1, un segundo simulado dura un segundo reproducido | 10 s simulados en 10,008 s de reloj; test del `Reloj` | Sí |
+
+Se cumplen los seis criterios. **F0 queda cerrada.**
 
 Capturas: `capturas/fase-0/escritorio-1600x900.png`, `capturas/fase-0/movil-emulado-412x915.png`.
 
@@ -102,7 +104,7 @@ Seguir con MuJoCo, cinta por arrastre, paso de 1 ms y el formato de guion propio
 
 ## Qué queda abierto
 
-- Medir los fps en un celular de gama media real por la red local (criterio pendiente; también falta decidir qué celular).
+- Anotar el modelo del celular con que se midió, para repetir la medición en las fases siguientes.
 - Determinismo entre máquinas distintas: no se verificó (MuJoCo no lo garantiza entre CPU o compiladores distintos); el guion publicado es el que se generó en la PC del autor.
 - Velocidad del precálculo: 45 s por minuto simulado. Para el optimizador de F7 (muchos candidatos × varias semillas) va a hacer falta acelerarlo: menos trabajo en Python por paso, procesos en paralelo por semilla o retirar antes las cajas quietas.
 - En vertical en el celular, la cámara deja la cinta chica y cortada: encuadre según el formato de pantalla (para F3, con la HMI).
