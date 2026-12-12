@@ -135,3 +135,6 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 - El costo del precálculo (45 a 60 s por minuto simulado en F0) va a crecer con más cuerpos. Si `f1-suelto` pasa de 15 min de reloj, conviene acelerarlo antes de F2.
 - El encuadre de la cámara en el celular en vertical (de F0) se resuelve en F3, con la HMI.
 - El modelo del celular con que se mide no está anotado.
+- **La espaciadora no se distingue en el reproductor (observación del 12/12/2026, se corrige en F2).** Los cinco tramos de C1 se dibujan como una sola cinta continua: solo se nota que las cajas cambian de velocidad en un punto, y no se ve qué las separa ni que la cola de atrás queda retenida. En F2, proponer y consultar antes de implementar entre:
+  - *Solo visual:* cada tramo como cinta propia, con su rodillo de punta, una separación chica entre tramos, un motor por tramo, un color de banda distinto para los tramos rápidos y una textura con marcas que deje ver la diferencia de velocidad.
+  - *Cambio de mecanismo:* una compuerta o escape al final de `c1_entrada` que retiene la cola y libera las cajas de a una. Cambia la simulación, así que hay que recalcular los universos y revisar los criterios de F1.
