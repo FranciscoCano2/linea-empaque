@@ -17,15 +17,19 @@ Fuera de alcance: robots, balanza, PLC, HMI, optimizador, visión.
 
 ## Tareas
 
-- [ ] Crear la estructura del repo (`sim/`, `web/`, `modelos/`, `universos/`, `docs/informes/`), el entorno virtual de Python y el proyecto Vite + TS (agente: haiku)
-- [ ] Instalar `mujoco` con versión fija en `sim/` y cargar un MJCF de prueba (agente: sonnet)
-- [ ] Decidir cómo modelar la cinta en MuJoCo: comparar al menos dos opciones (por ejemplo, velocidad aplicada a los cuerpos que apoyan sobre la cinta frente a una superficie cinemática) y elegir la más estable (agente: opus)
-- [ ] Escribir `modelos/escena-f0.xml` con piso, cinta y caja, y el generador de cajas con semilla (agente: sonnet)
-- [ ] Bucle de simulación con paso fijo y el universo de prueba (agente: sonnet)
-- [ ] Definir el formato del guion: comparar un formato propio (binario + JSON) con animaciones glTF, midiendo el tamaño con 20 cajas, y elegir (agente: opus)
-- [ ] Exportador del guion en `sim/linea/guion/` (agente: sonnet)
-- [ ] Reproductor three.js: carga del guion, interpolación, mallas desde el modelo y línea de tiempo (agente: sonnet)
-- [ ] HUD con fps, tiempo simulado, cantidad de cajas y tamaño del guion (agente: haiku)
+- [x] Crear la estructura del repo (`sim/`, `web/`, `modelos/`, `universos/`, `docs/informes/`), el entorno virtual de Python y el proyecto Vite + TS (agente: haiku)
+- [x] Instalar `mujoco` con versión fija en `sim/` y cargar un MJCF de prueba (agente: sonnet) → `mujoco==3.17.0` en Python 3.10.10 (`sim/requirements.txt`)
+- [x] Decidir cómo modelar la cinta en MuJoCo: comparar al menos dos opciones (por ejemplo, velocidad aplicada a los cuerpos que apoyan sobre la cinta frente a una superficie cinemática) y elegir la más estable (agente: opus) → arrastre por fuerza sobre una cinta sin fricción (`sim/experimentos/f0_comparar_cinta.py`): con la cinta móvil las cajas en cola tiemblan
+- [x] Escribir `modelos/escena-f0.xml` con piso, cinta y caja, y el generador de cajas con semilla (agente: sonnet) → la caja va con los 60 mm en el sentido de avance para que entren 20 en 2 m; al final caen a una tolva
+- [x] Bucle de simulación con paso fijo y el universo de prueba (agente: sonnet) → paso de 1 ms: con 2 ms la pila de cajas en la tolva se vuelve inestable (`sim/experimentos/f0_tolva.py`)
+- [x] Definir el formato del guion: comparar un formato propio (binario + JSON) con animaciones glTF, midiendo el tamaño con 20 cajas, y elegir (agente: opus) → propio: 0,203 MB/min contra 0,347 MB/min de glTF (`sim/experimentos/f0_comparar_guion.py`)
+- [x] Exportador del guion en `sim/linea/guion/` (agente: sonnet)
+- [x] Reproductor three.js: carga del guion, interpolación, mallas desde el modelo y línea de tiempo (agente: sonnet)
+- [x] HUD con fps, tiempo simulado, cantidad de cajas y tamaño del guion (agente: haiku)
+
+Todas las tareas se hicieron en la sesión principal (ninguna se delegó).
+
+Cómo correrlo: `sim/.venv/Scripts/python scripts/precalcular.py universos/f0-prueba.json` y después `npm --prefix web run dev`.
 
 ## Cierre de la fase (al final, todo junto)
 
