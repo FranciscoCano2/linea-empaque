@@ -2,11 +2,13 @@ import './estilo.css';
 import { Controles } from './hmi/controles';
 import { Escena } from './render/escena';
 import { leerGuion } from './reproductor/guion';
+import { contadores } from './reproductor/movimientos';
 import { Reloj } from './reproductor/reloj';
 
-// ?guion=<nombre> elige el guion; por defecto, el universo de prueba de F0
-const pedido = new URLSearchParams(location.search).get('guion') ?? 'f0-prueba';
-const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : 'f0-prueba';
+// ?guion=<nombre> elige el guion; por defecto, el universo de F1
+const POR_DEFECTO = 'f1-corto';
+const pedido = new URLSearchParams(location.search).get('guion') ?? POR_DEFECTO;
+const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : POR_DEFECTO;
 
 async function iniciar(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -16,7 +18,13 @@ async function iniciar(): Promise<void> {
 
   const escena = new Escena(app, guion);
   const reloj = new Reloj(guion.encabezado.duracion_s);
-  const controles = new Controles(app, reloj, guion.encabezado.universo, guion.bytes);
+  const controles = new Controles(
+    app,
+    reloj,
+    guion.encabezado.universo,
+    guion.bytes,
+    guion.encabezado.pesajes ? contadores(guion.encabezado) : undefined,
+  );
 
   // para medir desde Playwright / DevTools
   Object.assign(window, { linea: { reloj, controles, escena, guion } });

@@ -1,7 +1,10 @@
-// HUD y línea de tiempo de F0: fps, tiempo simulado, cajas visibles y tamaño del guion;
-// reproducir, pausar, velocidad y saltar.
+// HUD y línea de tiempo: fps, tiempo simulado, cajas visibles y tamaño del guion; desde
+// F1, contadores de la entrada y el último peso. Reproducir, pausar, velocidad y saltar.
 
+import type { Contadores } from '../reproductor/movimientos';
 import type { Reloj } from '../reproductor/reloj';
+
+const GRAMOS = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const VELOCIDADES = [0.25, 0.5, 1, 2, 4];
 
@@ -11,12 +14,19 @@ export class Controles {
   private readonly cajas: HTMLElement;
   private readonly barra: HTMLInputElement;
   private readonly boton: HTMLButtonElement;
+  private readonly filas: Record<string, HTMLElement> = {};
   private cuadros = 0;
   private desde = performance.now();
   private arrastrando = false;
   fpsMedidos = 0;
 
-  constructor(raiz: HTMLElement, private readonly reloj: Reloj, universo: string, bytes: number) {
+  constructor(
+    raiz: HTMLElement,
+    private readonly reloj: Reloj,
+    universo: string,
+    bytes: number,
+    private readonly contar?: (t: number) => Contadores,
+  ) {
     raiz.insertAdjacentHTML(
       'beforeend',
       `<div class="hud">
@@ -27,6 +37,16 @@ export class Controles {
           <dt>cajas</dt><dd data-id="cajas">–</dd>
           <dt>guion</dt><dd>${(bytes / 1e3).toFixed(1)} kB</dd>
         </dl>
+        ${
+          contar
+            ? `<dl class="hud-contadores">
+          <dt>entradas</dt><dd data-id="entradas">–</dd>
+          <dt>aceptadas</dt><dd data-id="aceptadas">–</dd>
+          <dt>rechazadas</dt><dd data-id="rechazadas">–</dd>
+          <dt>último peso</dt><dd data-id="peso">–</dd>
+        </dl>`
+            : ''
+        }
       </div>
       <div class="linea-tiempo">
         <button type="button" data-id="boton">Pausa</button>
@@ -44,6 +64,10 @@ export class Controles {
     this.barra = $<HTMLInputElement>('barra');
     this.boton = $<HTMLButtonElement>('boton');
     const velocidad = $<HTMLSelectElement>('velocidad');
+    for (const id of ['entradas', 'aceptadas', 'rechazadas', 'peso']) {
+      const el = raiz.querySelector<HTMLElement>(`[data-id="${id}"]`);
+      if (el) this.filas[id] = el;
+    }
 
     this.boton.addEventListener('click', () => {
       reloj.reproduciendo = !reloj.reproduciendo;
@@ -69,5 +93,14 @@ export class Controles {
     this.tiempo.textContent = `${this.reloj.t.toFixed(2)} / ${this.reloj.duracion.toFixed(0)} s`;
     this.cajas.textContent = String(visibles);
     if (!this.arrastrando) this.barra.value = String(this.reloj.t);
+    if (this.contar) {
+      const c = this.contar(this.reloj.t);
+      this.filas.entradas.textContent = String(c.entradas);
+      this.filas.aceptadas.textContent = String(c.aceptadas);
+      this.filas.rechazadas.textContent = String(c.rechazadas);
+      const u = c.ultimoPeso;
+      this.filas.peso.textContent = u ? `${u.formato} · ${GRAMOS.format(u.gramos)} g` : '–';
+      this.filas.peso.classList.toggle('rechazo', !!u && !u.aceptada);
+    }
   }
 }

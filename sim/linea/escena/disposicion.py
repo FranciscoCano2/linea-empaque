@@ -26,6 +26,8 @@ PIEZA = FIJO | PALETA
 GRIS_CINTA = [0.12, 0.13, 0.14, 1.0]
 GRIS_ESTRUCTURA = [0.55, 0.58, 0.62, 1.0]
 VERDE_ESTACION = [0.11, 0.62, 0.46, 1.0]
+GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver el empujador
+LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
 
 @dataclass(frozen=True)
@@ -175,7 +177,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                   rgba=GRIS_CINTA, friction=[0, 0, 0], condim=1, priority=1)
         caja_fija(f"bastidor_{t.nombre}", [*centro, zc - esp - 0.02], [t.largo / 2, t.ancho / 2 + 0.012, 0.02],
                   t.angulo, choca=False)
-        for k, s in enumerate((0.04, t.largo - 0.04)):
+        for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS else ()):
             pie = t.desde + t.direccion * s
             caja_fija(f"pata_{t.nombre}_{k}", [*pie, (zc - esp - 0.04) / 2],
                       [0.02, t.ancho / 2 - 0.01, (zc - esp - 0.04) / 2], t.angulo, choca=False)
@@ -189,9 +191,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     x0, x1, y0, y1, zp, alto = disp.tolva
     cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
     caja_fija("tolva_piso", [cx, cy, zp - 0.01], [mx, my, 0.01])
-    caja_fija("tolva_pared_x0", [x0 - 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2])
-    caja_fija("tolva_pared_x1", [x1 + 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2])
-    caja_fija("tolva_pared_y0", [cx, y0 - 0.01, zp + alto / 2], [mx, 0.01, alto / 2])
+    caja_fija("tolva_pared_x0", [x0 - 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
+    caja_fija("tolva_pared_x1", [x1 + 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
+    caja_fija("tolva_pared_y0", [cx, y0 - 0.01, zp + alto / 2], [mx, 0.01, alto / 2], rgba=GUARDA)
     # la pared del lado de la cinta llega hasta debajo de ella, para que la caja empujada caiga adentro
     caja_fija("tolva_pared_y1", [cx, y1 + 0.01, zp + (zc - esp - 0.05 - zp) / 2], [mx, 0.01, (zc - esp - 0.05 - zp) / 2])
 

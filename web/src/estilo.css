@@ -97,3 +97,13 @@ canvas {
   text-align: center;
   color: #f08a7e;
 }
+
+.hud-contadores {
+  margin-top: 8px !important;
+  padding-top: 8px;
+  border-top: 1px solid #2c3137;
+}
+
+.hud dd.rechazo {
+  color: #f0a35e;
+}

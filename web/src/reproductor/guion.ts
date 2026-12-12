@@ -1,4 +1,5 @@
-// Lectura del guion, versión 1. El formato está descripto en sim/linea/guion/formato.py.
+// Lectura del guion, versiones 1 (F0) y 2 (desde F1). El formato está descripto en
+// sim/linea/guion/formato.py; v2 suma datos al encabezado y deja igual el bloque de claves.
 //
 //   bytes 0-7    "GUION\0" + versión (u16)
 //   bytes 8-11   largo L del encabezado JSON (u32)
@@ -16,22 +17,48 @@ export interface GeomFijo {
   color: [number, number, number, number];
 }
 
+export interface Indexado {
+  paso_m: number;
+  velocidad_m_s: number; // la que alcanza de verdad (pico del trapecio o del triángulo)
+  aceleracion_m_s2: number;
+  inicios_s: number[];
+}
+
 export interface CintaGuion {
   geom: string;
-  velocidad_m_s: number;
+  velocidad_m_s: number; // continua; 0 si es indexada
   direccion: [number, number, number];
+  indexado?: Indexado;
 }
 
 export interface Forma {
-  tipo: 'caja';
+  tipo: 'caja' | 'caja_abierta';
   medias: [number, number, number];
+  pared?: number; // caja_abierta: espesor de fondo y paredes
   color: [number, number, number, number];
 }
+
+export interface Mecanismo {
+  nombre: string;
+  tipo: 'caja';
+  medias: [number, number, number];
+  pos: [number, number, number]; // en reposo
+  quat: [number, number, number, number]; // w, x, y, z
+  color: [number, number, number, number];
+  eje: [number, number, number]; // hacia dónde sale, en el mundo
+  perfil: { tipo: 'ida_y_vuelta'; carrera_m: number; t_salida_s: number; t_espera_s: number };
+  disparos_s: number[];
+}
+
+/** [t, formato, peso en g, aceptada (1/0), id de la caja] */
+export type Pesaje = [number, string, number, number, number];
 
 export interface PiezaGuion {
   id: number;
   forma: string;
   peso_kg: number;
+  defecto?: string;
+  destino?: string;
   aparece_s: number;
   desaparece_s: number;
   claves: number;
@@ -47,6 +74,11 @@ export interface Encabezado {
   formas: Record<string, Forma>;
   max_en_escena: number;
   piezas: PiezaGuion[];
+  // desde v2
+  mecanismos?: Mecanismo[];
+  flancos?: Record<string, number[]>;
+  pesajes?: Pesaje[];
+  metricas?: Record<string, number>;
 }
 
 export interface Pieza extends PiezaGuion {
@@ -65,6 +97,7 @@ export interface Guion {
 
 const FIRMA = 'GUION\0';
 export const VERSION = 1;
+export const VERSION_LINEA = 2;
 const CLAVE = 24;
 
 export function leerGuion(buf: ArrayBuffer): Guion {
@@ -72,7 +105,7 @@ export function leerGuion(buf: ArrayBuffer): Guion {
   const firma = String.fromCharCode(...new Uint8Array(buf, 0, 6));
   if (firma !== FIRMA) throw new Error('no es un guion');
   const version = dv.getUint16(6, true);
-  if (version !== VERSION) throw new Error(`versión de guion ${version} no soportada`);
+  if (version !== VERSION && version !== VERSION_LINEA) throw new Error(`versión de guion ${version} no soportada`);
   const largo = dv.getUint32(8, true);
   const encabezado = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, largo))) as Encabezado;
 

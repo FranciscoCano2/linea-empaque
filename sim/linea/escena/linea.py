@@ -71,7 +71,7 @@ class ResultadoLinea:
     # (cinta, error en m) de cada bandeja o caja de envío al terminar cada indexado
     errores_indexado: list[tuple[str, float]] = field(default_factory=list)
     eventos: list[dict] = field(default_factory=list)
-    empujador: list[tuple[float, float]] = field(default_factory=list)   # (t, carrera en m) muestreado
+    disparos: list[float] = field(default_factory=list)                 # s, cuándo salió el empujador
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -272,7 +272,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     formato_de_geom = {g: c.formato for cs in mod.cuerpos.values() for c in cs for g in c.geoms}
     disparo = -math.inf
     ciclo_emp = 2 * emp.t_salida + emp.t_espera
-    traza_emp: list[tuple[float, float]] = []
+    disparos: list[float] = []
 
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
         sop, tr = ind["sop"], ind["tramo"]
@@ -373,6 +373,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, b)
                 a.pieza.desaparece = t
+                a.pieza.destino = a.destino
                 cont[{"retirada": "retiradas", "rechazo": "rechazo", "perdida": "perdidas"}[a.destino]] += 1
                 grupo.baja(d, a.cuerpo)
             else:
@@ -390,6 +391,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         if plc.scan(t, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * t):
             if t - disparo >= ciclo_emp:
                 disparo = t
+                disparos.append(t)
         for ev in plc.eventos[n_ev:]:
             if ev["tipo"] == "pesaje":
                 sobre = [a for a in activas if a.estado == "linea"
@@ -399,9 +401,6 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
         x_emp, v_e = _perfil_empujador(t - disparo, emp)
         d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
-        if k % cada == 0:
-            if not traza_emp or traza_emp[-1][1] != x_emp or x_emp != 0.0:
-                traza_emp.append((t, x_emp))
 
         # 4. muestreo
         if k % cada == 0:
@@ -430,7 +429,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["cayendo_a_rechazo"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont["cayendo_perdidas"] = sum(a.estado == "caida" and a.destino == "perdida" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
-    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, traza_emp)
+    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos)
 
 
 def _perfil_empujador(tau: float, emp) -> tuple[float, float]:

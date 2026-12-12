@@ -30,6 +30,7 @@ class Pieza:
     forma: str
     aparece: float
     desaparece: float = math.nan
+    destino: str = ""   # desde F1: retirada · rechazo · perdida; vacío si seguía en escena
     t: list[float] = field(default_factory=list)
     pos: list[np.ndarray] = field(default_factory=list)
     quat: list[np.ndarray] = field(default_factory=list)

@@ -107,8 +107,10 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
   - El pesaje descarta los primeros 5 ms después de que baja S1: el haz se libera 1 a 4 ms antes de que la caja deje de tocar la espaciadora, y esas lecturas parciales daban un sesgo de −0,14 %. Con el asentamiento, el error medido en 121 pesajes (1 min de `f1-corto`) es de 0,028 g como máximo.
   - El empujador hace una carrera corta y rápida (0,16 m en 70 ms, ciclo de 150 ms): alcanza con pasar el centro de la caja más allá del borde de la cinta, y vuelve antes de que llegue la caja siguiente (unos 195 ms con el hueco mínimo). En 1 min, 6 disparos y 6 cajas en la tolva.
 - [x] Acumulación contra el tope y retiro desde arriba (agente: sonnet): el retiro toma la primera caja de la cola cuando la cola tiene al menos `cola_objetivo` cajas quietas (10), cada `periodo_retiro_s` (0,45 s) como mucho; la sube 12 cm en 0,25 s y la devuelve al grupo.
-- [ ] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
-- [ ] Reproductor: escena F1, cintas con su posición grabada, empujador y contadores en el HUD (agente: sonnet)
+- [x] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
+  - La posición de las cintas indexadas y la carrera del empujador no se graban muestreadas: el guion lleva el perfil y los instantes de arranque (comienzo de cada indexado, cada disparo), y el reproductor calcula con el mismo perfil que la simulación. Pesa casi nada y en F3 sirve igual, cuando los arranques los decida el PLC.
+  - `f1-corto`: 377 kB por minuto simulado. La mayor parte son las claves de la cola (avanza a tirones con cada retiro) y de las bandejas (cada aceleración pide unas 7 claves para quedar dentro de 0,5 mm).
+- [x] Reproductor: escena F1, cintas con su posición grabada, empujador y contadores en el HUD (agente: sonnet). Las paredes de la tolva son de policarbonato translúcido, para que no tapen el empujador.
 
 ## Cierre de la fase (al final, todo junto)
 

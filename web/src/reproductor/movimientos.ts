@@ -1,0 +1,83 @@
+// Lo que el reproductor calcula del encabezado en vez de leer claves: la posición de cada
+// cinta (encoder), la carrera de los mecanismos y los contadores en un instante. Usa los
+// mismos perfiles que sim/linea/escena/indexada.py y linea.py.
+
+import type { CintaGuion, Encabezado, Indexado, Mecanismo } from './guion';
+
+/** Último índice i con v[i] <= t, o -1. */
+export function ultimoHasta(v: number[], t: number): number {
+  let lo = 0;
+  let hi = v.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (v[m] <= t) lo = m + 1;
+    else hi = m;
+  }
+  return lo - 1;
+}
+
+/** Avance dentro de un indexado, tau segundos después de que empezó. */
+export function tramoIndexado(ix: Indexado, tau: number): number {
+  const a = ix.aceleracion_m_s2;
+  const v = ix.velocidad_m_s;
+  const ta = v / a;
+  const tc = Math.max(ix.paso_m - v * ta, 0) / v;
+  if (tau <= 0) return 0;
+  if (tau < ta) return 0.5 * a * tau * tau;
+  const s1 = 0.5 * a * ta * ta;
+  if (tau < ta + tc) return s1 + v * (tau - ta);
+  const t3 = tau - ta - tc;
+  if (t3 < ta) return s1 + v * tc + v * t3 - 0.5 * a * t3 * t3;
+  return ix.paso_m;
+}
+
+/** Posición de la cinta (m recorridos desde t = 0). */
+export function posicionCinta(c: CintaGuion, t: number): number {
+  if (!c.indexado) return c.velocidad_m_s * t;
+  const k = ultimoHasta(c.indexado.inicios_s, t);
+  if (k < 0) return 0;
+  return k * c.indexado.paso_m + tramoIndexado(c.indexado, t - c.indexado.inicios_s[k]);
+}
+
+/** Carrera del mecanismo en `t`: sale con smoothstep, espera y vuelve igual. */
+export function carreraEn(m: Mecanismo, t: number): number {
+  const k = ultimoHasta(m.disparos_s, t);
+  if (k < 0) return 0;
+  const tau = t - m.disparos_s[k];
+  const { carrera_m, t_salida_s: ts, t_espera_s: te } = m.perfil;
+  let s: number;
+  if (tau >= 2 * ts + te) return 0;
+  if (tau < ts) s = tau / ts;
+  else if (tau < ts + te) return carrera_m;
+  else s = 1 - (tau - ts - te) / ts;
+  return carrera_m * s * s * (3 - 2 * s);
+}
+
+export interface Contadores {
+  entradas: number;
+  aceptadas: number;
+  rechazadas: number;
+  ultimoPeso: { formato: string; gramos: number; aceptada: boolean } | null;
+}
+
+/** Prepara los contadores de la entrada; la función que devuelve da los de un instante
+ * (hasta t inclusive) con dos búsquedas binarias. */
+export function contadores(enc: Encabezado): (t: number) => Contadores {
+  const camara = enc.flancos?.camara ?? [];
+  const pesajes = enc.pesajes ?? [];
+  const tiempos = pesajes.map((p) => p[0]);
+  const aceptadasHasta: number[] = [];
+  let suma = 0;
+  for (const p of pesajes) aceptadasHasta.push((suma += p[3]));
+  return (t) => {
+    const k = ultimoHasta(tiempos, t);
+    const aceptadas = k >= 0 ? aceptadasHasta[k] : 0;
+    const u = k >= 0 ? pesajes[k] : null;
+    return {
+      entradas: ultimoHasta(camara, t) + 1,
+      aceptadas,
+      rechazadas: k + 1 - aceptadas,
+      ultimoPeso: u ? { formato: u[1], gramos: u[2], aceptada: u[3] === 1 } : null,
+    };
+  };
+}

@@ -15,8 +15,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "sim"))
 
+from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.simulacion import correr  # noqa: E402
-from linea.escena.universo import cargar  # noqa: E402
+from linea.escena.universo import UniversoLinea, cargar  # noqa: E402
 from linea.guion.formato import escribir  # noqa: E402
 
 
@@ -28,7 +29,7 @@ def main() -> None:
     for ruta in args.universo:
         u = cargar(ruta)
         t0 = time.perf_counter()
-        r = correr(u)
+        r = correr_linea(u) if isinstance(u, UniversoLinea) else correr(u)
         destino = escribir(r, Path(args.salidas) / f"{u.nombre}.guion")
         reloj = time.perf_counter() - t0
         datos = destino.read_bytes()

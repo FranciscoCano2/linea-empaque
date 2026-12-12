@@ -3,15 +3,21 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Guion } from '../reproductor/guion';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { CintaGuion, Forma, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
+import { carreraEn, posicionCinta } from '../reproductor/movimientos';
 
 const PERIODO_TEXTURA = 0.1; // m: una franja de la cinta cada 10 cm
 
 interface CintaDibujada {
   textura: THREE.Texture;
-  velocidad: number;
-  largo: number;
+  cinta: CintaGuion;
+}
+
+interface MecanismoDibujado {
+  malla: THREE.Mesh;
+  mecanismo: Mecanismo;
 }
 
 export class Escena {
@@ -21,6 +27,7 @@ export class Escena {
   private readonly controles: OrbitControls;
   private readonly instancias = new Map<string, THREE.InstancedMesh>();
   private readonly cintas: CintaDibujada[] = [];
+  private readonly mecanismos: MecanismoDibujado[] = [];
   private readonly pos = new Float32Array(3);
   private readonly quat = new Float32Array(4);
   private readonly matriz = new THREE.Matrix4();
@@ -38,18 +45,26 @@ export class Escena {
     this.escena.background = new THREE.Color(0x15181c);
     this.camara = new THREE.PerspectiveCamera(40, 1, 0.05, 50);
     this.camara.up.set(0, 0, 1);
-    this.camara.position.set(0.4, -2.4, 1.9);
+    // encuadre desde las medidas de la escena fija (sin el piso)
+    const caja = new THREE.Box3();
+    for (const g of guion.encabezado.escena) {
+      if (g.tipo !== 'plano') caja.expandByPoint(new THREE.Vector3(...g.pos));
+    }
+    const centro = caja.getCenter(new THREE.Vector3());
+    const tam = Math.max(caja.max.x - caja.min.x, caja.max.y - caja.min.y, 1);
+    this.camara.position.set(centro.x - 0.25 * tam, centro.y - 1.15 * tam, 0.8 + 0.95 * tam);
     this.controles = new OrbitControls(this.camara, this.renderer.domElement);
-    this.controles.target.set(1.1, 0, 0.7);
+    this.controles.target.set(centro.x, centro.y, 0.7);
     this.controles.update();
 
     this.escena.add(new THREE.HemisphereLight(0xdfe6ee, 0x2a2d31, 1.6));
     const sol = new THREE.DirectionalLight(0xffffff, 2.0);
-    sol.position.set(1.5, -1.5, 3.5);
-    sol.target.position.set(1.1, 0, 0.6);
+    sol.position.set(centro.x + 0.4, centro.y - 1.4, 3.5);
+    sol.target.position.set(centro.x, centro.y, 0.6);
     sol.castShadow = true;
-    sol.shadow.mapSize.set(1024, 1024);
-    Object.assign(sol.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.5, far: 8 });
+    sol.shadow.mapSize.set(2048, 2048);
+    const r = 0.7 * tam + 0.5;
+    Object.assign(sol.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: 10 });
     this.escena.add(sol, sol.target);
 
     this.armarFijos();
@@ -66,6 +81,7 @@ export class Escena {
         color: new THREE.Color(r, gr, b),
         transparent: a < 1,
         opacity: a,
+        depthWrite: a >= 1,
         roughness: 0.8,
       });
       let malla: THREE.Mesh;
@@ -80,22 +96,30 @@ export class Escena {
           textura.repeat.set((2 * g.medias[0]) / PERIODO_TEXTURA, 1);
           material.map = textura;
           material.color.set(0xffffff);
-          this.cintas.push({ textura, velocidad: cinta.velocidad_m_s, largo: 2 * g.medias[0] });
+          this.cintas.push({ textura, cinta });
         }
         malla = new THREE.Mesh(geo, material);
-        malla.castShadow = true;
+        malla.castShadow = a >= 1;
         malla.receiveShadow = true;
       }
       malla.position.set(...g.pos);
       malla.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
       this.escena.add(malla);
     }
+    for (const m of this.guion.encabezado.mecanismos ?? []) {
+      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(m.color[0], m.color[1], m.color[2]), roughness: 0.5 });
+      const malla = new THREE.Mesh(new THREE.BoxGeometry(2 * m.medias[0], 2 * m.medias[1], 2 * m.medias[2]), mat);
+      malla.quaternion.set(m.quat[1], m.quat[2], m.quat[3], m.quat[0]);
+      malla.castShadow = true;
+      this.escena.add(malla);
+      this.mecanismos.push({ malla, mecanismo: m });
+    }
   }
 
   private armarPiezas(): void {
     const { formas, max_en_escena } = this.guion.encabezado;
     for (const [nombre, f] of Object.entries(formas)) {
-      const geo = new THREE.BoxGeometry(2 * f.medias[0], 2 * f.medias[1], 2 * f.medias[2]);
+      const geo = geometriaForma(f);
       const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6 });
       const im = new THREE.InstancedMesh(geo, mat, max_en_escena + 4);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -125,7 +149,11 @@ export class Escena {
     for (const im of this.instancias.values()) im.instanceMatrix.needsUpdate = true;
     for (const c of this.cintas) {
       // la textura se corre con la cinta: avance / periodo, en vueltas de textura
-      c.textura.offset.x = -((c.velocidad * t) / PERIODO_TEXTURA) % 1;
+      c.textura.offset.x = -(posicionCinta(c.cinta, t) / PERIODO_TEXTURA) % 1;
+    }
+    for (const { malla, mecanismo: m } of this.mecanismos) {
+      const x = carreraEn(m, t);
+      malla.position.set(m.pos[0] + x * m.eje[0], m.pos[1] + x * m.eje[1], m.pos[2] + x * m.eje[2]);
     }
     this.visibles = visibles;
     this.renderer.render(this.escena, this.camara);
@@ -139,6 +167,22 @@ export class Escena {
     this.camara.aspect = w / h;
     this.camara.updateProjectionMatrix();
   }
+}
+
+/** Caja maciza, o abierta arriba (fondo y cuatro paredes) como las cajas de envío. */
+function geometriaForma(f: Forma): THREE.BufferGeometry {
+  const [lx, ly, lz] = f.medias;
+  if (f.tipo !== 'caja_abierta') return new THREE.BoxGeometry(2 * lx, 2 * ly, 2 * lz);
+  const e = (f.pared ?? 0.004) / 2;
+  const partes: [number, number, number, number, number, number][] = [
+    [0, 0, -lz + e, lx, ly, e],
+    [-lx + e, 0, e, e, ly, lz - e],
+    [lx - e, 0, e, e, ly, lz - e],
+    [0, -ly + e, e, lx - 2 * e, e, lz - e],
+    [0, ly - e, e, lx - 2 * e, e, lz - e],
+  ];
+  const geos = partes.map(([x, y, z, hx, hy, hz]) => new THREE.BoxGeometry(2 * hx, 2 * hy, 2 * hz).translate(x, y, z));
+  return mergeGeometries(geos)!;
 }
 
 function texturaCinta(): THREE.Texture {
