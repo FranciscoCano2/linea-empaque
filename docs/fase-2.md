@@ -20,7 +20,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 1. **El delta sigue a las cajas en movimiento** sobre C1 por defecto (seguimiento de la cinta). La cola contra el tope queda como colchón: el delta también toma de ahí cuando el formato que falta está en la cola.
 2. **La espaciadora pasa a tener una compuerta real.** Nada queda como "solo visual" ni como simplificación. Cambia la simulación, así que se recalculan los universos de F1 y se vuelve a medir su criterio.
 3. **El kit lleva una F1, una F2 y una F3**, una unidad de cada formato, como dice el anteproyecto.
-4. **El caudal baja a unas 55 cajas por minuto.** C1 sigue a 0,25 m/s y el delta trabaja con aceleraciones de unos 3 g. Subir el caudal queda para el optimizador de F7.
+4. **El caudal baja a unas 55 cajas por minuto.** C1 sigue a 0,25 m/s y el delta trabaja con aceleraciones de unos 3 g. Subir el caudal queda para el optimizador de F7. *Cambiado por la decisión 16:* `c1_entrada` a 0,20 m/s, unas 44 cajas por minuto, porque no tiene sentido que lleguen más rápido de lo que el delta toma.
 5. **C2 avanza cuando el kit está completo, no a período fijo.** Con período fijo se llevaría bandejas incompletas. En F2 lo avisa directamente el planificador del delta; en F3 esa señal pasa por el PLC.
 
 ## Decisiones confirmadas con la consigna (21/12/2026)
@@ -35,7 +35,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 
 ## Decisiones tomadas durante la fase
 
-1. **Lógica de la compuerta** (`sim/linea/plc/compuerta.py`). Hay dos haces: sa, 20 mm antes de la cara, y s0, 20 mm después de la paleta.
+1. **Lógica de la compuerta** (`sim/linea/plc/compuerta.py`). Hay dos haces: sa, 20 mm antes de la cara, y s0, 20 mm después de la paleta (5 mm desde la decisión 16).
    - Una caja queda liberada cuando su frente corta s0.
    - La compuerta cierra solo con los dos haces libres, así nunca baja sobre una caja.
    - Empieza a abrir un poco antes de que se cumpla el período. Ese adelanto es media subida de la paleta más el tramo de la cara a s0 a la velocidad de la cinta (unos 145 ms), así la caja retenida corta s0 justo al cumplirse el período.
@@ -124,6 +124,35 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **Planificador:** sin la regla de la última de la cola ni el retroceso. Corre la lógica de las zonas hacia adelante (`Acumulacion.prever`, 1D, 2,5 s) con las posiciones del rastreo, y toma de C1 solo una caja que sigue a velocidad constante, en marcha o quieta, hasta 0,05 s después de levantarla. Lleva al pulmón cuando nada de lo que falta está al alcance y las 5 zonas al alcance del delta están ocupadas.
    - **Medido en `f2-corto`, 40 s:** 24 tomas sin fallas (0,94 mm y 0,32° de error de pose como máximo); 7 kits completos, a 0,94 mm y 0,27° de su lugar; ninguna caja perdida, ninguna liberación doble y las cuentas de las zonas sin errores.
    - **Traba por formato:** en los 60 s completos, a los 38 s el pulmón está lleno de F1 y F2, las 5 zonas al alcance también, y la F3 que falta viene atrás. El delta queda ocioso 20 s, la compuerta retiene, las cajas se juntan contra la paleta y se pierden 6 en la entrada. Con la mezcla al azar y los rechazos, siempre puede sobrar un formato y faltar otro: con buffers finitos hace falta una salida para el excedente. Queda a decidir por el autor.
+16. **Cinta de retorno** (`sim/linea/plc/retorno.py`, elegida por el autor el 21/12/2026) y entrada más lenta.
+   - **Disposición:** el retorno corre en −x a y = −0,23 m, de x = 2,82 a 1,51 m, con guía solo del lado −y y un motor con rampa de 2,5 m/s².
+     - El empujador de desvío está del lado +y de la última zona de C1 y pasa la caja al retorno. El de reingreso, al final del retorno, la devuelve a la zona de índice 2 de C1, antes de la cámara 2.
+     - Los dos son paletas de 120 mm con carrera de 240 mm, 350 ms de ida y ciclo de 0,71 s. Las guías tienen aberturas frente a cada uno.
+     - Entre las cintas, una chapa fija (puente) cubre la luz de 30 mm. Sin ella, la caja empujada se trababa en el hueco y salía despedida.
+     - El pulmón pasa a x de 2,10 a 2,65 m, para dejar lugar al desvío, y el pórtico a y desde −0,45 m.
+   - **Desvío:** cuando nada de lo que falta está al alcance y las zonas al alcance están llenas, el planificador manda al retorno la caja quieta de la última zona si no hace falta para el kit. Así no ocupa al delta.
+     - Si no se puede desviar, lleva una al pulmón, con 2 cajas por formato como máximo.
+     - El retorno frena antes del empujón, y la zona descuenta la caja recién cuando la paleta volvió, para que la de atrás no avance contra la paleta.
+     - El PLC sigue cada caja del retorno por encoder, con el formato que ya conocía; el retorno no tiene sensores.
+   - **Reingreso:** el retorno frena la primera caja de modo que su frente en C1 quede 12 mm antes del sensor de la zona de reingreso. Así cae entera entre dos sensores; la F3, de 100 mm, también entra.
+     - En una primera versión caía a 1,47 m y tapaba el sensor de la zona 1: la zona quedaba frenada y una cuenta, colgada.
+     - Con una caja esperando, la compuerta no libera. El reingreso tiene prioridad y el retorno nunca se traba.
+     - Cuando las zonas 0 a 3 están vacías y no hay cajas en camino desde la compuerta, el PLC frena esas zonas. Con las zonas quietas sale el empujador, y las zonas vuelven a andar cuando la paleta volvió.
+     - La pista nueva queda decidida. La cámara 2 la asocia solo por el avance, porque de costado la caja queda donde la frena la fricción, de 30 a 50 mm más allá del final de la paleta.
+   - **Compuerta, cierre en el hueco:** después de retener un rato, la cola queda pegada contra la paleta y sa no se libera nunca. Así salían liberaciones dobles, y dos cajas pegadas en una zona pasaban por su sensor con un solo flanco.
+     - s0 pasa a 5 mm después de la paleta. Durante 20 ms desde que s0 se libera, la compuerta cierra aunque sa esté tapado.
+     - La espaciadora corre más rápido y abre el hueco: con una F1 pegada, la de atrás queda unos 17 mm antes de la cara.
+   - **Alimentación que espera:** si el lugar de alta en `c1_entrada` está ocupado, la caja espera y las de atrás se corren con ella, como si la línea de aguas arriba se detuviera. Se cuentan las esperas y el tiempo.
+   - **Velocidad de entrada** (pedido del autor: que no lleguen más rápido de lo que se toman). Medido en `f2-corto`, 90 s, con el retorno:
+
+     | `c1_entrada` | Kits | Esperas de la alimentación | Delta ocioso |
+     | --- | --- | --- | --- |
+     | 0,15 m/s | 10 | 0 | 40,6 s |
+     | 0,18 m/s | 12 | 3 (6,5 s) | 31,1 s |
+     | 0,20 m/s | 14 | 5 (12,0 s) | 27,5 s |
+
+     Queda en 0,20 m/s. Con menos cajas en la cola, el delta tiene menos de dónde elegir y está más tiempo ocioso esperando el formato que falta. El límite es la mezcla de formatos, no el caudal.
+   - **Con 0,20 m/s, 90 s:** 14 kits a 1,41 mm de su lugar como máximo; 51 tomas sin fallas; 8 desvíos y 6 reingresos; ninguna caja perdida, ninguna liberación doble y ninguna lectura de cámara 2 sin pista. El delta tarda unos 5,9 s por kit (capacidad medida: 3,8 s).
 
 ## Alcance
 
@@ -174,7 +203,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
   - escena del delta, del pulmón y de la compuerta;
   - el HUD suma kits completos y cajas en el pulmón.
 - **Universos:**
-  - `f2-suelto.json`: F1, F2 y F3 un tercio cada una, 5 % de defectos, huecos de 150 a 230 mm (unas 55 cajas por minuto), 10 min;
+  - `f2-suelto.json`: F1, F2 y F3 un tercio cada una, 5 % de defectos, huecos de 150 a 230 mm (unas 44 cajas por minuto con `c1_entrada` a 0,20 m/s), 10 min;
   - `f2-corto.json` para tests;
   - `f1-suelto` y `f1-corto` se recalculan con la compuerta.
 

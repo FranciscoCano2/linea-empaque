@@ -11,9 +11,12 @@ Toma de C1 o del pulmón; deja en la bandeja o en el pulmón. En orden:
   1. **Una caja que falta en el kit:** de todas las que puede tomar, la que deja el kit antes.
      Las del pulmón tienen una ventaja chica, porque liberan lugar. Si la bandeja está
      indexando, sale igual y llega cuando la bandeja nueva está quieta.
-  2. **Al pulmón:** si nada de lo que falta está al alcance y todas las zonas de C1 al alcance
-     del delta están ocupadas, lleva al pulmón una que no hace falta, para que avancen las de
-     atrás. Prefiere el formato que menos hay en el pulmón.
+  2. **Al retorno:** si nada de lo que falta está al alcance y todas las zonas de C1 al
+     alcance del delta están ocupadas, manda al retorno la caja quieta de la última zona, si no
+     hace falta para el kit, y espera a que avancen las de atrás. El desvío no ocupa al delta.
+  2b. **Al pulmón:** si no se puede desviar (el retorno está ocupado o la última no sobra),
+     lleva al pulmón una que no hace falta. Prefiere el formato que menos hay en el pulmón, y
+     no guarda más de `TOPE_PULMON` cajas de un formato.
   3. **Esperar:** si nada de eso se puede, espera un momento y vuelve a mirar. Si estaba
      apoyado sobre una caja, primero sube.
 
@@ -38,6 +41,7 @@ import numpy as np
 from ..cinematica.trayectoria import Limites, Marco, Seguimiento, Trayectoria, trasladar
 from .acumulacion import Acumulacion
 from .rastreo import Pista, Rastreo
+from .retorno import CajaRetorno, Retorno
 
 ESPERA_TOMA = 0.06       # s sobre la caja con vacío antes de subir (hace vacío)
 ESPERA_SUELTA = 0.04     # s sobre la caja sin vacío antes de subir (se rompe el vacío)
@@ -48,6 +52,7 @@ HORIZONTE = 2.5          # s de previsión de las zonas de C1
 VENTAJA_PULMON = 0.15    # s que se le descuentan a una toma del pulmón al elegir
 CASTIGO_REPETIDO = 0.3   # s que se le suman por cada caja del mismo formato que ya hay en el pulmón
 PASO_ESPERA = 0.02       # s entre dos miradas cuando espera
+TOPE_PULMON = 2          # cajas de un mismo formato que guarda el pulmón como mucho
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,7 @@ class Celda:
     z_cinta: float
     altos: dict[str, float]                     # alto de cada formato
     largos: dict[str, float]                    # largo a lo largo de la cinta
+    anchos: dict[str, float]                    # ancho de cada formato
     lugares_pulmon: tuple[np.ndarray, ...]
     kit: dict[str, np.ndarray]                  # formato -> centro de su lugar en la bandeja quieta
     giro_bandeja: float                         # rad, hacia dónde avanza C2
@@ -114,8 +120,8 @@ def _envolver_medio(a: float) -> float:
 
 
 class Planificador:
-    def __init__(self, celda: Celda, acum: Acumulacion, lim: Limites = Limites()):
-        self.celda, self.acum, self.lim = celda, acum, lim
+    def __init__(self, celda: Celda, acum: Acumulacion, lim: Limites = Limites(), retorno: Retorno | None = None):
+        self.celda, self.acum, self.lim, self.retorno = celda, acum, lim, retorno
         self.formatos_kit = sorted(celda.kit)
         self.tray = Trayectoria(celda.reposo)
         self.libre = 0.0                                     # desde cuándo puede planear
@@ -137,7 +143,7 @@ class Planificador:
         self.ocioso = 0.0
         self.registro: list[dict] = []
         self.contadores = {"kits": 0, "tomas": 0, "tomas_fallidas": 0, "quietas": 0, "en_movimiento": 0,
-                           "del_pulmon": 0, "al_pulmon": 0, "pulmon_max": 0, "alcance_lleno": 0}
+                           "del_pulmon": 0, "al_pulmon": 0, "pulmon_max": 0, "alcance_lleno": 0, "al_retorno": 0}
 
     # --- scan --------------------------------------------------------------------------------
 
@@ -220,9 +226,11 @@ class Planificador:
             if pts < puntos:
                 mejor, puntos = plan, pts
         libres = [k for k, f in enumerate(self.pulmon) if f is None]
-        if mejor is None and libres and lleno:
+        desviada = (mejor is None and lleno and self.retorno is not None
+                    and self._desviar(t, rastreo, faltan))
+        if mejor is None and libres and lleno and not desviada:
             for o in origenes:
-                if o.tipo != "c1":
+                if o.tipo != "c1" or sum(f == o.formato for f in self.pulmon) >= TOPE_PULMON:
                     continue
                 lugar = min(libres, key=lambda k: float(np.linalg.norm(c.lugares_pulmon[k] - o.marco.en(t))))
                 plan = self._armar(t, pos, psi, o, "pulmon", lugar)
@@ -239,6 +247,24 @@ class Planificador:
                 self.libre = t + PASO_ESPERA
             return
         self._ejecutar(mejor)
+
+    def _desviar(self, t: float, rastreo: Rastreo, faltan: list[str]) -> bool:
+        """Manda al retorno la caja quieta de la última zona, si no hace falta para el kit.
+        Devuelve si la mandó."""
+        c, acum = self.celda, self.acum
+        if not self.retorno.puede_desviar(t):
+            return False
+        inicio = acum.largo_zona * (acum.n - 1)
+        ult = max(rastreo.pistas, key=lambda pi: c.c1.avance(pi.p), default=None)
+        if ult is None or c.c1.avance(ult.p) - ult.largo / 2 < inicio - 0.01:
+            return False
+        if ult.formato in faltan or not rastreo.medida_en_cola(ult) or acum.e.cuenta[acum.n - 1] != 1:
+            return False
+        self.retorno.pedir_desvio(CajaRetorno(ult.formato, ult.largo, c.anchos[ult.formato], ult.caja_id,
+                                              self.retorno.s_de(ult.p)))
+        rastreo.quitar(ult)
+        self.contadores["al_retorno"] += 1
+        return True
 
     def _subir(self, t: float, pos, psi: float) -> None:
         m = Marco.quieto(float(pos[0]), float(pos[1]))

@@ -15,6 +15,9 @@ Es lo que usa el delta para saber dónde tomar. No ve el simulador:
      estima quietas en la cola, una vez que pasó el asiento (los choques contra el tope o
      contra la de adelante las giran hasta 3,4°). Una pista medida quieta ya no avanza con el
      encoder: se queda donde la vio la cámara hasta que se saca una caja de adelante;
+  3c. una caja que vuelve por la cinta de retorno entra al rastreo de nuevo al caer en C1
+     (`reingreso`), con el formato que el PLC conocía y la pose que deja el empujador; la
+     cámara 2 la vuelve a medir;
   4. la decisión de la balanza llega en el mismo orden en que pasaron por la cámara. Una
      rechazada se deja de rastrear cuando sale el empujador para ella; si S2 no la confirmó,
      sigue en la línea y se la sigue rastreando (marcada como rechazada).
@@ -48,6 +51,9 @@ class Pista:
     # caja real que vio la cámara: solo para medir el error, el rastreo no la usa
     caja_id: int = -1
     vista_c1: bool = False               # ya pasó por la cámara 2
+    # volvió por el retorno: el avance se sabe por encoder, pero el empujador del reingreso la
+    # deja de costado donde la frena la fricción, con unos centímetros de incertidumbre
+    reingresada: bool = False
     # en la cola: quieta contra el tope o contra la de adelante, según el rastreo
     quieta: bool = False
     t_quieta: float = math.inf
@@ -86,16 +92,26 @@ class Rastreo:
         self.todas.append(pista)
         return pista
 
+    def reingreso(self, t: float, formato: str, largo: float, p: np.ndarray, giro: float,
+                  caja_id: int = -1) -> Pista:
+        """Una caja aceptada vuelve a C1 desde el retorno: pista nueva, ya decidida."""
+        pista = self.captura(t, formato, largo, p, giro, caja_id)
+        pista.aceptada, pista.empuje_resuelto, pista.reingresada = True, True, True
+        return pista
+
     def recaptura(self, formato: str, p: np.ndarray, giro: float, distancia_max: float) -> Pista | None:
         """Lectura de la cámara 2: corrige la pose de la pista más adelantada que todavía no pasó
-        por ella, si está a menos de `distancia_max` de lo medido."""
+        por ella, si está a menos de `distancia_max` de lo medido (a lo largo de la cinta, si
+        volvió por el retorno: de costado no se sabe dónde quedó)."""
         p = np.asarray(p, dtype=float)
         pend = [pi for pi in self.pistas if not pi.vista_c1]
         if not pend:
             self.sin_pista += 1
             return None
         pista = max(pend, key=lambda pi: self.recta.avance(pi.p))
-        if np.linalg.norm(pista.p - p) > distancia_max:
+        error = (abs(self.recta.avance(pista.p) - self.recta.avance(p)) if pista.reingresada
+                 else np.linalg.norm(pista.p - p))
+        if error > distancia_max:
             self.sin_pista += 1
             return None
         if pista.formato != formato:

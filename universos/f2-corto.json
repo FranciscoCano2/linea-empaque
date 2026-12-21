@@ -9,7 +9,7 @@
   "mu_cinta": 0.6,
   "cintas": {
     "c1_entrada": {
-      "velocidad_m_s": 0.25
+      "velocidad_m_s": 0.2
     },
     "espaciadora": {
       "velocidad_m_s": 0.5
@@ -23,6 +23,9 @@
     "c1": {
       "velocidad_m_s": 0.25,
       "acumulacion": true
+    },
+    "retorno": {
+      "velocidad_m_s": 0.25
     },
     "c2": {
       "indexado": {

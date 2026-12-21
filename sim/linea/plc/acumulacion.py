@@ -17,11 +17,18 @@ como vacía `DESPEJE` segundos después, cuando la caja ya subió por encima de 
 Los motores arrancan y frenan con rampa. La caja sigue a la cinta mientras la rampa no pase de
 mu·g.
 
+Con la cinta de retorno (`retorno.py`), el PLC de las zonas además:
+  - descuenta la caja desviada de la última zona cuando la paleta del desvío ya volvió (antes,
+    la zona de atrás no le manda otra caja: la paleta, al volver, la golpearía). El flanco del
+    sensor que tapaba se ignora;
+  - frena a pedido las zonas del reingreso (`forzar`) y cuenta la caja que vuelve en su zona.
+
 La compuerta pide permiso antes de abrir. Hay lugar si:
   - entre las cajas que hay en C1, las que ya liberó y todavía no entraron y la que va a liberar,
     quedan por lo menos `RESERVA` zonas vacías. Las cajas se juntan adelante, así que las zonas
     vacías quedan atrás, en la entrada;
-  - ninguna de las `ENTRADA` primeras zonas tiene una caja parada: la que llega no la alcanza.
+  - ninguna de las `ENTRADA` primeras zonas tiene una caja parada: la que llega no la alcanza;
+  - no hay una caja del retorno esperando para volver: el reingreso tiene prioridad.
 
 `prever` corre la misma lógica hacia adelante, en una dimensión, con las posiciones del
 rastreo: el planificador la usa para saber hasta cuándo una caja sigue a velocidad constante
@@ -53,11 +60,12 @@ class _Estado:
     vel: list[float]
     marcha: list[bool]
     ignorar: list[float]                  # hasta cuándo se ignora el próximo flanco de bajada
-    bajas: list[tuple[float, int]] = field(default_factory=list)   # (cuándo, zona) por tomas
+    forzada: list[bool]                   # frenada a pedido (reingreso desde el retorno)
+    bajas: list[tuple[float, int]] = field(default_factory=list)   # (cuándo, zona) por tomas y desvíos
 
     def copia(self) -> _Estado:
         return _Estado(list(self.cuenta), list(self.sensor), list(self.vel), list(self.marcha),
-                       list(self.ignorar), list(self.bajas))
+                       list(self.ignorar), list(self.forzada), list(self.bajas))
 
 
 class Acumulacion:
@@ -66,13 +74,15 @@ class Acumulacion:
         self.largo_zona = largo_zona
         self.pos = tuple(pos_sensores)          # avance de cada sensor en la recta de C1
         self.v_marcha, self.rampa = v_marcha, rampa
-        self.e = _Estado([0] * n, [False] * n, [v_marcha] * n, [True] * n, [-math.inf] * n)
+        self.e = _Estado([0] * n, [False] * n, [v_marcha] * n, [True] * n, [-math.inf] * n, [False] * n)
         self.entrada_previa = False
+        self.reingreso_pendiente = False        # lo pone el PLC del retorno
         self.en_camino = 0                      # liberadas por la compuerta que no entraron a C1
         # (t, zona, 1 si arranca o 0 si para) de cada orden a un motor: lo que graba el guion
         self.movimientos: list[tuple[float, int, int]] = []
         self.contadores = {"entradas": 0, "pases": 0, "tomas": 0, "flancos_ignorados": 0,
-                           "cuenta_negativa": 0, "salida_por_el_final": 0, "entrada_con_zona_ocupada": 0}
+                           "cuenta_negativa": 0, "salida_por_el_final": 0, "entrada_con_zona_ocupada": 0,
+                           "desvios": 0, "reingresos": 0}
 
     @property
     def n(self) -> int:
@@ -90,6 +100,8 @@ class Acumulacion:
 
     def permiso(self) -> bool:
         e = self.e
+        if self.reingreso_pendiente:
+            return False
         if sum(e.cuenta) + self.en_camino + 1 + RESERVA > self.n:
             return False
         return not any(e.cuenta[k] > 0 and not e.marcha[k] for k in range(ENTRADA))
@@ -139,6 +151,31 @@ class Acumulacion:
         self.contadores["tomas"] += 1
         return zona
 
+    def desviar(self, t: float, fin: float) -> None:
+        """Sale el empujador del desvío con la caja de la última zona; `fin`: cuando vuelve."""
+        k = self.n - 1
+        self.e.ignorar[k] = fin + VENTANA_FLANCO
+        self.e.bajas.append((fin, k))
+        self.contadores["desvios"] += 1
+
+    def forzar(self, zonas, frenar: bool) -> None:
+        for k in zonas:
+            self.e.forzada[k] = frenar
+
+    def libre_para_reingreso(self, zona: int) -> bool:
+        """Las zonas hasta la siguiente a la de reingreso, vacías y con el sensor libre, y nada
+        entrando a C1 ni en camino desde la compuerta (llegaría a una zona frenada)."""
+        e = self.e
+        return not self.entrada_previa and self.en_camino == 0 and all(e.cuenta[k] == 0 and not e.sensor[k] for k in range(zona + 2))
+
+    def quietas(self, zonas) -> bool:
+        return all(abs(self.e.vel[k]) <= TOLERANCIA_V for k in zonas)
+
+    def reingresar(self, zona: int) -> None:
+        """Sale el empujador del reingreso: la caja cae en `zona`, tapando su sensor."""
+        self.e.cuenta[zona] += 1
+        self.contadores["reingresos"] += 1
+
     # --- lógica, compartida con la previsión ---------------------------------------------------
 
     def _logica(self, t: float, e: _Estado, sensores: list[bool], cont: dict | None,
@@ -175,7 +212,7 @@ class Acumulacion:
                 e.ignorar[k] = -math.inf
             e.sensor[k] = sensores[k]
         for k in range(n):
-            anda = not e.sensor[k] or (k + 1 < n and e.cuenta[k + 1] == 0)
+            anda = (not e.sensor[k] or (k + 1 < n and e.cuenta[k + 1] == 0)) and not e.forzada[k]
             if anda != e.marcha[k]:
                 e.marcha[k] = anda
                 if movimientos is not None:

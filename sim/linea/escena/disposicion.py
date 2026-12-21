@@ -40,6 +40,9 @@ GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
 MU_PALETA = 0.15         # fricción de la cara de la compuerta contra las cajas
+# grupo de geoms de las paletas de los empujadores del retorno: los haces no lo ven (la paleta
+# en reposo queda donde está el emisor del sensor de la zona)
+GRUPO_PALETAS = 3
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,26 @@ class Acumuladora:
 
 
 @dataclass(frozen=True)
+class Retorno:
+    """Cinta de retorno de las cajas que sobran: un solo motor; frena cuando la primera queda
+    con su frente en C1 (el borde +x) `frente_antes` antes del sensor de la zona de reingreso,
+    así cae entera entre dos sensores (el PLC la sigue por encoder desde que la desviaron)."""
+
+    cinta: str
+    frente_antes: float                  # m antes del sensor de la zona de reingreso
+    rampa: float                         # m/s²
+    zona_reingreso: int                  # zona de C1 donde cae la caja que vuelve
+
+
+@dataclass(frozen=True)
+class Guia:
+    separacion: float                    # m entre las caras de las dos guías
+    alto: float                          # m
+    lados: tuple[int, ...] = (1, -1)     # +1: a la izquierda del avance; -1: a la derecha
+    aberturas: tuple[tuple[int, float, float], ...] = ()     # (lado, avance desde, avance hasta), m
+
+
+@dataclass(frozen=True)
 class Zona:
     nombre: str
     centro: np.ndarray
@@ -148,7 +171,7 @@ class Disposicion:
     empujador: Empujador
     tolva: tuple[float, float, float, float, float, float]   # x0, x1, y0, y1, z piso, alto pared
     topes: dict[str, float]                                   # cinta -> alto del tope
-    guias: dict[str, tuple[float, float]]                     # cinta -> (separación, alto) de las guías laterales
+    guias: dict[str, Guia]                                    # cinta -> guías laterales
     zonas: dict[str, Zona]
     palet: tuple[float, float, float, float]
     config: dict
@@ -165,6 +188,11 @@ class Disposicion:
     resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
     portico_delta: tuple[float, float, float, float, float] | None = None   # x0, x1, y0, y1, alto
     acumuladoras: dict[str, Acumuladora] = field(default_factory=dict)
+    # empujadores de la cinta de retorno ("desvio" y "reingreso") y el retorno mismo
+    empujadores: dict[str, Empujador] = field(default_factory=dict)
+    retorno: Retorno | None = None
+    # chapas fijas a la altura de las cintas que cubren la luz entre dos cintas: x0, x1, y0, y1
+    puentes: tuple[tuple[float, float, float, float], ...] = ()
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -226,7 +254,6 @@ def cargar(ruta: str | Path) -> Disposicion:
             pos.append(s_k)
         acumuladoras[n] = Acumuladora(recta, tuple(nombres), tuple(ns), tuple(pos), float(z["rampa_m_s2"]))
     e = cfg["empujador"]
-    hacia = np.asarray(e["empuja_hacia"], dtype=float)
     t = cfg["tolva_rechazo"]
     p = cfg["palet_mm"]
     disp = Disposicion(
@@ -246,13 +273,20 @@ def cargar(ruta: str | Path) -> Disposicion:
         resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,
         sensores=sensores,
         acumuladoras=acumuladoras,
-        empujador=Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
-                            e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
-                            hacia / np.linalg.norm(hacia)),
+        empujador=_cargar_empujador(e),
         tolva=(t["x_mm"][0] / 1000, t["x_mm"][1] / 1000, t["y_mm"][0] / 1000, t["y_mm"][1] / 1000,
                t["piso_mm"] / 1000, t["alto_pared_mm"] / 1000),
         topes={n: v["alto_mm"] / 1000 for n, v in cfg["topes"].items()},
-        guias={n: (v["separacion_mm"] / 1000, v["alto_mm"] / 1000) for n, v in cfg.get("guias", {}).items()},
+        guias={n: Guia(v["separacion_mm"] / 1000, v["alto_mm"] / 1000, tuple(v.get("lados", (1, -1))),
+                       tuple((int(a["lado"]), a["avance_mm"][0] / 1000, a["avance_mm"][1] / 1000)
+                             for a in v.get("aberturas", ())))
+               for n, v in cfg.get("guias", {}).items()},
+        empujadores={n: _cargar_empujador(v) for n, v in cfg.get("empujadores", {}).items()},
+        puentes=tuple((v["x_mm"][0] / 1000, v["x_mm"][1] / 1000, v["y_mm"][0] / 1000, v["y_mm"][1] / 1000)
+                      for v in cfg.get("puentes", ())),
+        retorno=None if "retorno" not in cfg else Retorno(
+            "retorno", cfg["retorno"]["frente_antes_del_sensor_mm"] / 1000, float(cfg["retorno"]["rampa_m_s2"]),
+            int(cfg["retorno"]["zona_reingreso"])),
         zonas={n: Zona(n, _mm(z["centro_mm"]), z["radio_mm"] / 1000, z["alimenta"]) for n, z in cfg["zonas"].items()},
         palet=(p["x"][0] / 1000, p["x"][1] / 1000, p["y"][0] / 1000, p["y"][1] / 1000),
         config=cfg,
@@ -270,6 +304,13 @@ def cargar(ruta: str | Path) -> Disposicion:
                            po["alto"] / 1000))
     verificar(disp)
     return disp
+
+
+def _cargar_empujador(e: dict) -> Empujador:
+    hacia = np.asarray(e["empuja_hacia"], dtype=float)
+    return Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
+                     e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
+                     hacia / np.linalg.norm(hacia))
 
 
 def _cargar_pulmon(c: dict) -> Pulmon:
@@ -291,6 +332,15 @@ def verificar(disp: Disposicion) -> None:
     for n in [*disp.topes, *disp.guias]:
         if n not in disp.cintas and n not in disp.acumuladoras:
             raise ValueError(f"disposición {disp.nombre}: no hay una cinta {n!r}")
+    for n, e in disp.empujadores.items():
+        if e.cinta not in disp.cintas and e.cinta not in disp.acumuladoras:
+            raise ValueError(f"disposición {disp.nombre}: el empujador {n} va en {e.cinta!r}, que no existe")
+    if disp.retorno is not None:
+        if disp.retorno.cinta not in disp.cintas or not {"desvio", "reingreso"} <= set(disp.empujadores):
+            raise ValueError(f"disposición {disp.nombre}: el retorno necesita la cinta \"retorno\" y los "
+                             f"empujadores desvio y reingreso")
+        if "c1" not in disp.acumuladoras or not 0 <= disp.retorno.zona_reingreso < len(disp.acumuladoras["c1"].zonas):
+            raise ValueError(f"disposición {disp.nombre}: el retorno vuelve a una zona de C1 que no existe")
     for a in disp.acumuladoras.values():
         if min(np.diff([0.0, *a.pos_sensores])) <= 0 or a.rampa <= 0:
             raise ValueError(f"disposición {disp.nombre}: zonas mal definidas en {a.recta.nombre!r}")
@@ -401,14 +451,27 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                   rgba=VERDE_ESTACION)
 
     # guías laterales: contienen la cola contra el tope, que si no se abre hacia los costados
-    for n, (sep, alto_g) in disp.guias.items():
+    # (con aberturas frente a los empujadores del retorno, y del lado que haga falta)
+    for n, gu in disp.guias.items():
         t = disp.recta(n)
         lateral = np.array([-t.direccion[1], t.direccion[0]])
-        centro = (t.desde + t.hasta) / 2
-        for k, lado in enumerate((1, -1)):
-            p = centro + lateral * lado * (sep / 2 + 0.002)
-            caja_fija(f"guia_{n}_{k}", [*p, zc + 0.002 + alto_g / 2], [t.largo / 2, 0.002, alto_g / 2], t.angulo,
-                      rgba=GRIS_ESTRUCTURA, friction=[0.15, 0.005, 0.0001], priority=1)
+        for k, lado in enumerate(gu.lados):
+            tramos = [(0.0, t.largo)]
+            for la, a0, a1 in gu.aberturas:
+                if la != lado:
+                    continue
+                tramos = [x for s0, s1 in tramos for x in ((s0, min(s1, a0)), (max(s0, a1), s1)) if x[1] - x[0] > 1e-6]
+            for j, (s0, s1) in enumerate(tramos):
+                p = t.desde + t.direccion * ((s0 + s1) / 2) + lateral * lado * (gu.separacion / 2 + 0.002)
+                nombre = f"guia_{n}_{k}" if len(tramos) == 1 else f"guia_{n}_{k}_{j}"
+                caja_fija(nombre, [*p, zc + 0.002 + gu.alto / 2], [(s1 - s0) / 2, 0.002, gu.alto / 2], t.angulo,
+                          rgba=GRIS_ESTRUCTURA, friction=[0.15, 0.005, 0.0001], priority=1)
+
+    # puentes: chapa con la cara de arriba a la altura de las cintas (la caja empujada pasa por
+    # encima de la luz entre dos cintas sin inclinarse)
+    for k, (px0, px1, py0, py1) in enumerate(disp.puentes):
+        caja_fija(f"puente_{k}", [(px0 + px1) / 2, (py0 + py1) / 2, zc - 0.005], [(px1 - px0) / 2, (py1 - py0) / 2, 0.005],
+                  rgba=ACERO, friction=[0.3, 0.005, 0.0001])
 
     x0, x1, y0, y1, zp, alto = disp.tolva
     cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
@@ -446,24 +509,10 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         caja_fija(f"{nombre}_viga", [*pos, zc + 0.31], [0.012, t.ancho / 2 + 0.045, 0.012], t.angulo, choca=False)
         caja_fija(nombre, [*pos, zc + 0.28], [0.03, 0.03, 0.02], t.angulo, rgba=VERDE_ESTACION, choca=False)
 
-    # empujador: paleta en una junta prismática, movida en forma cinemática por el simulador
-    e = disp.empujador
-    t = disp.cintas[e.cinta]
-    reposo = e.pos - e.hacia * (t.ancho / 2 + 0.012)
-    b = w.add_body(name="empujador", pos=[*map(float, reposo), zc + e.alto / 2 + 0.002],
-                   quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
-    # el eje de la junta va en ejes del cuerpo (girado como la cinta)
-    ca, sa = math.cos(t.angulo), math.sin(t.angulo)
-    eje = [ca * e.hacia[0] + sa * e.hacia[1], -sa * e.hacia[0] + ca * e.hacia[1], 0.0]
-    b.add_joint(name="empujador", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=list(map(float, eje)),
-                range=[0.0, e.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
-    b.add_geom(name="empujador", type=mujoco.mjtGeom.mjGEOM_BOX, size=[e.largo / 2, 0.01, e.alto / 2],
-               mass=2.0, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001])
-    cuerpo_fijo = reposo - e.hacia * 0.06
-    z_cil = zc + e.alto / 2 + 0.002
-    caja_fija("empujador_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
-    caja_fija("empujador_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
-              choca=False)
+    # empujadores: paleta en una junta prismática, movida en forma cinemática por el simulador
+    _armar_empujador(w, "empujador", disp.empujador, disp.cintas[disp.empujador.cinta], zc, caja_fija)
+    for n, e in disp.empujadores.items():
+        _armar_empujador(w, f"empujador_{n}", e, disp.recta(e.cinta), zc, caja_fija, grupo=GRUPO_PALETAS)
 
     # compuerta: paleta en una junta prismática vertical, movida en forma cinemática; en qpos = 0
     # está cerrada (a `luz` de la cinta) y sube `carrera` para abrir
@@ -510,6 +559,25 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                       rgba=GRIS_ESTRUCTURA, choca=False)
 
     return {"empujador": "empujador", "balanza": disp.balanza}
+
+
+def _armar_empujador(w, nombre: str, e: Empujador, t: Tramo, zc: float, caja_fija, grupo: int = 0) -> None:
+    reposo = e.pos - e.hacia * (t.ancho / 2 + 0.012)
+    b = w.add_body(name=nombre, pos=[*map(float, reposo), zc + e.alto / 2 + 0.002],
+                   quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
+    # el eje de la junta va en ejes del cuerpo (girado como la cinta)
+    ca, sa = math.cos(t.angulo), math.sin(t.angulo)
+    eje = [ca * e.hacia[0] + sa * e.hacia[1], -sa * e.hacia[0] + ca * e.hacia[1], 0.0]
+    b.add_joint(name=nombre, type=mujoco.mjtJoint.mjJNT_SLIDE, axis=list(map(float, eje)),
+                range=[0.0, e.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+    b.add_geom(name=nombre, type=mujoco.mjtGeom.mjGEOM_BOX, size=[e.largo / 2, 0.01, e.alto / 2],
+               mass=2.0, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001],
+               group=grupo)
+    cuerpo_fijo = reposo - e.hacia * 0.06
+    z_cil = zc + e.alto / 2 + 0.002
+    caja_fija(f"{nombre}_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
+    caja_fija(f"{nombre}_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
+              choca=False)
 
 
 # nombres de los cuerpos móviles del delta (mocap): el simulador los ubica con la FK

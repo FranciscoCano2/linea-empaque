@@ -1,7 +1,8 @@
 """Simulación de la línea desde F1: escena armada desde la disposición y bucle de paso fijo.
 
 El bucle hace, en cada paso y en este orden:
-  1. altas de cajas nuevas sobre la entrada de C1;
+  1. altas de cajas nuevas sobre la entrada de C1 (si el lugar de alta está ocupado, la caja
+     espera, y con ella las que vienen atrás: la línea de aguas arriba se detiene);
   2. estaciones (en F1: retiro desde arriba al final de C1);
   3. retiros de las cajas que cayeron (tolva de rechazo o perdidas);
   4. muestreo de las piezas activas;
@@ -24,6 +25,7 @@ from ..plc.compuerta import Compuerta
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from ..plc.planificador import Z_ESPERA, Celda, Planificador
 from ..plc.rastreo import Rastreo
+from ..plc.retorno import Retorno
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
@@ -52,6 +54,7 @@ SOLREF_CONTACTO = 0.004
 # (el resbalamiento del paso a C1 es de 15 a 21 mm; una caja es de 60 mm o más)
 DISTANCIA_RECAPTURA = 0.035
 HOLGURA_EMPUJADOR = 0.005   # m que deja la paleta, al volver, entre ella y la caja siguiente
+HUECO_ALTA = 0.02           # m libres que pide delante de una caja nueva en la entrada
 
 
 @dataclass
@@ -98,6 +101,8 @@ class ResultadoLinea:
     planificador: Planificador | None = None
     # PLC de las zonas de C1, con las órdenes a cada motor (si C1 acumula sin presión)
     acumulacion: Acumulacion | None = None
+    # PLC de la cinta de retorno, con las órdenes al motor y los disparos de los empujadores
+    retorno: Retorno | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -261,8 +266,12 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
 
     activas: list[Activa] = []
     piezas: list[Pieza] = []
-    cont = {"entradas": 0, "retiradas": 0, "rechazo": 0, "perdidas": 0, "disparos_perdidos": 0}
+    cont = {"entradas": 0, "retiradas": 0, "rechazo": 0, "perdidas": 0, "disparos_perdidos": 0,
+            "altas_demoradas": 0}
     proxima = 0
+    retraso_alta = 0.0          # s que se corrieron las altas porque la entrada estaba ocupada
+    demora_alta = 0.0
+    ultima_demorada = -1
     max_en_escena = 0
     proximo_retiro = 0.0
 
@@ -349,6 +358,30 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
                       resolucion=disp.resolucion_encoder, recta=c1, acumula=acu.zonas if acum is not None else ())
     encoders = {tr.nombre: 0.0 for tr in linea_tramos}
+    # cinta de retorno: devuelve a C1 las cajas que el kit no necesita
+    ret = None
+    paletas: dict[str, tuple[int, int, object]] = {}       # empujador -> (qpos, qvel, Empujador)
+    disparos_ret = {n: -math.inf for n in disp.empujadores}
+    for n_e, e_e in disp.empujadores.items():
+        j_e = m.body_jntadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"empujador_{n_e}")]
+        paletas[n_e] = (m.jnt_qposadr[j_e], m.jnt_dofadr[j_e], e_e)
+    if disp.retorno is not None and acum is not None and disp.retorno.cinta in u.cintas:
+        tr_ret = disp.cintas[disp.retorno.cinta]
+        e_d, e_r = disp.empujadores["desvio"], disp.empujadores["reingreso"]
+        # la primera espera con su frente en C1 `frente_antes` antes del sensor de la zona
+        zr = disp.retorno.zona_reingreso
+        acu_recta = disp.recta("c1")
+        frente = acum.pos[zr] - disp.retorno.frente_antes
+        l_max = max(2 * f.medias[0] for f in u.formatos.values())
+        if frente - l_max < (acum.pos[zr - 1] if zr > 0 else 0.0) + 0.005 or \
+                tr_ret.avance(acu_recta.desde + acu_recta.direccion * frente) + l_max > tr_ret.largo:
+            raise ValueError("la caja más larga no cabe entre los sensores del reingreso o se pasa del retorno")
+        ret = Retorno(tr_ret, tr_ret.avance(acu_recta.desde + acu_recta.direccion * frente),
+                      u.cintas[disp.retorno.cinta].velocidad, disp.retorno.rampa,
+                      2 * e_d.t_salida + e_d.t_espera, 2 * e_r.t_salida + e_r.t_espera, tr_ret.avance(e_d.pos),
+                      max(2 * f.medias[0] for f in u.formatos.values()), disp.retorno.zona_reingreso, acum)
+        # donde queda la cara de la paleta del reingreso al final de su carrera
+        cara_reingreso = e_r.pos - e_r.hacia * (tr_ret.ancho / 2 + 0.002) + e_r.hacia * e_r.carrera
     ruido_pos, ruido_giro = disp.ruido_camaras
     camara2 = Haz("camara2", c1, disp.camara2, mod.z_cinta, b_emp) if disp.camara2 is not None else None
 
@@ -399,7 +432,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if acum is None:
             raise ValueError("el delta al final de C1 necesita que C1 acumule sin presión")
         if mando_delta is None:
-            planificador = Planificador(_celda(u, disp, ind_c2, perfiles[nombre_c2]), acum)
+            planificador = Planificador(_celda(u, disp, ind_c2, perfiles[nombre_c2]), acum, retorno=ret)
             mando_delta = planificador
     if dl is not None and mando_delta is not None:
         mocap_delta = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"delta_{n}")]
@@ -432,11 +465,22 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         mujoco.mj_kinematics(m, d)
 
         # 1. altas
-        while proxima < len(cajas) and cajas[proxima].t <= t + 1e-12:
+        while proxima < len(cajas) and cajas[proxima].t + retraso_alta <= t + 1e-12:
             c = cajas[proxima]
-            proxima += 1
             f = u.formatos[c.formato]
             hx, _, hz = f.medias
+            hasta_alta = u.generador.borde_trasero + 2 * hx + HUECO_ALTA
+            if any(a.estado == "linea" and entrada.avance(d.xpos[a.cuerpo.body])
+                   - u.formatos[a.cuerpo.formato].medias[0] < hasta_alta
+                   and abs(d.xpos[a.cuerpo.body][2] - mod.z_cinta) < 0.05 for a in activas):
+                # la entrada está ocupada: esta caja y las que siguen esperan
+                if ultima_demorada != proxima:
+                    cont["altas_demoradas"] += 1
+                    ultima_demorada = proxima
+                retraso_alta = t + u.paso - c.t
+                demora_alta += u.paso
+                break
+            proxima += 1
             plano = entrada.desde + entrada.direccion * (u.generador.borde_trasero + hx) + lateral * c.y
             pos = np.array([*plano, mod.z_cinta + hz + 1e-4])
             cu = grupo.alta(d, c, pos, entrada.angulo + c.giro, v_entrada * entrada.direccion)
@@ -590,6 +634,18 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             h.leer(m, d)
         if acum is not None:
             acum.scan(t, haces["s3"].estado, [haces[n].estado for n in acu.sensores])
+        if ret is not None:
+            ev_r = ret.scan(t)
+            if ev_r is not None:
+                tipo_r, caja_r = ev_r
+                disparos_ret[tipo_r] = t
+                if tipo_r == "reingreso":
+                    # la caja cae en C1 contra la cara de la paleta al final de su carrera
+                    p_r = tr_ret.desde + tr_ret.direccion * caja_r.s
+                    p_r = p_r + e_r.hacia * (float(np.dot(cara_reingreso - p_r, e_r.hacia)) + caja_r.ancho / 2)
+                    rastreo.reingreso(t, caja_r.formato, caja_r.largo, p_r, 0.0, caja_r.caja_id)
+        for n_e, (q_e, v_e_, e_e) in paletas.items():
+            d.qpos[q_e], d.qvel[v_e_] = _perfil_empujador(t - disparos_ret[n_e], e_e)
         n_ev = len(plc.eventos)
         if plc.scan(t, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * t):
             if t - disparo >= ciclo_emp:
@@ -632,6 +688,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if acum is not None:
             for nz, v in zip(acu.zonas, acum.avanzar(u.paso)):
                 por_nombre[nz].velocidad = v
+        if ret is not None:
+            por_nombre[disp.retorno.cinta].velocidad = ret.avanzar(u.paso)
         cintas.aplicar(d)
         for tr in linea_tramos:
             encoders[tr.nombre] += por_nombre[tr.nombre].velocidad * u.paso
@@ -660,6 +718,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         cont.update({f"delta_{k_}": v_ for k_, v_ in planificador.contadores.items()})
     if acum is not None:
         cont.update({f"zonas_{k_}": v_ for k_, v_ in acum.contadores.items()})
+    if ret is not None:
+        cont.update({f"retorno_{k_}": v_ for k_, v_ in ret.contadores.items()})
+        cont["retorno_al_final"] = len(ret.cajas)
+    cont["demora_alta_s"] = round(demora_alta, 3)
     if puerta is not None:
         cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
                     compuerta_cierres=puerta.cierres)
@@ -672,7 +734,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta, rastreo, eventos_delta, inicios, kits, planificador, acum)
+                          puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret)
 
 
 def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
@@ -702,6 +764,7 @@ def _celda(u: UniversoLinea, disp, ind: dict, perfil: PerfilIndexado) -> Celda:
         c1=c1, v_c1=v_c1, tope=c1.largo, centro=zd.centro, radio=zd.radio,
         z_cinta=disp.z_cinta, altos={f: 2 * fm.medias[2] for f, fm in u.formatos.items()},
         largos={f: 2 * fm.medias[0] for f, fm in u.formatos.items()},
+        anchos={f: 2 * fm.medias[1] for f, fm in u.formatos.items()},
         lugares_pulmon=disp.pulmon.lugares, kit=kit, giro_bandeja=c2.angulo,
         z_bandeja=disp.z_cinta + ind["sop"].medidas[2], duracion_indexado=perfil.duracion,
         reposo=(float(zd.centro[0]), float(zd.centro[1]), Z_ESPERA, 0.0),

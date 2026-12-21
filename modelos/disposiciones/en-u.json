@@ -1,6 +1,6 @@
 {
   "nombre": "en-u",
-  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. La cámara 1 (sobre la espaciadora) informa formato y pose para la balanza; la cámara 2 (sobre C1, después del paso desde la salida) vuelve a medir la pose para el delta, y la cámara 3 (cenital, sobre la zona del delta) mide las cajas que quedan quietas en la cola. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Entre C1 y C2, bajo el delta, el pulmón es una mesa fija con 5 lugares donde el delta deja las cajas que sobran. C1 es una cinta de acumulación sin presión: 12 zonas de 125 mm, cada una con su motor y un sensor 30 mm antes de su final; una zona se detiene cuando su sensor ve una caja y la zona de adelante está ocupada, así las cajas quietas no se tocan. El sensor s3, al final de la salida, cuenta las cajas que entran a C1. Medidas en mm; z hacia arriba.",
+  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. La cámara 1 (sobre la espaciadora) informa formato y pose para la balanza; la cámara 2 (sobre C1, después del paso desde la salida) vuelve a medir la pose para el delta, y la cámara 3 (cenital, sobre la zona del delta) mide las cajas que quedan quietas en la cola. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Entre C1 y C2, bajo el delta, el pulmón es una mesa fija con 5 lugares donde el delta deja las cajas que sobran. C1 es una cinta de acumulación sin presión: 12 zonas de 125 mm, cada una con su motor y un sensor 30 mm antes de su final; una zona se detiene cuando su sensor ve una caja y la zona de adelante está ocupada, así las cajas quietas no se tocan. El sensor s3, al final de la salida, cuenta las cajas que entran a C1. Las cajas que el kit no necesita vuelven por la cinta de retorno, paralela a C1 del lado -y: el empujador de desvío las pasa de la última zona de C1 al retorno, y el de reingreso las devuelve a la zona 3 de C1 (índice 2), antes de la cámara 2. El retorno frena cada caja de modo que su frente en C1 quede 12 mm antes del sensor de esa zona: así cae entera entre dos sensores, sin cortar ninguno. Las guías de C1 tienen aberturas frente a los dos empujadores (avance_mm desde el principio de la cinta), y entre C1 y el retorno, frente a cada empujador, una chapa fija (puente) cubre la luz entre las cintas para que la caja no se caiga en ella. Medidas en mm; z hacia arriba.",
   "z_cinta_mm": 800,
   "espesor_cinta_mm": 40,
   "cintas": {
@@ -10,6 +10,7 @@
     "salida": { "desde_mm": [820, 0], "hasta_mm": [1300, 0], "ancho_mm": 200 },
     "c1": { "desde_mm": [1300, 0], "hasta_mm": [2800, 0], "ancho_mm": 200,
             "zonas": { "cantidad": 12, "sensor_antes_del_fin_mm": 30, "rampa_m_s2": 2.5 } },
+    "retorno": { "desde_mm": [2820, -230], "hasta_mm": [1510, -230], "ancho_mm": 200 },
     "c2": { "desde_mm": [3100, 550], "hasta_mm": [0, 550], "ancho_mm": 300 },
     "c3": { "desde_mm": [0, 1225], "hasta_mm": [2600, 1225], "ancho_mm": 450 }
   },
@@ -24,14 +25,25 @@
     "s1": { "cinta": "balanza", "pos_mm": [680, 0] },
     "s2": { "cinta": "salida", "pos_mm": [1000, 0] },
     "sa": { "cinta": "c1_entrada", "pos_mm": [480, 0] },
-    "s0": { "cinta": "espaciadora", "pos_mm": [530, 0] },
+    "s0": { "cinta": "espaciadora", "pos_mm": [515, 0] },
     "s3": { "cinta": "salida", "pos_mm": [1290, 0] }
   },
   "compuerta": { "cinta": "c1_entrada", "cara_mm": [500, 0], "espesor_mm": 10, "alto_mm": 60, "luz_mm": 3, "carrera_mm": 70, "t_mov_ms": 50 },
   "empujador": { "cinta": "salida", "pos_mm": [1120, 0], "largo_mm": 140, "alto_mm": 30, "carrera_mm": 200, "t_salida_ms": 120, "t_espera_ms": 10, "empuja_hacia": [0, -1] },
   "tolva_rechazo": { "x_mm": [980, 1380], "y_mm": [-450, -130], "piso_mm": 400, "alto_pared_mm": 600 },
-  "topes": { "c1": { "alto_mm": 40 } },
-  "guias": { "c1": { "separacion_mm": 180, "alto_mm": 15 } },
+  "empujadores": {
+    "desvio": { "cinta": "c1", "pos_mm": [2737, 0], "largo_mm": 120, "alto_mm": 30, "carrera_mm": 240, "t_salida_ms": 350, "t_espera_ms": 10, "empuja_hacia": [0, -1] },
+    "reingreso": { "cinta": "retorno", "pos_mm": [1578, -230], "largo_mm": 120, "alto_mm": 30, "carrera_mm": 240, "t_salida_ms": 350, "t_espera_ms": 10, "empuja_hacia": [0, 1] }
+  },
+  "retorno": { "frente_antes_del_sensor_mm": 12, "rampa_m_s2": 2.5, "zona_reingreso": 2 },
+  "puentes": [ { "x_mm": [2665, 2805], "y_mm": [-130, -100] }, { "x_mm": [1508, 1648], "y_mm": [-130, -100] } ],
+  "topes": { "c1": { "alto_mm": 40 }, "retorno": { "alto_mm": 40 } },
+  "guias": {
+    "c1": { "separacion_mm": 180, "alto_mm": 15,
+            "aberturas": [ { "lado": -1, "avance_mm": [1365, 1500] }, { "lado": -1, "avance_mm": [208, 348] } ] },
+    "retorno": { "separacion_mm": 200, "alto_mm": 15, "lados": [1],
+                 "aberturas": [ { "lado": 1, "avance_mm": [1172, 1312] } ] }
+  },
   "delta": {
     "base_mm": [2480, 270, 1880],
     "giro_base_deg": 90,
@@ -44,9 +56,9 @@
     "limites_brazo_deg": [-30, 90],
     "cono_max_deg": 40,
     "zona_z_mm": [800, 1050],
-    "portico_mm": { "x": [1860, 3100], "y": [-280, 820], "alto": 2060 }
+    "portico_mm": { "x": [1860, 3100], "y": [-450, 820], "alto": 2060 }
   },
-  "pulmon": { "x_mm": [2200, 2750], "y_mm": [150, 350], "lugares": 5 },
+  "pulmon": { "x_mm": [2100, 2650], "y_mm": [150, 350], "lugares": 5 },
   "zonas": {
     "delta": { "centro_mm": [2480, 270], "radio_mm": 450, "alimenta": "c1" },
     "scara": { "centro_mm": [250, 900], "radio_mm": 500, "alimenta": "c2" },

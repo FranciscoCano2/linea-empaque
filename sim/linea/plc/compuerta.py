@@ -7,8 +7,14 @@ tomar el robot de más adelante.
 - Una caja queda **liberada** cuando su frente corta s0.
 - **Abierta y quieta:** cierra si todavía no pasó el período desde la última liberación y no
   hay ninguna caja debajo de la paleta ni a punto de llegar. Eso se sabe con los dos haces:
-  sa (20 mm antes de la cara) y s0 (20 mm después de la paleta) libres. Una caja de 60 mm o
+  sa (20 mm antes de la cara) y s0 (5 mm después de la paleta) libres. Una caja de 60 mm o
   más que estuviera debajo de la paleta cortaría alguno de los dos.
+- **Cierre en el hueco:** si la cola quedó pegada contra la paleta (después de retener un
+  rato), sa nunca se libera. Pero la espaciadora corre más rápido que c1_entrada y abre un
+  hueco entre la caja liberada y la de atrás: cuando la liberada deja libre s0, la de atrás
+  está por lo menos ~17 mm antes de la cara (F1 pegada, el peor caso) y tarda más que
+  `t_mov` en llegar. Por eso, durante `VENTANA_HUECO` desde que s0 se libera, la compuerta
+  cierra aunque sa esté tapado.
 - **Cerrada y quieta:** abre `adelanto` segundos antes de que se cumpla el período. Es lo
   que tarda una caja retenida contra la cara en cortar s0 desde que la compuerta empieza a
   abrir (media subida de la paleta y el tramo hasta s0 a la velocidad de la cinta), así la
@@ -32,6 +38,7 @@ from dataclasses import dataclass, field
 
 
 TOLERANCIA = 0.05               # s: una caja que pasa sin retener corta s0 hasta esto antes
+VENTANA_HUECO = 0.02            # s desde que s0 se libera en que se puede cerrar con sa tapado
 
 
 @dataclass
@@ -43,6 +50,7 @@ class Compuerta:
     desde: float = -math.inf       # cuándo empezó el último movimiento
     ultima: float = -math.inf      # última liberación (frente en s0)
     s0_previo: bool = False
+    s0_libre_desde: float = -math.inf   # cuándo se liberó s0 por última vez
     # (t, 1 si abre o 0 si cierra) de cada movimiento: lo que graba el guion
     movimientos: list[tuple[float, int]] = field(default_factory=list)
     liberaciones: int = 0
@@ -58,11 +66,14 @@ class Compuerta:
             self.ultima = t
             self.liberaciones += 1
             liberada = True
+        if self.s0_previo and not s0:
+            self.s0_libre_desde = t
         self.s0_previo = s0
         if t - self.desde < self.t_mov:
             return liberada                 # todavía se está moviendo
         cumplido = t - self.ultima >= self.periodo - self.adelanto and permiso
-        if self.abierta and not cumplido and not sa and not s0:
+        hueco = t - self.s0_libre_desde <= VENTANA_HUECO
+        if self.abierta and not cumplido and not s0 and (not sa or hueco):
             self._mover(t, False)
             self.cierres += 1
         elif not self.abierta and cumplido:
