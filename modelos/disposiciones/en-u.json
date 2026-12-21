@@ -1,6 +1,6 @@
 {
   "nombre": "en-u",
-  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). Medidas en mm; z hacia arriba.",
+  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Medidas en mm; z hacia arriba.",
   "z_cinta_mm": 800,
   "espesor_cinta_mm": 40,
   "cintas": {
@@ -26,6 +26,20 @@
   "tolva_rechazo": { "x_mm": [980, 1380], "y_mm": [-450, -130], "piso_mm": 400, "alto_pared_mm": 600 },
   "topes": { "c1": { "alto_mm": 40 } },
   "guias": { "c1": { "separacion_mm": 180, "alto_mm": 15 } },
+  "delta": {
+    "base_mm": [2480, 270, 1880],
+    "giro_base_deg": 90,
+    "radio_base_mm": 200,
+    "radio_plataforma_mm": 50,
+    "brazo_mm": 400,
+    "antebrazo_mm": 900,
+    "separacion_antebrazo_mm": 80,
+    "ventosa_mm": { "largo": 80, "diametro": 40 },
+    "limites_brazo_deg": [-30, 90],
+    "cono_max_deg": 40,
+    "zona_z_mm": [800, 1050],
+    "portico_mm": { "x": [1860, 3100], "y": [-280, 820], "alto": 2060 }
+  },
   "zonas": {
     "delta": { "centro_mm": [2480, 270], "radio_mm": 450, "alimenta": "c1" },
     "scara": { "centro_mm": [250, 900], "radio_mm": 500, "alimenta": "c2" },

@@ -9,6 +9,7 @@ la cinta que lo alimenta (donde están el tope y la cola).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+
+from linea.cinematica.delta import Delta, FueraDeAlcance
 
 # grupos de colisión (contype/conaffinity): lo fijo choca con las piezas; la paleta del
 # empujador choca solo con las piezas, no con las cintas que tiene debajo
@@ -30,6 +33,9 @@ ACERO = [0.70, 0.72, 0.75, 1.0]
 GRIS_MOTOR = [0.30, 0.33, 0.37, 1.0]
 GRIS_ESTRUCTURA = [0.55, 0.58, 0.62, 1.0]
 VERDE_ESTACION = [0.11, 0.62, 0.46, 1.0]
+GRIS_BRAZO = [0.78, 0.80, 0.83, 1.0]
+CARBONO = [0.15, 0.16, 0.18, 1.0]
+GOMA = [0.08, 0.08, 0.09, 1.0]
 GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver el empujador
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
@@ -120,6 +126,22 @@ class Disposicion:
     palet: tuple[float, float, float, float]
     config: dict
     compuerta: Compuerta | None = None
+    delta: Delta | None = None
+    portico_delta: tuple[float, float, float, float, float] | None = None   # x0, x1, y0, y1, alto
+
+
+def _cargar_delta(c: dict, zona_radio: float) -> Delta:
+    """El radio de la zona de trabajo es el de la zona "delta" de la planta."""
+    lim = c["limites_brazo_deg"]
+    return Delta(
+        base=_mm(c["base_mm"]), giro_base=math.radians(c["giro_base_deg"]),
+        radio_base=c["radio_base_mm"] / 1000, radio_plataforma=c["radio_plataforma_mm"] / 1000,
+        brazo=c["brazo_mm"] / 1000, antebrazo=c["antebrazo_mm"] / 1000,
+        separacion=c["separacion_antebrazo_mm"] / 1000,
+        largo_ventosa=c["ventosa_mm"]["largo"] / 1000, diametro_ventosa=c["ventosa_mm"]["diametro"] / 1000,
+        limites_brazo=(math.radians(lim[0]), math.radians(lim[1])), cono_max=math.radians(c["cono_max_deg"]),
+        zona_radio=zona_radio, zona_z=(c["zona_z_mm"][0] / 1000, c["zona_z_mm"][1] / 1000),
+    )
 
 
 def _quat_eje(eje) -> list[float]:
@@ -168,6 +190,13 @@ def cargar(ruta: str | Path) -> Disposicion:
             cfg["compuerta"]["alto_mm"] / 1000, cfg["compuerta"]["luz_mm"] / 1000,
             cfg["compuerta"]["carrera_mm"] / 1000, cfg["compuerta"]["t_mov_ms"] / 1000),
     )
+    if "delta" in cfg:
+        zona = disp.zonas.get("delta")
+        po = cfg["delta"]["portico_mm"]
+        disp = dataclasses.replace(
+            disp, delta=_cargar_delta(cfg["delta"], zona.radio if zona else 0.0),
+            portico_delta=(po["x"][0] / 1000, po["x"][1] / 1000, po["y"][0] / 1000, po["y"][1] / 1000,
+                           po["alto"] / 1000))
     verificar(disp)
     return disp
 
@@ -191,6 +220,27 @@ def verificar(disp: Disposicion) -> None:
                 f"zona {z.nombre}: el final de {z.alimenta} queda a {dist * 1000:.0f} mm del centro, "
                 f"fuera del alcance de {z.radio * 1000:.0f} mm"
             )
+    if disp.delta is not None:
+        _verificar_delta(disp)
+
+
+def _verificar_delta(disp: Disposicion) -> None:
+    """El delta está centrado en su zona y alcanza todo el cilindro de trabajo: el borde y el
+    eje, arriba y abajo, sin pasar los límites de los brazos ni de las rótulas."""
+    d = disp.delta
+    zona = disp.zonas.get("delta")
+    if zona is None:
+        raise ValueError(f"disposición {disp.nombre}: el delta necesita la zona \"delta\" en la planta")
+    if np.linalg.norm(d.base[:2] - zona.centro) > 1e-6:
+        raise ValueError(f"disposición {disp.nombre}: la base del delta no está en el centro de su zona")
+    for z in d.zona_z:
+        puntos = [d.base[:2]] + [d.base[:2] + d.zona_radio * np.array([math.cos(a), math.sin(a)])
+                                for a in np.linspace(0, 2 * math.pi, 36, endpoint=False)]
+        for p in puntos:
+            try:
+                d.ik([p[0], p[1], z])
+            except FueraDeAlcance as e:
+                raise ValueError(f"disposición {disp.nombre}: el delta no alcanza ({p[0]:.3f}, {p[1]:.3f}, {z:.3f}): {e}") from e
 
 
 def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
@@ -323,4 +373,71 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         caja_fija("compuerta_viga", [*centro, z_top], [0.015, t.ancho / 2 + 0.04, 0.012], t.angulo, choca=False)
         caja_fija("compuerta_cilindro", [*centro, z_top - 0.035], [0.015, 0.025, 0.025], t.angulo, choca=False)
 
+    if disp.delta is not None:
+        _armar_delta(w, disp, caja_fija)
+
     return {"empujador": "empujador", "balanza": disp.balanza}
+
+
+# nombres de los cuerpos móviles del delta (mocap): el simulador los ubica con la FK
+PIEZAS_DELTA = [f"brazo_{k}" for k in range(3)] + [f"barra_{k}_{j}" for k in range(3) for j in range(2)] + ["plataforma"]
+
+
+def _armar_delta(w, disp: Disposicion, caja_fija) -> None:
+    """Pórtico, base con los tres motores y las piezas móviles del delta. Nada choca: en la
+    v0.1 el robot es cinemático y la ventosa toma la caja por contacto geométrico."""
+    d = disp.delta
+    B = d.base
+    x0, x1, y0, y1, alto = disp.portico_delta
+    lado = 0.03                                          # media sección de los perfiles
+    for k, (px, py) in enumerate(((x0, y0), (x1, y0), (x0, y1), (x1, y1))):
+        caja_fija(f"delta_poste_{k}", [px, py, alto / 2], [lado, lado, alto / 2], choca=False)
+    zv = alto - lado
+    caja_fija("delta_viga_y0", [(x0 + x1) / 2, y0, zv], [(x1 - x0) / 2 + lado, lado, lado], choca=False)
+    caja_fija("delta_viga_y1", [(x0 + x1) / 2, y1, zv], [(x1 - x0) / 2 + lado, lado, lado], choca=False)
+    caja_fija("delta_viga_x0", [x0, (y0 + y1) / 2, zv], [lado, (y1 - y0) / 2 - lado, lado], choca=False)
+    caja_fija("delta_viga_x1", [x1, (y0 + y1) / 2, zv], [lado, (y1 - y0) / 2 - lado, lado], choca=False)
+    # dos travesaños a lo largo de y sostienen la placa de la base
+    r_placa = d.radio_base + 0.07
+    for k, dx in enumerate((-0.18, 0.18)):
+        caja_fija(f"delta_travesano_{k}", [B[0] + dx, (y0 + y1) / 2, zv], [lado * 0.8, (y1 - y0) / 2 - lado, lado],
+                  choca=False)
+    z_placa = zv - lado - 0.012
+    w.add_geom(name="delta_placa", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[float(B[0]), float(B[1]), z_placa],
+               size=[r_placa, 0.012, 0.0], rgba=GRIS_ESTRUCTURA, contype=0, conaffinity=0)
+    # motores: el eje es tangente y el brazo va en el eje; el cuerpo del motor y el reductor al costado
+    for k, phi in enumerate(d.phis):
+        c, s = math.cos(phi), math.sin(phi)
+        S = B + np.array([d.radio_base * c, d.radio_base * s, 0.0])
+        tang = np.array([-s, c, 0.0])
+        cm = S + tang * 0.085
+        w.add_geom(name=f"delta_motor_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=list(map(float, cm)),
+                   quat=_quat_eje(tang), size=[0.045, 0.06, 0.0], rgba=GRIS_MOTOR, contype=0, conaffinity=0)
+        z_sup = B[2] + 0.045
+        caja_fija(f"delta_soporte_{k}", [cm[0], cm[1], (z_sup + z_placa - 0.012) / 2],
+                  [0.03, 0.03, (z_placa - 0.012 - z_sup) / 2], phi, choca=False)
+
+    poses = d.poses(d.ik([B[0], B[1], 0.5 * (d.zona_z[0] + d.zona_z[1])]))
+    sin_choque = dict(contype=0, conaffinity=0)
+    for nombre in PIEZAS_DELTA:
+        pos, q = poses[nombre]
+        b = w.add_body(name=f"delta_{nombre}", mocap=True, pos=list(map(float, pos)), quat=list(map(float, q)))
+        if nombre.startswith("brazo"):
+            b.add_geom(name=f"delta_{nombre}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[d.brazo / 2 + 0.02, 0.02, 0.022],
+                       rgba=GRIS_BRAZO, **sin_choque)
+        elif nombre.startswith("barra"):
+            b.add_geom(name=f"delta_{nombre}", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.008, d.antebrazo / 2, 0.0],
+                       rgba=CARBONO, **sin_choque)
+        else:
+            rp = d.radio_plataforma + 0.015
+            b.add_geom(name="delta_plataforma", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[rp, 0.01, 0.0],
+                       rgba=GRIS_BRAZO, **sin_choque)
+            largo_eje = d.largo_ventosa - 0.022
+            b.add_geom(name="delta_eje_giro", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[0.0, 0.0, -0.01 - largo_eje / 2],
+                       size=[0.012, largo_eje / 2, 0.0], rgba=ACERO, **sin_choque)
+            # marca en el eje para ver el giro
+            b.add_geom(name="delta_marca_giro", type=mujoco.mjtGeom.mjGEOM_BOX, pos=[0.016, 0.0, -0.03],
+                       size=[0.006, 0.004, 0.01], rgba=VERDE_ESTACION, **sin_choque)
+            b.add_geom(name="delta_ventosa", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                       pos=[0.0, 0.0, -d.largo_ventosa + 0.006], size=[d.diametro_ventosa / 2, 0.006, 0.0],
+                       rgba=GOMA, **sin_choque)

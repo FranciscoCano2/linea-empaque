@@ -50,6 +50,13 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - La cola retenida llega hasta x = 0,40. El borde trasero de una F3 quedaba en el haz de la cámara y lo hacía titilar: 833 lecturas para 56 cajas y rechazos cruzados.
    - Después de la compuerta, cada caja pasa sola y a ritmo de la espaciadora.
 4. **Dibujo de los tramos.** Cada tramo tiene su rodillo en cada punta y su motor debajo. Son geoms solo visuales, que no chocan. Los tramos rápidos de la controladora (espaciadora, balanza, salida) tienen la banda azul oscura.
+5. **Base del delta a z = 1,88 m, no 1,80, y ventosa de 80 mm.**
+   - El barrido de IK de la consigna ponía la zona de trabajo (z de 0,80 a 1,05 m) en el centro de la plataforma. Pero lo que tiene que llegar a esas alturas es la punta de la ventosa: la caja más alta, sobre la bandeja, tiene la cara de arriba a 0,855 m.
+   - La ventosa con el eje del giro mide 80 mm, así que la plataforma trabaja 80 mm más arriba.
+   - Con la base a 1,80 m los brazos llegarían a −35° y el codo a |cos| 0,69. Con 1,88 m quedan exactamente los números del barrido confirmado: brazos de −22° a 81°, rótulas hasta 30° y |cos codo| 0,53. Es un solo número en `en-u.json`.
+6. **Pórtico del delta:** cuatro postes en x de 1,86 a 3,10 m e y de −0,28 a 0,82 m, de 2,06 m de alto. Quedan fuera de C1, C2 y C3 y a más de 0,8 m del eje, donde los brazos no llegan. Es solo visual.
+7. **Límites articulares:** brazos de −30° a 90° y rótulas hasta 40° fuera del plano del brazo. Al cargar la disposición se verifica que el delta alcance el borde y el eje de la zona, arriba y abajo, sin pasarlos.
+8. **Piezas móviles del delta en MuJoCo:** son cuerpos mocap que no chocan (brazos, dos barras por antebrazo y plataforma con la ventosa). El simulador los ubica con la FK. El reproductor los va a dibujar con su propia FK, así que no van en la escena fija del guion.
 
 ## Alcance
 
@@ -66,7 +73,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
   | Radio de la plataforma | 50 mm |
   | Brazo | 400 mm |
   | Antebrazo (paralelogramo) | 900 mm |
-  | Base | z = 1,80 m, centrada en (2,48; 0,27) |
+  | Base | z = 1,88 m (ver la decisión 5 de abajo), centrada en (2,48; 0,27) |
   | Zona de trabajo | cilindro Ø 900 × 250 mm de alto (z de 0,80 a 1,05 m) |
   | Giro | cuarto eje en el centro de la plataforma |
   | Ventosa | Ø 40 mm (entra en la cara de 60 × 100 de la F1) |
@@ -117,8 +124,8 @@ Fuera de alcance:
 - [x] Acelerar el precálculo: perfilar `f1-suelto`, sacar los cálculos repetidos y comprobar que el guion sale idéntico (agente: opus)
 - [x] Compuerta al final de `c1_entrada` con su sensor y su lógica de liberación; dibujar los tramos de la controladora por separado en el reproductor (agente: sonnet)
 - [x] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
-- [ ] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
-- [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus)
+- [x] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
+- [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus). Hechas en `sim/linea/cinematica/delta.py` (ida y vuelta < 1e-9 mm en 20 000 puntos); los tests quedan para el cierre
 - [ ] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
 - [ ] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet)
 - [ ] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet)
