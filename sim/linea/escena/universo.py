@@ -121,6 +121,9 @@ class Indexado:
     velocidad: float                     # m/s, velocidad máxima
     aceleracion: float                   # m/s²
     desfase: float                       # s, cuándo empieza el primero
+    # a demanda: no indexa por reloj sino cuando se lo piden (C2, con el aviso de kit completo);
+    # el período queda como mínimo entre dos comienzos
+    a_demanda: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,6 +156,9 @@ class UniversoLinea:
     tolerancia_sigma: float
     asentamiento_pesaje: float           # s que se descartan desde que la caja libera S1
     ventana_pesaje: float                # s de promedio después del asentamiento
+    # qué hay al final de C1: "retiro" (F1: un retiro desde arriba mantiene la cola en
+    # `cola_objetivo`) o "delta" (desde F2: el delta arma kits; C2 indexa a demanda)
+    final_c1: str
     cola_objetivo: int
     periodo_retiro: float
     periodo_compuerta: float             # s mínimos entre dos cajas que libera la compuerta (0: abierta)
@@ -186,7 +192,8 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         cintas[n] = CintaU(
             float(c.get("velocidad_m_s", 0.0)),
             None if ix is None else Indexado(ix["paso_mm"] / 1000, float(ix["periodo_s"]), float(ix["velocidad_m_s"]),
-                                             float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0))),
+                                             float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0)),
+                                             bool(ix.get("a_demanda", False))),
         )
     mezcla = {k: float(v) for k, v in g["mezcla"].items()}
     if set(mezcla) - set(formatos):
@@ -203,6 +210,10 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         soportes[n] = Soporte(s["cinta"], (med["avance"] / 1000, med["ancho"] / 1000, med["alto"] / 1000),
                               s.get("pared_mm", 0) / 1000, s["peso_g"] / 1000, int(s["grupo"]))
     fc1 = cfg["final_c1"]
+    if fc1.get("estacion", "retiro") not in ("retiro", "delta"):
+        raise ValueError(f"final_c1: estación desconocida {fc1['estacion']!r}")
+    if fc1.get("estacion") == "delta" and not cintas["c2"].indexado.a_demanda:
+        raise ValueError("con el delta al final de C1, C2 indexa a demanda (\"a_demanda\": true)")
     return UniversoLinea(
         nombre=cfg["nombre"],
         disposicion=_ruta(cfg["disposicion"]),
@@ -227,8 +238,9 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,
         ventana_pesaje=cfg["balanza"]["ventana_ms"] / 1000,
-        cola_objetivo=int(fc1["cola_objetivo"]),
-        periodo_retiro=float(fc1["periodo_retiro_s"]),
+        final_c1=fc1.get("estacion", "retiro"),
+        cola_objetivo=int(fc1.get("cola_objetivo", 0)),
+        periodo_retiro=float(fc1.get("periodo_retiro_s", 0.0)),
         periodo_compuerta=float(cfg["compuerta"]["periodo_min_s"]),
         retiro_rechazo=float(cfg["retiro_perdidas_s"]),
         vaciar_tolva_con=int(cfg["vaciar_tolva_con"]),

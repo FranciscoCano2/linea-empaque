@@ -98,6 +98,24 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **Prueba armada a mano** en `f2-corto`: toma una F1 en movimiento sobre C1, la deja en el lugar 0 del pulmón, la retoma y la deja en el lugar 2 girada 30°.
      - La caja sigue a la ventosa con 0,07 mm de error como máximo.
      - Queda a 0,07 mm del centro del lugar, apoyada, y girada 29,7° (el giro medido de la caja era −0,3°).
+14. **Planificador del delta, C2 a demanda y cámara 3** (`sim/linea/plc/planificador.py`).
+   - **Cámara 3**, cenital sobre el final de C1 (x de 2,10 a 2,80 m, 20 Hz): vuelve a medir las cajas cuando quedan quietas en la cola, 0,2 s después de detenerse. El delta toma de la cola solo cajas quietas y medidas.
+   - **C2 a demanda:** arranca un indexado con el aviso de kit completo, con el período como mínimo entre arranques. El delta avisa recién cuando la ventosa subió sobre el kit. El guion guarda los arranques.
+   - **La bandeja se detiene frente al centro de la zona del delta:** el primer puesto de C2 se corre para que uno quede en x = 2,48 m. Vale para cualquier cinta indexada que pase por la zona.
+   - **Kit:** en fila a lo largo de la bandeja, de atrás para adelante F3, F2 y F1, con 15 mm entre cajas y hasta los bordes, giradas como C2. Al salir de la zona se mide cada caja contra su lugar, en el marco de la bandeja. Al final de C2, la bandeja se retira con las cajas que lleva.
+   - **Reglas del planificador**, cada vez que el delta queda libre:
+     - con el kit completo, sube y avisa;
+     - si no, la caja del formato que falta que termine antes: en movimiento sobre C1, en la cola o en el pulmón (con ventaja para el pulmón y para la cola);
+     - una caja en movimiento solo si se la toma dentro de la zona y sube antes de llegar a la cola;
+     - si no hay ninguna y la cola llega a 0,15 m del borde de la zona, una caja de C1 va al lugar libre más cercano del pulmón, con castigo por formato repetido;
+     - si no, espera arriba.
+   - **De la cola, solo la última.** Al levantar una caja pegada a otra, el roce le levanta el borde a la vecina, que se inclina y se acuña (24 N de normal; la vecina subió 47 mm). Pasa aunque la fricción cartón-cartón baje a 0,3: la compresión que dejó la cinta queda trabada, porque la soldadura sostiene la caja y la de adelante no se mueve. Por eso el delta toma solo la última de la cola, si la que viene por C1 no la alcanza antes de que suba, y antes de subir la aparta 1,5 mm de la de adelante en 40 ms. Una del medio de la cola tiene atrás la presión de todas las que empuja la cinta.
+   - **Ventana de pesaje:** la F3 (100 mm) está entera sobre la balanza (140 mm) solo 80 ms a 0,5 m/s, y la ventana era de 105 ms: pesaba 9 % menos y se rechazaban casi todas. En F1 no se vio porque no había F3. Los universos de F2 pesan en 70 ms, y al cargar un universo se verifica que la ventana entre con la caja más larga.
+   - **Medido en `f2-corto`, 60 s:**
+     - 36 tomas sin fallas, con 0,94 mm y 0,27° de error de pose como máximo;
+     - 9 kits, todos con F1, F2 y F3, a 0,94 mm y 0,27° de su lugar como máximo;
+     - ninguna caja perdida.
+   - **El delta no da abasto:** llegan 51 aceptadas por minuto y salen unos 9 kits por minuto (27 cajas). El pulmón se llena y la cola pasa del borde de la zona. Con límites más altos el ciclo baja de 1,05 s a 0,68 s (100 m/s² y 5 m/s), pero los kits solo pasan de 9 a 12. La traba es de orden: la cola se vacía solo desde atrás y las cajas del principio quedan atrapadas. Queda pendiente, a decidir por el autor.
      - Sin pérdidas.
 
 ## Alcance

@@ -214,8 +214,10 @@ def armar_linea(r) -> Guion:
         else:
             ix, perfil = cu.indexado, PerfilIndexado(cu.indexado)
             inicios = []
+            if ix.a_demanda:
+                inicios = [_r(t0) for t0 in r.inicios_indexado.get(c.nombre, [])]
             k = 0
-            while ix.desfase + k * ix.periodo < u.duracion:
+            while not ix.a_demanda and ix.desfase + k * ix.periodo < u.duracion:
                 inicios.append(_r(ix.desfase + k * ix.periodo))
                 k += 1
             js["velocidad_m_s"] = 0.0

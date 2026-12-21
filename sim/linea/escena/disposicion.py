@@ -145,6 +145,9 @@ class Disposicion:
     # cámara 2, sobre C1: vuelve a medir la pose después del paso desde la salida (más rápida)
     camara2: np.ndarray | None = None
     pulmon: Pulmon | None = None
+    # cámara 3, cenital sobre la zona del delta: vuelve a medir las cajas quietas en la cola
+    camara3: tuple[float, float, float, float] | None = None     # campo x0, x1, y0, y1
+    periodo_camara3: float = 0.05                                 # s entre imágenes
     # ruido de la pose que informan las cámaras: desvío estándar del centro (m, por eje) y del giro (rad)
     ruido_camaras: tuple[float, float] = (0.0, 0.0)
     resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
@@ -197,6 +200,9 @@ def cargar(ruta: str | Path) -> Disposicion:
         camara1=_mm(cfg["camara1_mm"]),
         camara2=_mm(cfg["camara2_mm"]) if "camara2_mm" in cfg else None,
         pulmon=_cargar_pulmon(cfg["pulmon"]) if "pulmon" in cfg else None,
+        camara3=(tuple(v / 1000 for v in (*cfg["camara3"]["campo_mm"]["x"], *cfg["camara3"]["campo_mm"]["y"]))
+                 if "camara3" in cfg else None),
+        periodo_camara3=1.0 / cfg["camara3"]["hz"] if "camara3" in cfg else 0.05,
         ruido_camaras=(cfg.get("camaras_ruido", {}).get("posicion_mm", 0.0) / 1000,
                        math.radians(cfg.get("camaras_ruido", {}).get("giro_deg", 0.0))),
         resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,

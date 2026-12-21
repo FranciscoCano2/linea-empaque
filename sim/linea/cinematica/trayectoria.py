@@ -138,6 +138,32 @@ class Seguimiento:
 
 
 @dataclass(frozen=True)
+class Recta:
+    """Un desplazamiento corto en el plano, a altura fija y con el giro quieto: de `p0` a `p1`
+    con un perfil quíntico (parte y llega quieto)."""
+
+    t0: float
+    t1: float
+    p0: tuple[float, float]
+    p1: tuple[float, float]
+    z: float
+    psi: float
+
+    def muestras(self, t):
+        t = np.atleast_1d(np.asarray(t, dtype=float))
+        T = self.t1 - self.t0
+        u = np.clip((t - self.t0) / T, 0.0, 1.0)
+        s = u ** 3 * (10 - 15 * u + 6 * u ** 2)
+        ds = 30 * u ** 2 * (1 - u) ** 2 / T
+        dds = 60 * u * (1 - u) * (1 - 2 * u) / T ** 2
+        d = np.asarray(self.p1, dtype=float) - np.asarray(self.p0, dtype=float)
+        p = np.column_stack([np.asarray(self.p0) + np.outer(s, d), np.full(len(t), self.z)])
+        v = np.column_stack([np.outer(ds, d), np.zeros(len(t))])
+        a = np.column_stack([np.outer(dds, d), np.zeros(len(t))])
+        return p, v, a, np.full(len(t), self.psi)
+
+
+@dataclass(frozen=True)
 class Traslado:
     t0: float
     t1: float
@@ -274,14 +300,14 @@ class Trayectoria:
                 raise ValueError("los tramos se solapan")
             p0, v0, _, psi0 = ant.muestras(ant.t1)
             p1, v1, _, psi1 = tramo.muestras(tramo.t0)
-            if tramo.t0 > ant.t1 + 1e-12 and np.any(v0 != 0.0):
+            if tramo.t0 > ant.t1 + 1e-12 and np.linalg.norm(v0) > 1e-9:
                 raise ValueError("pausa después de un tramo que termina en movimiento")
             if (np.linalg.norm(p1 - p0) > 1e-9 or np.linalg.norm(v1 - v0) > 1e-9
                     or abs(psi1[0] - psi0[0]) > 1e-12):
                 raise ValueError("el tramo no empieza donde terminó el anterior")
         else:
             p1, v1, _, psi1 = tramo.muestras(tramo.t0)
-            if np.linalg.norm(p1[0] - np.array(self.reposo[:3])) > 1e-9 or np.any(v1 != 0.0):
+            if np.linalg.norm(p1[0] - np.array(self.reposo[:3])) > 1e-9 or np.linalg.norm(v1) > 1e-9:
                 raise ValueError("el primer tramo no empieza quieto en el reposo")
         self.tramos.append(tramo)
 

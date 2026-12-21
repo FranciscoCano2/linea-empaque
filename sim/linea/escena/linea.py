@@ -21,6 +21,7 @@ import numpy as np
 
 from ..plc.compuerta import Compuerta
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
+from ..plc.planificador import Z_ESPERA, Celda, Planificador
 from ..plc.rastreo import Rastreo
 from . import disposicion as disp_mod
 from .balanza import Balanza
@@ -88,6 +89,12 @@ class ResultadoLinea:
     rastreo: Rastreo | None = None
     # tomas y sueltas de la ventosa del delta: t, tipo, id de la caja y pose relativa a la plataforma
     eventos_delta: list[dict] = field(default_factory=list)
+    # comienzos de cada indexado de las cintas a demanda (C2)
+    inicios_indexado: dict[str, list[float]] = field(default_factory=dict)
+    # cada bandeja con kit al salir de la zona del delta: t, id de la bandeja y, por caja,
+    # formato, id y error respecto de su lugar (m, en el marco de la bandeja) y de giro (rad)
+    kits: list[dict] = field(default_factory=list)
+    planificador: Planificador | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -229,9 +236,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     """`observador(t, m, d, activas)`, si se pasa, se llama en cada paso después de mj_step
     (para experimentos y mediciones; no cambia la simulación).
 
-    `mando_delta(t, rastreo, vacio)` manda el delta en cada paso: recibe lo que ve el PLC (el
-    rastreo de las cajas y el sensor de vacío) y devuelve (tcp, v_tcp, giro, v_giro,
-    pedir_vacio). Sin mando, el delta queda quieto donde lo armó la escena."""
+    `mando_delta(t, rastreo, vacio, c2_lista)` manda el delta en cada paso: recibe lo que ve el
+    PLC (el rastreo de las cajas, el sensor de vacío y si C2 está quieta y lista) y devuelve un
+    `OrdenDelta` (TCP, su velocidad, giro, velocidad del giro, vacío y aviso de kit completo).
+    Si el universo tiene el delta al final de C1 y no se pasa un mando, lo manda el
+    planificador."""
     mod = armar_modelo(u)
     m, disp = mod.m, mod.disposicion
     d = mujoco.MjData(m)
@@ -265,9 +274,20 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         tr = disp.cintas[sop.cinta]
         paso_ix = perfiles[sop.cinta].ix.paso
         s0 = sop.medidas[0] / 2 + 0.01
+        puesto_delta = -1
+        zd = disp.zonas.get("delta")
+        if disp.delta is not None and zd is not None:
+            # si la cinta pasa por la zona del delta, un puesto queda frente al centro de la zona:
+            # ahí se detiene la bandeja donde se arma el kit
+            lat = np.array([-tr.direccion[1], tr.direccion[0]])
+            s_d = tr.avance(zd.centro)
+            if abs(np.dot(zd.centro - tr.desde, lat)) < zd.radio and s0 <= s_d <= tr.largo - s0:
+                s0 = s_d - paso_ix * math.floor((s_d - s0) / paso_ix)
+                puesto_delta = int(round((s_d - s0) / paso_ix))
         puestos = int((tr.largo - 2 * s0) // paso_ix) + 1
         indexadas[sop.cinta] = {"nombre": nombre_s, "sop": sop, "tramo": tr, "s0": s0, "paso": paso_ix,
-                                "puestos": puestos, "k": 0, "entra": False, "vivos": []}
+                                "puestos": puestos, "k": 0, "entra": False, "vivos": [],
+                                "puesto_delta": puesto_delta}
     soportes: list[Pieza] = []
     errores_indexado: list[tuple[str, float]] = []
 
@@ -305,7 +325,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     formato_de_geom = {g: c.formato for cs in mod.cuerpos.values() for c in cs for g in c.geoms}
     disparo = -math.inf
     ciclo_emp = 2 * emp.t_salida + emp.t_espera
-    validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho)
+    validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho, tramo_bal.largo)
     disparos: list[float] = []
 
     # rastreo: la línea de tramos desde la entrada hasta C1, un encoder por tramo
@@ -332,10 +352,42 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     rng_camara = np.random.Generator(np.random.PCG64(np.random.SeedSequence([u.generador.semilla, 1])))
     largo_formato = {n: 2 * f.medias[0] for n, f in u.formatos.items()}
 
+    # cámara 3: cenital sobre la zona del delta, mide las cajas quietas en la cola
+    rng_camara3 = np.random.Generator(np.random.PCG64(np.random.SeedSequence([u.generador.semilla, 3])))
+    cada_camara3 = int(round(disp.periodo_camara3 / u.paso))
+
+    def vistas_camara3() -> list[tuple[str, np.ndarray, float]]:
+        x0c, x1c, y0c, y1c = disp.camara3
+        out = []
+        for a in activas:
+            if a.estado != "linea":
+                continue
+            p = d.xpos[a.cuerpo.body]
+            if x0c <= p[0] <= x1c and y0c <= p[1] <= y1c and abs(p[2] - mod.z_cinta) < 0.05:
+                w, qx, qy, qz = d.xquat[a.cuerpo.body]
+                giro = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - c1.angulo
+                giro = (giro + math.pi / 2) % math.pi - math.pi / 2
+                ruido = rng_camara3.normal(0.0, 1.0, 3)
+                out.append((a.cuerpo.formato, p[:2] + ruido_pos * ruido[:2], giro + ruido_giro * ruido[2]))
+        return out
+
     # delta: piezas mocap ubicadas con la IK y la FK, y la ventosa
     dl = disp.delta
     ventosa = None
     eventos_delta: list[dict] = []
+    kits: list[dict] = []
+    planificador = None
+    ind_c2 = next((ind for ind in indexadas.values() if ind["puesto_delta"] >= 0), None)
+    if u.final_c1 == "delta":
+        if dl is None or ind_c2 is None or disp.pulmon is None or disp.camara3 is None:
+            raise ValueError("el delta al final de C1 necesita el delta, el pulmón, la cámara 3 y una cinta "
+                             "indexada que pase por su zona")
+        nombre_c2 = ind_c2["tramo"].nombre
+        if not perfiles[nombre_c2].ix.a_demanda:
+            raise ValueError(f"{nombre_c2} tiene que indexar a demanda")
+        if mando_delta is None:
+            planificador = Planificador(_celda(u, disp, ind_c2, perfiles[nombre_c2]))
+            mando_delta = planificador
     if dl is not None and mando_delta is not None:
         mocap_delta = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"delta_{n}")]
                        for n in disp_mod.PIEZAS_DELTA if n != "plataforma"}
@@ -401,6 +453,15 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     if a.pieza.aparece < t - 1e-9 and ind["k"] > 0 and puesto > 0:
                         errores_indexado.append((nombre_c, real - (ind["s0"] + puesto * ind["paso"])))
                     if puesto == ind["puestos"] - 1:
+                        # al final de la cinta se va la bandeja, con las cajas que lleva encima
+                        for b_ in _sobre(d, a, [x for x in activas if x.estado == "suelta"], ind["sop"]):
+                            if b_.pieza.t[-1] != t:
+                                b_.pieza.muestrear(t, d, b_.cuerpo.body)
+                            b_.pieza.desaparece, b_.pieza.destino = t, "kit"
+                            b_.estado = "kit"
+                            cont["en_kit"] = cont.get("en_kit", 0) + 1
+                            grupo.baja(d, b_.cuerpo)
+                        activas = [x for x in activas if x.estado != "kit"]
                         if a.pieza.t[-1] != t:
                             a.pieza.muestrear(t, d, a.cuerpo.body)
                         a.pieza.desaparece = t
@@ -414,7 +475,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 ind["entra"] = False
 
         # 2. retiro desde arriba al final de C1: la primera de la cola, si la cola llegó al objetivo
-        if t >= proximo_retiro:
+        if u.final_c1 == "retiro" and t >= proximo_retiro:
             cola = [a for a in activas if a.estado == "linea" and _en_cola(a, d, c1, mod.z_cinta)]
             if len(cola) > u.cola_objetivo:     # retira una y quedan cola_objetivo contra el tope
                 a = max(cola, key=lambda a: c1.avance(d.xpos[a.cuerpo.body]))
@@ -433,7 +494,16 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 d.qvel[a.cuerpo.dof:a.cuerpo.dof + 6] = 0.0
         # 2b. delta: ubicar las piezas con la IK de lo que pide el mando, y la ventosa
         if ventosa is not None:
-            tcp, v_tcp, giro_tcp, v_giro, pedir_vacio = mando_delta(t, rastreo, ventosa.vacio)
+            perfil_c2 = perfiles[ind_c2["tramo"].nombre] if ind_c2 is not None else None
+            c2_lista = perfil_c2 is not None and perfil_c2.inicios is not None and perfil_c2.lista(t)
+            orden = mando_delta(t, rastreo, ventosa.vacio, c2_lista)
+            tcp, v_tcp, giro_tcp, v_giro, pedir_vacio = orden.tcp, orden.v_tcp, orden.giro, orden.v_giro, orden.vacio
+            if orden.kit_completo:
+                bandeja = next(a for a, puesto in ind_c2["vivos"] if puesto == ind_c2["puesto_delta"])
+                kits.append(_medir_kit(t, d, bandeja, [a for a in activas if a.estado == "suelta"],
+                                       _lugares_kit(u, ind_c2["sop"]), ind_c2["sop"]))
+                if not perfil_c2.arrancar(t):
+                    raise RuntimeError(f"t = {t:.3f} s: aviso de kit completo con C2 sin terminar de indexar")
             for n, (pos, q) in dl.poses(dl.ik(tcp), giro_tcp).items():
                 if n == "plataforma":
                     # pose y velocidad: la soldadura de la ventosa ve la velocidad real
@@ -490,7 +560,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         antes = camara.flanco_previo
         camara.flanco_previo = g_cam >= 0
         fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
-        rastreo.scan(encoders)
+        rastreo.scan(encoders, t)
+        if disp.camara3 is not None and k % cada_camara3 == 0:
+            rastreo.medir_cola(t, vistas_camara3(), DISTANCIA_RECAPTURA)
         if fmt_cam is not None:
             # la cámara informa la pose de la caja que cortó el haz, con ruido
             b_cam = m.geom_bodyid[g_cam]
@@ -557,7 +629,13 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
-    cont.update(rastreo_sin_pista=rastreo.sin_pista, rastreo_otro_formato=rastreo.otro_formato)
+    cont.update(rastreo_sin_pista=rastreo.sin_pista, rastreo_otro_formato=rastreo.otro_formato,
+                rastreo_cola_sin_caja=rastreo.cola_sin_caja)
+    if ventosa is not None:
+        cont["en_pulmon"] = int(sum(a.estado == "suelta" and _en_pulmon(d, a, disp.pulmon) for a in activas))
+        cont["pegada_al_final"] = int(ventosa.vacio)
+    if planificador is not None:
+        cont.update({f"delta_{k_}": v_ for k_, v_ in planificador.contadores.items()})
     if puerta is not None:
         cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
                     compuerta_cierres=puerta.cierres)
@@ -568,14 +646,85 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cont["sin_pesar"] = sum(p.caja.id not in decision for p in piezas)
     cont["rechazadas_retiradas"] = sum(decision.get(p.caja.id) is False and p.destino == "retirada" for p in piezas)
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
+    inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta, rastreo, eventos_delta)
+                          puerta, rastreo, eventos_delta, inicios, kits, planificador)
 
 
-def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> None:
-    """Que la balanza y el empujador den abasto con los huecos más chicos que puede sortear el
-    generador. Con factor f = v_bal / v_entrada, una caja de largo L seguida por un hueco h en la
-    entrada deja sobre los tramos rápidos un hueco (f − 1)·L + f·h y llega al empujador
+def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
+    """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
+    avanza): en fila, acostadas, del formato más chico adelante, con el mismo espacio entre
+    cajas y hasta los bordes."""
+    fmts = sorted(f for f, p in u.generador.mezcla.items() if p > 0)
+    largos = [2 * u.formatos[f].medias[0] for f in fmts]
+    hueco = (sop.medidas[0] - sum(largos)) / (len(fmts) + 1)
+    if hueco <= 0:
+        raise ValueError("el kit no entra en la bandeja")
+    out, borde = {}, sop.medidas[0] / 2
+    for f, L in zip(fmts, largos):
+        out[f] = borde - hueco - L / 2
+        borde -= hueco + L
+    return out
+
+
+def _celda(u: UniversoLinea, disp, ind: dict, perfil: PerfilIndexado) -> Celda:
+    c1, c2 = disp.cintas["c1"], ind["tramo"]
+    zd = disp.zonas["delta"]
+    centro_bandeja = c2.desde + c2.direccion * (ind["s0"] + ind["puesto_delta"] * ind["paso"])
+    kit = {f: centro_bandeja + c2.direccion * s for f, s in _lugares_kit(u, ind["sop"]).items()}
+    return Celda(
+        c1=c1, v_c1=u.cintas["c1"].velocidad, tope=c1.largo, centro=zd.centro, radio=zd.radio,
+        z_cinta=disp.z_cinta, altos={f: 2 * fm.medias[2] for f, fm in u.formatos.items()},
+        largos={f: 2 * fm.medias[0] for f, fm in u.formatos.items()},
+        lugares_pulmon=disp.pulmon.lugares, kit=kit, giro_bandeja=c2.angulo,
+        z_bandeja=disp.z_cinta + ind["sop"].medidas[2], duracion_indexado=perfil.duracion,
+        reposo=(float(zd.centro[0]), float(zd.centro[1]), Z_ESPERA, 0.0),
+    )
+
+
+def _local(d: mujoco.MjData, b: int, p: np.ndarray) -> np.ndarray:
+    return d.xmat[b].reshape(3, 3).T @ (p - d.xpos[b])
+
+
+def _sobre(d: mujoco.MjData, soporte: Activa, cajas: list[Activa], sop) -> list[Activa]:
+    """Las cajas apoyadas sobre una bandeja."""
+    lx, ly, lz = (v / 2 for v in sop.medidas)
+    out = []
+    for a in cajas:
+        q = _local(d, soporte.cuerpo.body, d.xpos[a.cuerpo.body])
+        if abs(q[0]) <= lx and abs(q[1]) <= ly and lz < q[2] < lz + 0.1:
+            out.append(a)
+    return out
+
+
+def _en_pulmon(d: mujoco.MjData, a: Activa, pu) -> bool:
+    p = d.xpos[a.cuerpo.body]
+    return pu.x[0] <= p[0] <= pu.x[1] and pu.y[0] <= p[1] <= pu.y[1]
+
+
+def _medir_kit(t: float, d: mujoco.MjData, bandeja: Activa, cajas: list[Activa], lugares: dict[str, float],
+               sop) -> dict:
+    """Qué lleva la bandeja que sale de la zona del delta y cuánto se aparta cada caja de su lugar."""
+    b = bandeja.cuerpo.body
+    w, qx, qy, qz = d.xquat[b]
+    giro_b = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
+    out = []
+    for a in _sobre(d, bandeja, cajas, sop):
+        q = _local(d, b, d.xpos[a.cuerpo.body])
+        f = a.cuerpo.formato
+        w, qx, qy, qz = d.xquat[a.cuerpo.body]
+        g = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - giro_b
+        out.append({"formato": f, "id": a.pieza.caja.id,
+                    "error": [float(q[0] - lugares.get(f, math.nan)), float(q[1])],
+                    "giro": float((g + math.pi / 2) % math.pi - math.pi / 2)})
+    return {"t": t, "bandeja": bandeja.pieza.caja.id, "cajas": out}
+
+
+def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float, largo_balanza: float) -> None:
+    """Que la ventana de pesaje termine con la caja más larga todavía entera sobre la balanza
+    (la ventana abre cuando su borde trasero entra), y que la balanza y el empujador den abasto
+    con los huecos más chicos que puede sortear el generador. Con factor f = v_bal / v_entrada,
+    una caja de largo L seguida por un hueco h en la entrada deja sobre los tramos rápidos un hueco (f − 1)·L + f·h y llega al empujador
     (L + h) / v_entrada después que la anterior. Además, la paleta tiene que estar de vuelta
     fuera del camino de la caja siguiente cuando esta llega a su borde."""
     ciclo_emp = 2 * emp.t_salida + emp.t_espera
@@ -583,6 +732,11 @@ def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> No
     v_in = u.cintas[g.cinta].velocidad
     f = v_bal / v_in
     largos = [2 * u.formatos[n].medias[0] for n, p in g.mezcla.items() if p > 0]
+    entera = (largo_balanza - max(largos)) / v_bal
+    if u.asentamiento_pesaje + u.ventana_pesaje > entera + 1e-9:
+        raise ValueError(f"la caja más larga está entera sobre la balanza {entera * 1000:.0f} ms y asentar y "
+                         f"pesar lleva {(u.asentamiento_pesaje + u.ventana_pesaje) * 1000:.0f} ms: acortar la "
+                         f"ventana o bajar la velocidad de la balanza")
     hueco_rapido = min((f - 1) * L + f * g.hueco[0] for L in largos)
     necesita = v_bal * (u.asentamiento_pesaje + u.ventana_pesaje)
     if hueco_rapido < necesita:

@@ -25,8 +25,9 @@
     },
     "c2": {
       "indexado": {
+        "a_demanda": true,
         "paso_mm": 360,
-        "periodo_s": 2.0,
+        "periodo_s": 1.0,
         "velocidad_m_s": 0.6,
         "aceleracion_m_s2": 2.0
       }
@@ -111,14 +112,13 @@
   "balanza": {
     "tolerancia_sigma": 3,
     "asentamiento_ms": 5,
-    "ventana_ms": 100
+    "ventana_ms": 70
   },
   "compuerta": {
     "periodo_min_s": 0.9
   },
   "final_c1": {
-    "cola_objetivo": 10,
-    "periodo_retiro_s": 0.45
+    "estacion": "delta"
   },
   "retiro_perdidas_s": 3.0,
   "vaciar_tolva_con": 6,

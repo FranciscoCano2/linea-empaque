@@ -10,6 +10,10 @@ Es lo que usa el delta para saber dónde tomar. No ve el simulador:
      tiene debajo de su centro (cada tramo de la línea tiene su motor y su encoder);
   3. en el último tramo, la caja no pasa del tope ni de la caja estimada de adelante: así
      se estima la cola;
+  3b. la cámara 3, cenital sobre la zona del delta, mide cada tanto las cajas que el rastreo
+     estima quietas en la cola, una vez que pasó el asiento (los choques contra el tope o
+     contra la de adelante las giran hasta 3,4°). Una pista medida quieta ya no avanza con el
+     encoder: se queda donde la vio la cámara hasta que se saca una caja de adelante;
   4. la decisión de la balanza llega en el mismo orden en que pasaron por la cámara. Una
      rechazada se deja de rastrear cuando sale el empujador para ella; si S2 no la confirmó,
      sigue en la línea y se la sigue rastreando (marcada como rechazada).
@@ -24,6 +28,8 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+
+ASIENTO_COLA = 0.2       # s desde que el rastreo la estima quieta hasta que la cámara 3 la mide
 
 
 @dataclass
@@ -41,6 +47,10 @@ class Pista:
     # caja real que vio la cámara: solo para medir el error, el rastreo no la usa
     caja_id: int = -1
     vista_c1: bool = False               # ya pasó por la cámara 2
+    # en la cola: quieta contra el tope o contra la de adelante, según el rastreo
+    quieta: bool = False
+    t_quieta: float = math.inf
+    t_medida: float = -math.inf          # última medición de la cámara 3 estando quieta
     historial: list[tuple[float, float, float, float]] = field(default_factory=list)   # t, x, y, giro
 
 
@@ -58,7 +68,9 @@ class Rastreo:
         # anomalías de la cámara 2: con la línea en orden tienen que quedar en 0
         self.sin_pista = 0               # vio una caja y no había pista esperándola cerca
         self.otro_formato = 0            # la pista esperada era de otro formato
+        self.cola_sin_caja = 0           # la cámara 3 no vio una caja donde había una pista quieta
         self._n = 0
+        self._t = 0.0
 
     def captura(self, t: float, formato: str, largo: float, p: np.ndarray, giro: float,
                 caja_id: int = -1) -> Pista:
@@ -91,8 +103,9 @@ class Rastreo:
             return valor
         return math.floor(valor / self.resolucion) * self.resolucion
 
-    def scan(self, encoders: dict[str, float]) -> None:
+    def scan(self, encoders: dict[str, float], t: float = 0.0) -> None:
         """`encoders`: avance acumulado de cada tramo (m), como lo lee el PLC."""
+        self._t = t
         lectura = {n: self._pulsos(v) for n, v in encoders.items()}
         if self._encoder is None:
             self._encoder = lectura
@@ -100,6 +113,8 @@ class Rastreo:
         delta = {n: lectura[n] - self._encoder[n] for n in lectura}
         self._encoder = lectura
         for pista in self.pistas:
+            if pista.quieta and pista.t_medida > pista.t_quieta:
+                continue                    # la vio la cámara 3: está donde la vio
             tr = self._tramo_bajo(pista.p)
             if tr is not None:
                 pista.p = pista.p + tr.direccion * delta[tr.nombre]
@@ -124,7 +139,26 @@ class Rastreo:
             if s > limite - pi.largo / 2:
                 pi.p = pi.p + ult.direccion * (limite - pi.largo / 2 - s)
                 s = limite - pi.largo / 2
+                if not pi.quieta:
+                    pi.quieta, pi.t_quieta = True, self._t
             limite = s - pi.largo / 2
+
+    def medir_cola(self, t: float, vistas: list[tuple[str, np.ndarray, float]], distancia_max: float) -> None:
+        """Imagen de la cámara 3: (formato, centro, giro) de cada caja que ve en su campo.
+        Corrige las pistas quietas que pasaron el asiento con la caja vista más cercana."""
+        for pi in self.pistas:
+            if not pi.quieta or t - pi.t_quieta < ASIENTO_COLA:
+                continue
+            cerca = [(float(np.linalg.norm(p - pi.p)), p, g) for f, p, g in vistas if f == pi.formato]
+            dist, p, g = min(cerca, key=lambda x: x[0], default=(math.inf, None, 0.0))
+            if dist > distancia_max:
+                self.cola_sin_caja += 1
+                continue
+            pi.p, pi.giro, pi.t_medida = np.asarray(p, dtype=float).copy(), g, t
+
+    def medida_en_cola(self, pi: Pista) -> bool:
+        """Quieta en la cola y medida por la cámara 3 desde que se detuvo."""
+        return pi.quieta and pi.t_medida > pi.t_quieta
 
     def decidir(self, aceptada: bool) -> Pista | None:
         """Decisión de la balanza para la primera pista sin decidir."""
@@ -146,7 +180,15 @@ class Rastreo:
         return None
 
     def quitar(self, pista: Pista) -> None:
+        """Deja de rastrearla. Si estaba en el último tramo, las de atrás vuelven a avanzar
+        hasta la nueva cola."""
+        ult = self.tramos[-1]
+        s = ult.avance(pista.p)
         self.pistas.remove(pista)
+        if 0.0 <= s <= ult.largo:
+            for pi in self.pistas:
+                if 0.0 <= ult.avance(pi.p) < s:
+                    pi.quieta, pi.t_quieta, pi.t_medida = False, math.inf, -math.inf
 
     def primera(self) -> Pista | None:
         """La pista más adelantada en el último tramo."""
