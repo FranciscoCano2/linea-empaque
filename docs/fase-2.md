@@ -116,7 +116,7 @@ Fuera de alcance:
 
 - [x] Acelerar el precálculo: perfilar `f1-suelto`, sacar los cálculos repetidos y comprobar que el guion sale idéntico (agente: opus)
 - [x] Compuerta al final de `c1_entrada` con su sensor y su lógica de liberación; dibujar los tramos de la controladora por separado en el reproductor (agente: sonnet)
-- [ ] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
+- [x] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
 - [ ] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
 - [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus)
 - [ ] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
