@@ -1,0 +1,145 @@
+# F2 · Delta
+
+> **Estado:** consigna propuesta el 21/12/2026, pendiente de confirmación del autor. No se empieza ninguna tarea hasta que esté confirmada.
+
+## Objetivo
+
+Sumar el primer robot: un delta cinemático propio que toma cada caja aceptada desde arriba, siguiéndola sobre C1, y arma kits de una F1, una F2 y una F3 sobre las bandejas de C2. El delta reemplaza al retiro desde arriba de F1.
+
+Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 por defecto.
+
+## Punto de partida (F1)
+
+- Línea completa sin robots, con una sola disposición en planta: `modelos/disposiciones/en-u.json`. Incluye C1 con controladora de peso (espaciadora, balanza y salida al doble de C1), empujador y tolva de rechazo, tope y cola al final de C1, y C2 y C3 indexadas a período fijo.
+- Contacto rígido (`solref` de 0,004 s), paso de 1 ms y guion v2. Para las cintas indexadas y el empujador, el guion lleva el perfil y los instantes de arranque.
+- Costo del precálculo: `f1-suelto` (10 min simulados) tarda 15,3 min de reloj.
+- Al final de C1, un retiro desde arriba hace de delta. Ese retiro se va en esta fase.
+
+## Decisiones confirmadas (21/12/2026)
+
+1. **El delta sigue a las cajas en movimiento** sobre C1 por defecto (seguimiento de la cinta). La cola contra el tope queda como colchón: el delta también toma de ahí cuando el formato que falta está en la cola.
+2. **La espaciadora pasa a tener una compuerta real.** Nada queda como "solo visual" ni como simplificación. Cambia la simulación, así que se recalculan los universos de F1 y se vuelve a medir su criterio.
+3. **El kit lleva una F1, una F2 y una F3**, una unidad de cada formato, como dice el anteproyecto.
+4. **El caudal baja a unas 55 cajas por minuto.** C1 sigue a 0,25 m/s y el delta trabaja con aceleraciones de unos 3 g. Subir el caudal queda para el optimizador de F7.
+5. **C2 avanza cuando el kit está completo, no a período fijo.** Con período fijo se llevaría bandejas incompletas. En F2 lo avisa directamente el planificador del delta; en F3 esa señal pasa por el PLC.
+
+## Decisiones propuestas (a confirmar con esta consigna)
+
+1. **Pulmón junto a C1.** Las cajas llegan en orden al azar, así que la cola puede llenarse con un formato que el kit no necesita. Entonces las cajas del formato que falta quedan atrás, fuera del alcance del delta, y la línea se traba. Se propone una mesa de espera fija con unos 5 lugares, dentro de la zona del delta: y de 0,15 a 0,35 m (entre C1 y C2), x de 2,20 a 2,75 m. Ahí el delta deja la caja que sobra y la retoma cuando el kit la necesita. Es habitual en celdas de armado de kits.
+2. **Pose para tomar: cámara 1 más seguimiento por encoder, tramo a tramo.** Se mide el error contra la pose real en el punto de toma. Si pasa de 2 mm (por los cambios de velocidad entre tramos), se consulta agregar una cámara sobre C1 antes de la zona del delta.
+3. **La compuerta** va al final de `c1_entrada`, a x = 0,50 m, y retiene la cola. Libera una caja cuando se cumplen dos condiciones:
+   - la anterior ya dejó libre un sensor puesto después de la compuerta;
+   - pasó un período mínimo configurable desde la última liberación.
+
+   Ese período limita el caudal a lo que el delta puede tomar.
+
+## Alcance
+
+- **Acelerar el precálculo, antes de sumar el delta.** La auditoría de F1 marcó tres puntos que se recalculan en cada paso: `Tramo.largo` y `direccion`, `_en_cola` y las llamadas a `mj_kinematics`. Meta: `f1-suelto` en menos de 10 min de reloj, y el mismo guion byte a byte.
+- **Compuerta en la espaciadora:**
+  - una paleta que sube y baja al final de `c1_entrada`, más un sensor de haz después de ella;
+  - eventos de apertura y cierre en el guion;
+  - el reproductor dibuja cada tramo de la controladora como cinta propia, con su rodillo, su motor y la compuerta.
+- **Delta propio, armado con primitivas, en la disposición en planta:**
+
+  | Medida | Valor |
+  | --- | --- |
+  | Radio de la base (ejes de los motores) | 200 mm |
+  | Radio de la plataforma | 50 mm |
+  | Brazo | 400 mm |
+  | Antebrazo (paralelogramo) | 900 mm |
+  | Base | z = 1,80 m, centrada en (2,48; 0,27) |
+  | Zona de trabajo | cilindro Ø 900 × 250 mm de alto (z de 0,80 a 1,05 m) |
+  | Giro | cuarto eje en el centro de la plataforma |
+  | Ventosa | Ø 40 mm (entra en la cara de 60 × 100 de la F1) |
+
+  - Barrido de IK del 21/12/2026 sobre toda la zona: los brazos quedan entre −22° y 81°, las rótulas no pasan de 30° y ninguna posición queda cerca de un punto singular.
+  - Cubre C1 de 2,12 a 2,80 m (unos 2,7 s de seguimiento por caja), C2 de 2,13 a 2,83 m y el pulmón.
+- **Cinemática en Python (`sim/linea/cinematica/delta.py`):**
+  - IK y FK analíticas, con límites articulares;
+  - la posición de los antebrazos (pasivos) sale de la FK;
+  - tests de ida y vuelta.
+- **Trayectorias:**
+  - de 5.º orden, con arco tomar, subir, trasladar, bajar y dejar, siempre tomando desde arriba;
+  - límites de unos 30 m/s² y 3 m/s en la ventosa;
+  - en la toma, la trayectoria se engancha a la caja que se mueve con C1;
+  - el giro corrige el ángulo de la caja (±2°) para que quede alineada en la bandeja.
+- **Ventosa que "pega":**
+  - al tocar la caja, la caja pasa a seguir a la ventosa;
+  - al soltarla, vuelve a la física sobre la bandeja o sobre el pulmón.
+- **Planificador del delta:**
+  - elige qué caja tomar según el formato que falta en el kit y el tiempo que le queda dentro de la zona;
+  - manda la caja que sobra al pulmón y la retoma de ahí;
+  - avisa a C2 cuando el kit está completo.
+- **Kit sobre la bandeja de 300 × 200 mm:** las tres cajas en fila a lo largo de la bandeja, acostadas, con 15 mm entre cajas y hasta los bordes (60 + 80 + 100 + 4 × 15 = 300 mm). La bandeja se detiene en x = 2,48 m.
+- **Guion v3:**
+  - ángulos del delta (3 brazos y giro) con reducción a la tolerancia del guion;
+  - eventos de toma y de suelta, con la caja y su posición relativa a la ventosa; mientras va pegada, el reproductor la ubica con la FK;
+  - eventos de la compuerta;
+  - indexados de C2 a demanda (los instantes de arranque ya están en el formato).
+- **Reproductor:**
+  - FK del delta en TypeScript, con los mismos resultados que la de Python;
+  - escena del delta, del pulmón y de la compuerta;
+  - el HUD suma kits completos y cajas en el pulmón.
+- **Universos:**
+  - `f2-suelto.json`: F1, F2 y F3 un tercio cada una, 5 % de defectos, huecos de 150 a 230 mm (unas 55 cajas por minuto), 10 min;
+  - `f2-corto.json` para tests;
+  - `f1-suelto` y `f1-corto` se recalculan con la compuerta.
+
+Fuera de alcance:
+- máquinas de estado del PLC, tabla de E/S y HMI (F3);
+- SCARA y caja de envío (F4); en F2, las bandejas con kit se retiran al final de C2 como en F1;
+- paletizador (F5);
+- modo pack y volteador (F6);
+- cámara con imagen e inferencia (F8): en F2, la pose sale de la simulación con ruido;
+- dinámica del robot y colisiones finas (después de la v0.1).
+
+## Tareas
+
+- [ ] Acelerar el precálculo: perfilar `f1-suelto`, sacar los cálculos repetidos y comprobar que el guion sale idéntico (agente: opus)
+- [ ] Compuerta al final de `c1_entrada` con su sensor y su lógica de liberación; dibujar los tramos de la controladora por separado en el reproductor (agente: sonnet)
+- [ ] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
+- [ ] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
+- [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus)
+- [ ] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
+- [ ] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet)
+- [ ] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet)
+- [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
+- [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
+- [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
+- [ ] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet)
+- [ ] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet)
+- [ ] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet)
+
+## Cierre de la fase (al final, todo junto)
+
+1. **Tests:**
+   - IK y FK de ida y vuelta en toda la zona y fuera de ella (debe fallar bien);
+   - límites articulares;
+   - continuidad de las trayectorias hasta la aceleración;
+   - enganche a una caja en movimiento;
+   - planificador con secuencias armadas a mano (incluida la que trabaría la línea sin el pulmón);
+   - compuerta;
+   - C2 a demanda;
+   - guion v3 de ida y vuelta;
+   - determinismo;
+   - FK del reproductor contra la de Python.
+2. **Auditoría:** revisión del código por un subagente que no lo escribió (opus: hay cinemática).
+3. **Criterio de cierre**, sobre `f2-suelto` (10 min simulados):
+   - Cada bandeja que sale de la zona del delta lleva una F1, una F2 y una F3 en su lugar (error < 2 mm y < 1°). No sale ninguna bandeja incompleta.
+   - Ninguna caja perdida: cada caja termina en un kit, en la tolva de rechazo, en el pulmón o todavía en la línea.
+   - El delta da abasto: el pulmón nunca se llena, la cola no pasa del borde de la zona del delta y la compuerta no retiene más de 3 cajas seguidas. Se informan los kits por minuto y cuánto tiempo está ocioso el delta.
+   - Las IK y FK coinciden en ida y vuelta (< 0,01 mm) y ninguna trayectoria se sale de los límites articulares, de 30 m/s² ni de 3 m/s.
+   - Ni la plataforma ni la caja que va pegada atraviesan otra caja, las guías, la bandeja o el pulmón. Las tolerancias de solape de F1 siguen valiendo en la línea.
+   - El error de la pose en el punto de toma es < 2 mm.
+   - El criterio de F1 se sigue cumpliendo con la compuerta, sobre `f1-suelto` recalculado.
+   - El guion sale idéntico byte a byte al repetir el universo y pesa < 0,5 MB por minuto simulado.
+   - Precálculo: `f1-suelto` en menos de 10 min de reloj y `f2-suelto` en menos de 15.
+   - Reproductor: 60 fps en Chrome de escritorio y 30 o más en el celular del autor, esta vez medido en el celular real.
+4. **Informe:** `docs/informes/AAAA-MM-DD-rNN-fase-2-delta.md`.
+
+## Queda abierto
+
+- Con unos 3 g y unos 600 mm por traslado, el ciclo estimado es de 0,9 a 1,1 s por caja: el delta queda ocupado cerca del 90 % con 52 cajas aceptadas por minuto. Si no da abasto, se baja el período mínimo de la compuerta y se consulta.
+- El kit tiene tres alturas (20, 30 y 40 mm): la ventosa múltiple del SCARA (F4) tiene que tomar a tres niveles.
+- El encuadre de la cámara en el celular en vertical se resuelve en F3, con la HMI.
