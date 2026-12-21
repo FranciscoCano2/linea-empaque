@@ -1,6 +1,6 @@
 # F2 · Delta
 
-> **Estado:** consigna propuesta el 21/12/2026, pendiente de confirmación del autor. No se empieza ninguna tarea hasta que esté confirmada.
+> **Estado:** consigna confirmada por el autor el 21/12/2026, con el pulmón junto a C1.
 
 ## Objetivo
 
@@ -23,7 +23,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 4. **El caudal baja a unas 55 cajas por minuto.** C1 sigue a 0,25 m/s y el delta trabaja con aceleraciones de unos 3 g. Subir el caudal queda para el optimizador de F7.
 5. **C2 avanza cuando el kit está completo, no a período fijo.** Con período fijo se llevaría bandejas incompletas. En F2 lo avisa directamente el planificador del delta; en F3 esa señal pasa por el PLC.
 
-## Decisiones propuestas (a confirmar con esta consigna)
+## Decisiones confirmadas con la consigna (21/12/2026)
 
 1. **Pulmón junto a C1.** Las cajas llegan en orden al azar, así que la cola puede llenarse con un formato que el kit no necesita. Entonces las cajas del formato que falta quedan atrás, fuera del alcance del delta, y la línea se traba. Se propone una mesa de espera fija con unos 5 lugares, dentro de la zona del delta: y de 0,15 a 0,35 m (entre C1 y C2), x de 2,20 a 2,75 m. Ahí el delta deja la caja que sobra y la retoma cuando el kit la necesita. Es habitual en celdas de armado de kits.
 2. **Pose para tomar: cámara 1 más seguimiento por encoder, tramo a tramo.** Se mide el error contra la pose real en el punto de toma. Si pasa de 2 mm (por los cambios de velocidad entre tramos), se consulta agregar una cámara sobre C1 antes de la zona del delta.
