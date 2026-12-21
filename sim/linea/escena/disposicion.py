@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import mujoco
@@ -39,11 +40,13 @@ class Tramo:
     hasta: np.ndarray        # m, (x, y)
     ancho: float             # m
 
-    @property
+    # cached_property escribe en el __dict__ de la instancia, así que anda con frozen; se
+    # calculan una vez porque el bucle de simulación los pide en cada paso
+    @cached_property
     def largo(self) -> float:
         return float(np.linalg.norm(self.hasta - self.desde))
 
-    @property
+    @cached_property
     def direccion(self) -> np.ndarray:
         return (self.hasta - self.desde) / self.largo
 
