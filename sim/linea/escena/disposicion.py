@@ -104,6 +104,19 @@ class Compuerta:
 
 
 @dataclass(frozen=True)
+class Pulmon:
+    """Mesa fija de espera del delta, con la cara de arriba a la altura de las cintas."""
+
+    x: tuple[float, float]
+    y: tuple[float, float]
+    lugares: tuple[np.ndarray, ...]      # centros (x, y), en fila a lo largo de x
+
+    @property
+    def paso(self) -> float:
+        return (self.x[1] - self.x[0]) / len(self.lugares)
+
+
+@dataclass(frozen=True)
 class Zona:
     nombre: str
     centro: np.ndarray
@@ -131,6 +144,7 @@ class Disposicion:
     delta: Delta | None = None
     # cámara 2, sobre C1: vuelve a medir la pose después del paso desde la salida (más rápida)
     camara2: np.ndarray | None = None
+    pulmon: Pulmon | None = None
     # ruido de la pose que informan las cámaras: desvío estándar del centro (m, por eje) y del giro (rad)
     ruido_camaras: tuple[float, float] = (0.0, 0.0)
     resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
@@ -182,6 +196,7 @@ def cargar(ruta: str | Path) -> Disposicion:
         balanza=cfg["balanza"],
         camara1=_mm(cfg["camara1_mm"]),
         camara2=_mm(cfg["camara2_mm"]) if "camara2_mm" in cfg else None,
+        pulmon=_cargar_pulmon(cfg["pulmon"]) if "pulmon" in cfg else None,
         ruido_camaras=(cfg.get("camaras_ruido", {}).get("posicion_mm", 0.0) / 1000,
                        math.radians(cfg.get("camaras_ruido", {}).get("giro_deg", 0.0))),
         resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,
@@ -212,6 +227,14 @@ def cargar(ruta: str | Path) -> Disposicion:
     return disp
 
 
+def _cargar_pulmon(c: dict) -> Pulmon:
+    x0, x1 = (v / 1000 for v in c["x_mm"])
+    y0, y1 = (v / 1000 for v in c["y_mm"])
+    n = int(c["lugares"])
+    paso = (x1 - x0) / n
+    return Pulmon((x0, x1), (y0, y1), tuple(np.array([x0 + paso * (k + 0.5), (y0 + y1) / 2]) for k in range(n)))
+
+
 def verificar(disp: Disposicion) -> None:
     """Errores de armado que conviene atrapar al cargar, no en la simulación."""
     if disp.compuerta is not None and not {"sa", "s0"} <= set(disp.sensores):
@@ -233,6 +256,23 @@ def verificar(disp: Disposicion) -> None:
             )
     if disp.delta is not None:
         _verificar_delta(disp)
+    if disp.pulmon is not None:
+        zona = disp.zonas.get("delta")
+        if zona is None:
+            raise ValueError(f"disposición {disp.nombre}: el pulmón es del delta y no hay zona \"delta\"")
+        pu = disp.pulmon
+        for px in pu.x:
+            for py in pu.y:
+                if np.linalg.norm(np.array([px, py]) - zona.centro) > zona.radio:
+                    raise ValueError(f"disposición {disp.nombre}: la esquina ({px:.3f}, {py:.3f}) del pulmón "
+                                     f"queda fuera del alcance del delta")
+        for t in disp.cintas.values():
+            lat = np.array([-t.direccion[1], t.direccion[0]])
+            for px in pu.x:
+                for py in pu.y:
+                    q = np.array([px, py])
+                    if 0 <= t.avance(q) <= t.largo and abs(np.dot(q - t.desde, lat)) < t.ancho / 2 + 0.02:
+                        raise ValueError(f"disposición {disp.nombre}: el pulmón se mete en la cinta {t.nombre}")
 
 
 def _verificar_delta(disp: Disposicion) -> None:
@@ -396,6 +436,20 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     if disp.delta is not None:
         _armar_delta(w, disp, caja_fija)
 
+    # pulmón: tablero fijo con la cara de arriba a la altura de las cintas y cuatro patas
+    pu = disp.pulmon
+    if pu is not None:
+        cx, cy = (pu.x[0] + pu.x[1]) / 2, (pu.y[0] + pu.y[1]) / 2
+        hx, hy = (pu.x[1] - pu.x[0]) / 2, (pu.y[1] - pu.y[0]) / 2
+        caja_fija("pulmon", [cx, cy, zc - 0.01], [hx, hy, 0.01], rgba=GRIS_MOTOR)
+        for k, (sx, sy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+            caja_fija(f"pulmon_pata_{k}", [cx + sx * (hx - 0.02), cy + sy * (hy - 0.02), (zc - 0.02) / 2],
+                      [0.015, 0.015, (zc - 0.02) / 2], choca=False)
+        # marcas de los lugares, solo visuales (un pelo arriba de la cara, sin chocar)
+        for k, c in enumerate(pu.lugares):
+            caja_fija(f"pulmon_lugar_{k}", [c[0], c[1], zc + 0.0002], [pu.paso / 2 - 0.004, hy - 0.006, 0.0002],
+                      rgba=GRIS_ESTRUCTURA, choca=False)
+
     return {"empujador": "empujador", "balanza": disp.balanza}
 
 
@@ -403,9 +457,18 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
 PIEZAS_DELTA = [f"brazo_{k}" for k in range(3)] + [f"barra_{k}_{j}" for k in range(3) for j in range(2)] + ["plataforma"]
 
 
+MASA_PLATAFORMA = 50.0      # kg: solo para que la caja pegada no la desvíe dentro de un paso
+
+
 def _armar_delta(w, disp: Disposicion, caja_fija) -> None:
     """Pórtico, base con los tres motores y las piezas móviles del delta. Nada choca: en la
-    v0.1 el robot es cinemático y la ventosa toma la caja por contacto geométrico."""
+    v0.1 el robot es cinemático y la ventosa toma la caja por contacto geométrico.
+
+    Brazos y barras son mocap. La plataforma no: tiene junta libre y el simulador le fija pose
+    y velocidad en cada paso. Un mocap tiene velocidad cero para MuJoCo, y la soldadura de la
+    ventosa, que amortigua la velocidad relativa, frenaría la caja pegada (unos 8 mm de atraso
+    a 3 m/s). Con la velocidad real la caja sigue a la ventosa. Es pesada y sin gravedad, así
+    que la caja que lleva no la mueve."""
     d = disp.delta
     B = d.base
     x0, x1, y0, y1, alto = disp.portico_delta
@@ -441,7 +504,11 @@ def _armar_delta(w, disp: Disposicion, caja_fija) -> None:
     sin_choque = dict(contype=0, conaffinity=0)
     for nombre in PIEZAS_DELTA:
         pos, q = poses[nombre]
-        b = w.add_body(name=f"delta_{nombre}", mocap=True, pos=list(map(float, pos)), quat=list(map(float, q)))
+        if nombre == "plataforma":
+            b = w.add_body(name="delta_plataforma", pos=list(map(float, pos)), quat=list(map(float, q)), gravcomp=1.0)
+            b.add_freejoint(name="delta_plataforma")
+        else:
+            b = w.add_body(name=f"delta_{nombre}", mocap=True, pos=list(map(float, pos)), quat=list(map(float, q)))
         if nombre.startswith("brazo"):
             b.add_geom(name=f"delta_{nombre}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[d.brazo / 2 + 0.02, 0.02, 0.022],
                        rgba=GRIS_BRAZO, **sin_choque)
@@ -451,7 +518,7 @@ def _armar_delta(w, disp: Disposicion, caja_fija) -> None:
         else:
             rp = d.radio_plataforma + 0.015
             b.add_geom(name="delta_plataforma", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[rp, 0.01, 0.0],
-                       rgba=GRIS_BRAZO, **sin_choque)
+                       rgba=GRIS_BRAZO, mass=MASA_PLATAFORMA, **sin_choque)
             largo_eje = d.largo_ventosa - 0.022
             b.add_geom(name="delta_eje_giro", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[0.0, 0.0, -0.01 - largo_eje / 2],
                        size=[0.012, largo_eje / 2, 0.0], rgba=ACERO, **sin_choque)

@@ -89,6 +89,16 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      - Cajas quietas en la cola: 1,7 mm como máximo. Pero el giro llega a 3,4°, porque las cajas giran al chocar contra el tope o contra la de adelante, después de la cámara 2.
      - Cajas frenando contra la cola: hasta 6,5 mm.
    - Por eso el planificador toma las cajas en movimiento antes de que lleguen a la cola, y de la cola solo cuando están quietas. El giro en la cola queda abierto para el planificador.
+13. **Ventosa con soldadura y pulmón** (`sim/linea/escena/ventosa.py`, como dice el anteproyecto).
+   - Cada caja tiene una soldadura (`weld`) a la plataforma del delta, apagada. Con vacío pedido, se prende cuando la punta de la ventosa toca la cara de arriba de una caja: dentro de la cara, hasta 3 mm por encima (el fuelle cede) y 2 mm por debajo. Guarda la pose relativa de ese momento. Al cortar el vacío se apaga.
+   - La caja pegada sigue siendo un cuerpo libre: tiene gravedad y choca con lo que encuentre. El guion registra la toma, con la pose relativa a la plataforma, y la suelta.
+   - **La plataforma no es mocap.** MuJoCo le da velocidad cero a un mocap, y la amortiguación de la soldadura frenaba la caja: 7,9 mm de atraso. Ahora tiene junta libre, sin gravedad y con 50 kg, y el simulador le fija pose y velocidad en cada paso. Brazos y barras siguen siendo mocap.
+   - El mando del delta es una función `mando_delta(t, rastreo, vacío)` que ve lo mismo que el PLC y devuelve el TCP, su velocidad, el giro y el vacío pedido. El planificador va a ser esa función.
+   - **Pulmón:** mesa fija en x de 2,20 a 2,75 m e y de 0,15 a 0,35 m, con la cara a la altura de las cintas. Tiene 5 lugares cada 110 mm sobre y = 0,25. Al cargar se verifica que esté dentro del alcance del delta y fuera de las cintas.
+   - **Prueba armada a mano** en `f2-corto`: toma una F1 en movimiento sobre C1, la deja en el lugar 0 del pulmón, la retoma y la deja en el lugar 2 girada 30°.
+     - La caja sigue a la ventosa con 0,07 mm de error como máximo.
+     - Queda a 0,07 mm del centro del lugar, apoyada, y girada 29,7° (el giro medido de la caja era −0,3°).
+     - Sin pérdidas.
 
 ## Alcance
 
@@ -160,7 +170,7 @@ Fuera de alcance:
 - [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus). Hechas en `sim/linea/cinematica/delta.py` (ida y vuelta < 1e-9 mm en 20 000 puntos); los tests quedan para el cierre
 - [x] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
 - [x] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet). Con la cámara 2 sobre C1 (decisión 12)
-- [ ] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet)
+- [x] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet). Ver la decisión 13
 - [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
 - [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
 - [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)

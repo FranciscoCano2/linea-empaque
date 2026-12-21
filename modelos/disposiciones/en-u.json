@@ -1,6 +1,6 @@
 {
   "nombre": "en-u",
-  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. La cámara 1 (sobre la espaciadora) informa formato y pose para la balanza; la cámara 2 (sobre C1, después del paso desde la salida) vuelve a medir la pose para el delta. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Medidas en mm; z hacia arriba.",
+  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. La cámara 1 (sobre la espaciadora) informa formato y pose para la balanza; la cámara 2 (sobre C1, después del paso desde la salida) vuelve a medir la pose para el delta. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Entre C1 y C2, bajo el delta, el pulmón es una mesa fija con 5 lugares donde el delta deja las cajas que sobran. Medidas en mm; z hacia arriba.",
   "z_cinta_mm": 800,
   "espesor_cinta_mm": 40,
   "cintas": {
@@ -43,6 +43,7 @@
     "zona_z_mm": [800, 1050],
     "portico_mm": { "x": [1860, 3100], "y": [-280, 820], "alto": 2060 }
   },
+  "pulmon": { "x_mm": [2200, 2750], "y_mm": [150, 350], "lugares": 5 },
   "zonas": {
     "delta": { "centro_mm": [2480, 270], "radio_mm": 450, "alimenta": "c1" },
     "scara": { "centro_mm": [250, 900], "radio_mm": 500, "alimenta": "c2" },

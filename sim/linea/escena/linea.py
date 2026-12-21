@@ -30,6 +30,7 @@ from .indexada import PerfilIndexado
 from .sensores import Haz
 from .simulacion import CAIDA, V_MAX, Pieza
 from .universo import UniversoLinea
+from .ventosa import Ventosa, agregar_soldaduras
 
 COLOR_FORMATO = {
     "F1": [0.85, 0.87, 0.90, 1.0],
@@ -85,6 +86,8 @@ class ResultadoLinea:
     disparos: list[float] = field(default_factory=list)                 # s, cuándo salió el empujador
     compuerta: Compuerta | None = None
     rastreo: Rastreo | None = None
+    # tomas y sueltas de la ventosa del delta: t, tipo, id de la caja y pose relativa a la plataforma
+    eventos_delta: list[dict] = field(default_factory=list)
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -126,6 +129,8 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
             estaciones[nombre_s].append(pos)
         fila += 2 * ((sop.grupo + 3) // 4)
 
+    if disp.delta is not None:
+        agregar_soldaduras(spec, "delta_plataforma", [n for f in u.generador.grupo for n in nombres[f]])
     for g in spec.geoms:
         g.solref = [SOLREF_CONTACTO, 1.0]
     m = spec.compile()
@@ -214,15 +219,19 @@ def _colisiona(m: mujoco.MjModel, c: Cuerpo, grupo: int) -> None:
 class Activa:
     pieza: Pieza
     cuerpo: Cuerpo
-    estado: str = "linea"       # linea · alzada · caida
+    estado: str = "linea"       # linea · alzada · caida · pegada (a la ventosa) · suelta (fuera de la línea)
     desde: float = 0.0          # cuándo empezó el estado
     origen: np.ndarray | None = None
     destino: str = ""           # cómo terminó: retirada · rechazo · perdida
 
 
-def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
+def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> ResultadoLinea:
     """`observador(t, m, d, activas)`, si se pasa, se llama en cada paso después de mj_step
-    (para experimentos y mediciones; no cambia la simulación)."""
+    (para experimentos y mediciones; no cambia la simulación).
+
+    `mando_delta(t, rastreo, vacio)` manda el delta en cada paso: recibe lo que ve el PLC (el
+    rastreo de las cajas y el sensor de vacío) y devuelve (tcp, v_tcp, giro, v_giro,
+    pedir_vacio). Sin mando, el delta queda quieto donde lo armó la escena."""
     mod = armar_modelo(u)
     m, disp = mod.m, mod.disposicion
     d = mujoco.MjData(m)
@@ -323,6 +332,20 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     rng_camara = np.random.Generator(np.random.PCG64(np.random.SeedSequence([u.generador.semilla, 1])))
     largo_formato = {n: 2 * f.medias[0] for n, f in u.formatos.items()}
 
+    # delta: piezas mocap ubicadas con la IK y la FK, y la ventosa
+    dl = disp.delta
+    ventosa = None
+    eventos_delta: list[dict] = []
+    if dl is not None and mando_delta is not None:
+        mocap_delta = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"delta_{n}")]
+                       for n in disp_mod.PIEZAS_DELTA if n != "plataforma"}
+        b_plat = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "delta_plataforma")
+        j_plat = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "delta_plataforma")
+        q_plat, v_plat = m.jnt_qposadr[j_plat], m.jnt_dofadr[j_plat]
+        ventosa = Ventosa(m, b_plat, dl.largo_ventosa,
+                          {c.body: np.array(u.formatos[f].medias) for f in u.generador.grupo for c in mod.cuerpos[f]})
+        activa_de_cuerpo: dict[int, Activa] = {}
+
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
         sop, tr = ind["sop"], ind["tramo"]
         plano = tr.desde + tr.direccion * (ind["s0"] + puesto * ind["paso"])
@@ -356,6 +379,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
             p = Pieza(c, c.formato, t)
             p.muestrear(t, d, cu.body)
             activas.append(Activa(p, cu, desde=t))
+            if ventosa is not None:
+                activa_de_cuerpo[cu.body] = activas[-1]
             piezas.append(p)
             cont["entradas"] += 1
         max_en_escena = max(max_en_escena, len(activas))
@@ -406,6 +431,28 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                 d.qpos[q:q + 7] = a.origen
                 d.qpos[q + 2] += ALZADA * s * s * (3 - 2 * s)
                 d.qvel[a.cuerpo.dof:a.cuerpo.dof + 6] = 0.0
+        # 2b. delta: ubicar las piezas con la IK de lo que pide el mando, y la ventosa
+        if ventosa is not None:
+            tcp, v_tcp, giro_tcp, v_giro, pedir_vacio = mando_delta(t, rastreo, ventosa.vacio)
+            for n, (pos, q) in dl.poses(dl.ik(tcp), giro_tcp).items():
+                if n == "plataforma":
+                    # pose y velocidad: la soldadura de la ventosa ve la velocidad real
+                    d.qpos[q_plat:q_plat + 3], d.qpos[q_plat + 3:q_plat + 7] = pos, q
+                    d.qvel[v_plat:v_plat + 3] = v_tcp
+                    d.qvel[v_plat + 3:v_plat + 6] = (0.0, 0.0, v_giro)    # local; z local = z del mundo
+                else:
+                    d.mocap_pos[mocap_delta[n]] = pos
+                    d.mocap_quat[mocap_delta[n]] = q
+            mujoco.mj_kinematics(m, d)
+            libres = [a.cuerpo.body for a in activas if a.estado in ("linea", "suelta")]
+            ev = ventosa.scan(t, d, pedir_vacio, libres)
+            if ev is not None:
+                a = activa_de_cuerpo[ev[1]]
+                a.estado, a.desde = ("pegada" if ev[0] == "toma" else "suelta"), t
+                reg = {"t": t, "tipo": ev[0], "id": a.pieza.caja.id}
+                if ev[0] == "toma":
+                    reg.update(relpos=ventosa.pegada.relpos.tolist(), relquat=ventosa.pegada.relquat.tolist())
+                eventos_delta.append(reg)
         mujoco.mj_kinematics(m, d)
 
         # 3. bajas: alzadas que terminaron y caídas que ya pasaron su tiempo en el piso
@@ -414,7 +461,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         siguen = []
         for a in activas:
             b = a.cuerpo.body
-            if a.estado == "linea" and d.xpos[b][2] < mod.z_cinta - CAIDA:
+            if a.estado in ("linea", "suelta") and d.xpos[b][2] < mod.z_cinta - CAIDA:
                 x, y = d.xpos[b][:2]
                 a.estado, a.desde = "caida", t
                 a.destino = "rechazo" if (x0 <= x <= x1 and y0 <= y <= y1) else "perdida"
@@ -522,7 +569,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["rechazadas_retiradas"] = sum(decision.get(p.caja.id) is False and p.destino == "retirada" for p in piezas)
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta, rastreo)
+                          puerta, rastreo, eventos_delta)
 
 
 def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> None:
