@@ -132,6 +132,7 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
    - Contadores coherentes: entradas = aceptadas + rechazadas + en cinta, y los flancos de los sensores coinciden con las cajas generadas.
    - El guion sale idéntico byte a byte al repetir el universo y pesa < 0,5 MB por minuto simulado.
    - Reproductor: 60 fps en Chrome de escritorio y 30 o más en el celular del autor.
+     - **Al cierre (21/12/2026, decidido por el autor):** se aceptó la medición con un celular emulado en Chrome (51 fps con la CPU 6 veces más lenta). La medición en el celular real sigue abierta.
 4. **Informe:** `docs/informes/AAAA-MM-DD-rNN-fase-1-cintas-balanza.md`.
 
 ## Queda abierto

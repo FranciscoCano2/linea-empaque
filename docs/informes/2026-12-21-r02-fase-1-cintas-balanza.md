@@ -96,7 +96,7 @@ Lo que se cambió (19 y 21/12/2026, a propuesta y con la decisión del autor; an
 | Guion idéntico byte a byte | Tres corridas iguales, sha256 `31c30d09d4c47129cf83b8887d98896073707dbb96bc306a2422633dc8bbd9ee` | Sí |
 | Guion < 0,5 MB por minuto | 3977,4 kB en 10 min = 0,398 MB/min | Sí |
 | 60 fps en Chrome de escritorio | 144 fps (frame p50 6,9 ms, p99 7,1 ms) con 38 a 41 cajas. Con la CPU ocupada por dos precálculos: 105 fps, p99 16,5 ms | Sí |
-| 30 fps o más en el celular del autor | Sin medir. Emulado (412 × 915, dpr 2,625, CPU ×6 más lenta): 51 fps, p50 19,3 ms, p99 36,3 ms | **Pendiente del autor** |
+| 30 fps o más en el celular del autor | No se midió en el celular. Emulado (412 × 915, dpr 2,625, CPU ×6 más lenta): 51 fps, p50 19,3 ms, p99 36,3 ms. El autor decidió el 21/12/2026 cerrar con la medición emulada | Sí (emulado) |
 
 ### Otros resultados
 
@@ -126,7 +126,7 @@ Hecha por un subagente (Opus) que no escribió el código, sobre el estado al em
 
 ## Recomendación
 
-Cerrar F1 cuando el autor mida el celular (o acepte la medición emulada). Todo lo demás del criterio se cumple con el código final, las tolerancias del camino del rechazo y la forma de medir el temblor quedaron decididas y anotadas, y el guion es reproducible también entre máquinas. Antes de empezar el delta en F2, acelerar el precálculo: `f1-suelto` ya está en el umbral de 15 min.
+F1 queda cerrada. Todo el criterio se cumple con el código final. Las tolerancias del camino del rechazo, la forma de medir el temblor y el cierre con los fps emulados del celular quedaron decididos por el autor y anotados. El guion es reproducible también entre máquinas. Antes de empezar el delta en F2, acelerar el precálculo: `f1-suelto` ya está en el umbral de 15 min.
 
 ## Fuentes
 
@@ -136,7 +136,7 @@ Cerrar F1 cuando el autor mida el celular (o acepte la medición emulada). Todo 
 
 ## Qué queda abierto
 
-- **Celular del autor:** medir 30 fps o más en `f1-suelto` y anotar el modelo (sigue abierto desde F0).
+- **Celular del autor:** F1 se cerró con la medición emulada. Medir en el celular real y anotar el modelo (abierto desde F0); con más robots en escena, conviene hacerlo en F2.
 - **Precálculo de `f1-suelto` en 15,3 min:** acelerarlo antes de F2. La auditoría marca dónde: cálculos que se repiten en cada paso (`Tramo.largo` y `direccion`, `_en_cola`, `mj_kinematics`).
 - **Espaciadora que no se distingue en el reproductor:** se resuelve en F2. Hay que consultar entre la opción solo visual y una compuerta.
 - **Encuadre del celular en vertical:** pasa a F3, con la HMI.
