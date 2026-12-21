@@ -57,6 +57,14 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 6. **Pórtico del delta:** cuatro postes en x de 1,86 a 3,10 m e y de −0,28 a 0,82 m, de 2,06 m de alto. Quedan fuera de C1, C2 y C3 y a más de 0,8 m del eje, donde los brazos no llegan. Es solo visual.
 7. **Límites articulares:** brazos de −30° a 90° y rótulas hasta 40° fuera del plano del brazo. Al cargar la disposición se verifica que el delta alcance el borde y el eje de la zona, arriba y abajo, sin pasarlos.
 8. **Piezas móviles del delta en MuJoCo:** son cuerpos mocap que no chocan (brazos, dos barras por antebrazo y plataforma con la ventosa). El simulador los ubica con la FK. El reproductor los va a dibujar con su propia FK, así que no van en la escena fija del guion.
+9. **Trayectorias** (`sim/linea/cinematica/trayectoria.py`). Cada traslado va de un marco a otro; un marco es la caja que avanza con C1, o algo quieto como la bandeja, el pulmón o la cola.
+   - El TCP sube derecho siguiendo al marco de origen. Una quíntica horizontal general (posición, velocidad y aceleración en las dos puntas) lo lleva al punto donde va a estar el destino, con su velocidad. Después baja derecho siguiendo al destino.
+   - Lo vertical se solapa con lo horizontal y de ahí sale el arco. El giro de la ventosa es otra quíntica, mientras dura lo horizontal.
+   - La duración es la mínima, con resolución de 0,5 ms, que respeta 3 m/s y 30 m/s² sumando todos los ejes. Lo vertical usa el 60 % de los límites: dio el ciclo más corto en un barrido de 0,3 a 0,7.
+   - Despegue: 45 mm por defecto, más que la caja más alta, para tomar de la cola o dejar entre cajas. El planificador lo baja a 15 mm donde no hay vecinas cerca.
+   - Altura de cruce: 0,92 m con caja colgada y 0,88 m vacío.
+   - **Ciclo medido:** de toma a toma son unos 1,09 s. Ese tiempo es tomar una caja en movimiento sobre C1 (60 ms de vacío), dejarla en la bandeja (40 ms para soltar) y volver a la siguiente.
+   - **Riesgo:** a unas 52 aceptadas por minuto hacen falta 1,15 s por caja en promedio, o sea el delta ocupado cerca del 95 %, sin contar los viajes al pulmón. Se va a ver con el planificador; si no da abasto, se consulta subir el período de la compuerta o los límites del delta.
 
 ## Alcance
 
@@ -126,7 +134,7 @@ Fuera de alcance:
 - [x] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
 - [x] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
 - [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus). Hechas en `sim/linea/cinematica/delta.py` (ida y vuelta < 1e-9 mm en 20 000 puntos); los tests quedan para el cierre
-- [ ] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
+- [x] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
 - [ ] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet)
 - [ ] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet)
 - [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
