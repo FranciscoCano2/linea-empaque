@@ -50,7 +50,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - La cola retenida llega hasta x = 0,40. El borde trasero de una F3 quedaba en el haz de la cámara y lo hacía titilar: 833 lecturas para 56 cajas y rechazos cruzados.
    - Después de la compuerta, cada caja pasa sola y a ritmo de la espaciadora.
 4. **Dibujo de los tramos.** Cada tramo tiene su rodillo en cada punta y su motor debajo. Son geoms solo visuales, que no chocan. Los tramos rápidos de la controladora (espaciadora, balanza, salida) tienen la banda azul oscura.
-5. **Base del delta a z = 1,88 m, no 1,80, y ventosa de 80 mm.**
+5. **Base del delta a z = 1,88 m, no 1,80, y ventosa de 80 mm** (confirmado por el autor el 21/12/2026).
    - El barrido de IK de la consigna ponía la zona de trabajo (z de 0,80 a 1,05 m) en el centro de la plataforma. Pero lo que tiene que llegar a esas alturas es la punta de la ventosa: la caja más alta, sobre la bandeja, tiene la cara de arriba a 0,855 m.
    - La ventosa con el eje del giro mide 80 mm, así que la plataforma trabaja 80 mm más arriba.
    - Con la base a 1,80 m los brazos llegarían a −35° y el codo a |cos| 0,69. Con 1,88 m quedan exactamente los números del barrido confirmado: brazos de −22° a 81°, rótulas hasta 30° y |cos codo| 0,53. Es un solo número en `en-u.json`.
