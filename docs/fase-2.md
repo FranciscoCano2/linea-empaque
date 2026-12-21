@@ -72,7 +72,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      - Pesó 63 g en lugar de 80 y fue rechazada. Después S2 no la confirmó y siguió hasta C1 sin que la empujaran.
    - Con 0,15 ninguna caja gira más de 1,9° al pasar la compuerta, y no hay rechazos ni cajas sin confirmar por esa causa. Con 0,3 todavía giraba una 5°.
 11. **Rastreo de las cajas** (`sim/linea/plc/rastreo.py`).
-   - La cámara 1 informa la pose (centro y giro) en el flanco de su haz, con ruido: 0,3 mm por eje y 0,2° de giro, con semilla propia derivada de la del universo.
+   - La cámara 1 informa la pose (centro y giro) en el flanco de su haz, con ruido: 0,3 mm por eje y 0,2° de giro, con semilla propia derivada de la del universo. La cámara 2 tiene el mismo ruido.
    - Desde ahí, cada tramo mueve la pose con su encoder (0,1 mm por pulso), según el tramo que tiene debajo del centro.
    - En C1 ninguna pasa del tope ni de la caja de adelante: así se estima la cola.
    - Una rechazada se deja de rastrear cuando sale el empujador para ella. Si S2 no la confirma, se la sigue rastreando.
@@ -81,7 +81,14 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      - Al pasar de la salida (0,5 m/s) a C1 (0,25 m/s), la caja resbala y queda adelante de lo estimado. Son 15,3 mm en F1, 18,4 en F2 y 20,7 en F3, siempre iguales para cada formato (± 0,5 mm).
      - Corregido ese corrimiento por formato, el error queda en 0,9 mm como máximo y el del giro en 0,4°.
      - En la cola, con las cajas quietas, el error es de 0,1 mm.
-   - **Pendiente de decisión del autor:** con el seguimiento solo, el error pasa de 2 mm. Las opciones son una compensación por formato en el paso a C1, calibrada una vez, o una segunda cámara sobre C1.
+12. **Cámara 2 sobre C1, en x = 1,70 m** (confirmado por el autor el 21/12/2026, en lugar de compensar el paso por formato).
+   - Mide de nuevo la pose de la pista más adelantada que todavía no pasó por ella. Solo la corrige si lo medido está a menos de 35 mm de lo estimado; si no, lo cuenta como anomalía. También cuenta si el formato no coincide.
+   - Desde ahí hasta el delta la caja no cambia de cinta. Así no depende de una calibración, que habría que rehacer cada vez que F7 cambie velocidades o entre un formato nuevo.
+   - **Error medido** en `f2-corto` con la cola corta, sin anomalías:
+     - Cajas que avanzan libres por la zona del delta (x de 2,12 a 2,60 m): 1,0 mm como máximo y 0,4° de giro.
+     - Cajas quietas en la cola: 1,7 mm como máximo. Pero el giro llega a 3,4°, porque las cajas giran al chocar contra el tope o contra la de adelante, después de la cámara 2.
+     - Cajas frenando contra la cola: hasta 6,5 mm.
+   - Por eso el planificador toma las cajas en movimiento antes de que lleguen a la cola, y de la cola solo cuando están quietas. El giro en la cola queda abierto para el planificador.
 
 ## Alcance
 
@@ -152,7 +159,7 @@ Fuera de alcance:
 - [x] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
 - [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus). Hechas en `sim/linea/cinematica/delta.py` (ida y vuelta < 1e-9 mm en 20 000 puntos); los tests quedan para el cierre
 - [x] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
-- [ ] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet)
+- [x] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet). Con la cámara 2 sobre C1 (decisión 12)
 - [ ] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet)
 - [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
 - [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)

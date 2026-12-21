@@ -3,6 +3,9 @@
 Es lo que usa el delta para saber dónde tomar. No ve el simulador:
   1. la cámara 1 informa, en el flanco de su haz, el formato y la pose de la caja en el plano
      (centro y giro), con ruido;
+  1b. la cámara 2, sobre C1, vuelve a medir la pose de la primera pista que todavía no pasó
+     por ella. Desde ahí hasta el delta la caja no cambia de cinta, así que el seguimiento
+     no arrastra el resbalamiento del paso desde la salida;
   2. desde ahí, en cada scan, la pose estimada avanza lo que marcó el encoder del tramo que
      tiene debajo de su centro (cada tramo de la línea tiene su motor y su encoder);
   3. en el último tramo, la caja no pasa del tope ni de la caja estimada de adelante: así
@@ -12,7 +15,7 @@ Es lo que usa el delta para saber dónde tomar. No ve el simulador:
      sigue en la línea y se la sigue rastreando (marcada como rechazada).
 
 Lo que no modela, a propósito: el resbalamiento de la caja al pasar de un tramo a otro de
-distinta velocidad. Ese es el error que se mide (consigna de F2: < 2 mm en el punto de toma).
+distinta velocidad (15 a 21 mm en el paso de la salida a C1). Por eso está la cámara 2.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ class Pista:
     empuje_resuelto: bool = False        # rechazada: ya salió el empujador o se sabe que no sale
     # caja real que vio la cámara: solo para medir el error, el rastreo no la usa
     caja_id: int = -1
+    vista_c1: bool = False               # ya pasó por la cámara 2
     historial: list[tuple[float, float, float, float]] = field(default_factory=list)   # t, x, y, giro
 
 
@@ -51,6 +55,9 @@ class Rastreo:
         self.pistas: list[Pista] = []           # las que se rastrean ahora
         self.todas: list[Pista] = []            # todas las que se capturaron, para medir
         self._encoder: dict[str, float] | None = None
+        # anomalías de la cámara 2: con la línea en orden tienen que quedar en 0
+        self.sin_pista = 0               # vio una caja y no había pista esperándola cerca
+        self.otro_formato = 0            # la pista esperada era de otro formato
         self._n = 0
 
     def captura(self, t: float, formato: str, largo: float, p: np.ndarray, giro: float,
@@ -59,6 +66,24 @@ class Rastreo:
         self._n += 1
         self.pistas.append(pista)
         self.todas.append(pista)
+        return pista
+
+    def recaptura(self, formato: str, p: np.ndarray, giro: float, distancia_max: float) -> Pista | None:
+        """Lectura de la cámara 2: corrige la pose de la pista más adelantada que todavía no pasó
+        por ella, si está a menos de `distancia_max` de lo medido."""
+        p = np.asarray(p, dtype=float)
+        pend = [pi for pi in self.pistas if not pi.vista_c1]
+        if not pend:
+            self.sin_pista += 1
+            return None
+        ult = self.tramos[-1]
+        pista = max(pend, key=lambda pi: ult.avance(pi.p))
+        if np.linalg.norm(pista.p - p) > distancia_max:
+            self.sin_pista += 1
+            return None
+        if pista.formato != formato:
+            self.otro_formato += 1
+        pista.p, pista.giro, pista.vista_c1 = p.copy(), giro, True
         return pista
 
     def _pulsos(self, valor: float) -> float:

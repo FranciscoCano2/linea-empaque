@@ -45,6 +45,9 @@ ASIENTO_TOLVA = 1.0     # s: la tolva no se vacía hasta que la última caja lle
 # deja hundirse las cajas hasta 30 mm en los golpes del empujador y de la tolva; 0,004 s
 # (4 pasos de 1 ms) las deja en pocos mm y sigue estable (MuJoCo pide al menos 2 pasos).
 SOLREF_CONTACTO = 0.004
+# m: la cámara 2 corrige una pista solo si lo que mide está a menos de esto de lo estimado
+# (el resbalamiento del paso a C1 es de 15 a 21 mm; una caja es de 60 mm o más)
+DISTANCIA_RECAPTURA = 0.035
 HOLGURA_EMPUJADOR = 0.005   # m que deja la paleta, al volver, entre ella y la caja siguiente
 
 
@@ -306,7 +309,17 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
                       resolucion=disp.resolucion_encoder)
     encoders = {tr.nombre: 0.0 for tr in linea_tramos}
-    ruido_pos, ruido_giro = disp.ruido_camara1
+    ruido_pos, ruido_giro = disp.ruido_camaras
+    camara2 = Haz("camara2", c1, disp.camara2, mod.z_cinta, b_emp) if disp.camara2 is not None else None
+
+    def pose_medida(b: int) -> tuple[np.ndarray, float]:
+        """Pose en el plano de una caja como la informa una cámara: centro y giro respecto del
+        avance (la caja es simétrica a 180°), con ruido."""
+        w, qx, qy, qz = d.xquat[b]
+        giro = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - entrada.angulo
+        giro = (giro + math.pi / 2) % math.pi - math.pi / 2
+        ruido = rng_camara.normal(0.0, 1.0, 3)
+        return d.xpos[b][:2] + ruido_pos * ruido[:2], giro + ruido_giro * ruido[2]
     rng_camara = np.random.Generator(np.random.PCG64(np.random.SeedSequence([u.generador.semilla, 1])))
     largo_formato = {n: 2 * f.medias[0] for n, f in u.formatos.items()}
 
@@ -434,13 +447,13 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         if fmt_cam is not None:
             # la cámara informa la pose de la caja que cortó el haz, con ruido
             b_cam = m.geom_bodyid[g_cam]
-            w, qx, qy, qz = d.xquat[b_cam]
-            giro = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - entrada.angulo
-            giro = (giro + math.pi / 2) % math.pi - math.pi / 2      # la caja es simétrica a 180°
-            ruido = rng_camara.normal(0.0, 1.0, 3)
             caja_id = next((a.pieza.caja.id for a in activas if a.cuerpo.body == b_cam), -1)
-            rastreo.captura(t, fmt_cam, largo_formato[fmt_cam], d.xpos[b_cam][:2] + ruido_pos * ruido[:2],
-                            giro + ruido_giro * ruido[2], caja_id)
+            rastreo.captura(t, fmt_cam, largo_formato[fmt_cam], *pose_medida(b_cam), caja_id)
+        if camara2 is not None:
+            g2 = camara2.leer(m, d)
+            if g2 >= 0 and not camara2.flanco_previo and g2 in formato_de_geom:
+                rastreo.recaptura(formato_de_geom[g2], *pose_medida(m.geom_bodyid[g2]), DISTANCIA_RECAPTURA)
+            camara2.flanco_previo = g2 >= 0
         for h in haces.values():
             h.leer(m, d)
         n_ev = len(plc.eventos)
@@ -497,6 +510,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
+    cont.update(rastreo_sin_pista=rastreo.sin_pista, rastreo_otro_formato=rastreo.otro_formato)
     if puerta is not None:
         cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
                     compuerta_cierres=puerta.cierres)

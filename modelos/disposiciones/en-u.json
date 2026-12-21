@@ -1,6 +1,6 @@
 {
   "nombre": "en-u",
-  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Medidas en mm; z hacia arriba.",
+  "descripcion": "Celda en U: C1 avanza en +x hasta el delta, C2 vuelve en -x hasta el SCARA y C3 avanza en +x hasta el paletizador. La cámara 1 (sobre la espaciadora) informa formato y pose para la balanza; la cámara 2 (sobre C1, después del paso desde la salida) vuelve a medir la pose para el delta. Al final de c1_entrada, una compuerta retiene las cajas y las libera de a una (sensores sa antes y s0 después). El delta cuelga de un pórtico sobre el final de C1 y C2; su zona de trabajo es la del TCP (punta de la ventosa). Medidas en mm; z hacia arriba.",
   "z_cinta_mm": 800,
   "espesor_cinta_mm": 40,
   "cintas": {
@@ -15,7 +15,8 @@
   "balanza": "balanza",
   "controladora": ["espaciadora", "balanza", "salida"],
   "camara1_mm": [600, 0],
-  "camara1_ruido": { "posicion_mm": 0.3, "giro_deg": 0.2 },
+  "camara2_mm": [1700, 0],
+  "camaras_ruido": { "posicion_mm": 0.3, "giro_deg": 0.2 },
   "encoder_mm_por_pulso": 0.1,
   "sensores": {
     "s1": { "cinta": "balanza", "pos_mm": [680, 0] },

@@ -129,8 +129,10 @@ class Disposicion:
     config: dict
     compuerta: Compuerta | None = None
     delta: Delta | None = None
-    # ruido de la pose que informa la cámara 1: desvío estándar del centro (m, por eje) y del giro (rad)
-    ruido_camara1: tuple[float, float] = (0.0, 0.0)
+    # cámara 2, sobre C1: vuelve a medir la pose después del paso desde la salida (más rápida)
+    camara2: np.ndarray | None = None
+    # ruido de la pose que informan las cámaras: desvío estándar del centro (m, por eje) y del giro (rad)
+    ruido_camaras: tuple[float, float] = (0.0, 0.0)
     resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
     portico_delta: tuple[float, float, float, float, float] | None = None   # x0, x1, y0, y1, alto
 
@@ -179,8 +181,9 @@ def cargar(ruta: str | Path) -> Disposicion:
         cintas=cintas,
         balanza=cfg["balanza"],
         camara1=_mm(cfg["camara1_mm"]),
-        ruido_camara1=(cfg.get("camara1_ruido", {}).get("posicion_mm", 0.0) / 1000,
-                       math.radians(cfg.get("camara1_ruido", {}).get("giro_deg", 0.0))),
+        camara2=_mm(cfg["camara2_mm"]) if "camara2_mm" in cfg else None,
+        ruido_camaras=(cfg.get("camaras_ruido", {}).get("posicion_mm", 0.0) / 1000,
+                       math.radians(cfg.get("camaras_ruido", {}).get("giro_deg", 0.0))),
         resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,
         sensores={n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()},
         empujador=Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
@@ -330,14 +333,19 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
             caja_fija(f"sensor_{s.nombre}_{k}", [*p, (z0 + z1) / 2], [0.008, 0.008, (z1 - z0) / 2], t.angulo,
                       rgba=VERDE_ESTACION, choca=False)
 
-    # pórtico de la cámara 1, solo visual
-    t = disp.cintas["c1_entrada"] if "c1_entrada" in disp.cintas else next(iter(disp.cintas.values()))
-    lateral = np.array([-t.direccion[1], t.direccion[0]])
-    for k, lado in enumerate((1, -1)):
-        p = disp.camara1 + lateral * lado * (t.ancho / 2 + 0.03)
-        caja_fija(f"camara1_poste_{k}", [*p, (zc + 0.32) / 2], [0.012, 0.012, (zc + 0.32) / 2], t.angulo, choca=False)
-    caja_fija("camara1_viga", [*disp.camara1, zc + 0.31], [0.012, t.ancho / 2 + 0.045, 0.012], t.angulo, choca=False)
-    caja_fija("camara1", [*disp.camara1, zc + 0.28], [0.03, 0.03, 0.02], t.angulo, rgba=VERDE_ESTACION, choca=False)
+    # pórticos de las cámaras, solo visuales
+    camaras = [("camara1", disp.camara1, disp.cintas["c1_entrada"] if "c1_entrada" in disp.cintas
+                else next(iter(disp.cintas.values())))]
+    if disp.camara2 is not None:
+        camaras.append(("camara2", disp.camara2, disp.cintas["c1"]))
+    for nombre, pos, t in camaras:
+        lateral = np.array([-t.direccion[1], t.direccion[0]])
+        for k, lado in enumerate((1, -1)):
+            p = pos + lateral * lado * (t.ancho / 2 + 0.03)
+            caja_fija(f"{nombre}_poste_{k}", [*p, (zc + 0.32) / 2], [0.012, 0.012, (zc + 0.32) / 2], t.angulo,
+                      choca=False)
+        caja_fija(f"{nombre}_viga", [*pos, zc + 0.31], [0.012, t.ancho / 2 + 0.045, 0.012], t.angulo, choca=False)
+        caja_fija(nombre, [*pos, zc + 0.28], [0.03, 0.03, 0.02], t.angulo, rgba=VERDE_ESTACION, choca=False)
 
     # empujador: paleta en una junta prismática, movida en forma cinemática por el simulador
     e = disp.empujador
