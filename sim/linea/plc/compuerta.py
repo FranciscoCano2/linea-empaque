@@ -19,7 +19,10 @@ tomar el robot de más adelante.
   **liberación doble**: la compuerta no pudo bajar entre dos cajas que venían muy juntas.
   Se cuenta y el criterio pide cero.
 
-Con período 0 la compuerta queda abierta todo el tiempo.
+- **Permiso de C1:** con C1 acumulando, la compuerta abre solo si C1 tiene lugar para una
+  caja más (ver `acumulacion.py`); si lo pierde estando abierta y sin caja debajo, cierra.
+
+Con período 0 y sin pedir permiso la compuerta queda abierta todo el tiempo.
 """
 
 from __future__ import annotations
@@ -46,21 +49,25 @@ class Compuerta:
     dobles: int = 0
     cierres: int = 0
 
-    def scan(self, t: float, sa: bool, s0: bool) -> None:
+    def scan(self, t: float, sa: bool, s0: bool, permiso: bool = True) -> bool:
+        """Devuelve si en este scan se liberó una caja."""
+        liberada = False
         if s0 and not self.s0_previo:
             if t - self.ultima < self.periodo - TOLERANCIA:
                 self.dobles += 1
             self.ultima = t
             self.liberaciones += 1
+            liberada = True
         self.s0_previo = s0
         if t - self.desde < self.t_mov:
-            return                          # todavía se está moviendo
-        cumplido = t - self.ultima >= self.periodo - self.adelanto
+            return liberada                 # todavía se está moviendo
+        cumplido = t - self.ultima >= self.periodo - self.adelanto and permiso
         if self.abierta and not cumplido and not sa and not s0:
             self._mover(t, False)
             self.cierres += 1
         elif not self.abierta and cumplido:
             self._mover(t, True)
+        return liberada
 
     def _mover(self, t: float, abrir: bool) -> None:
         self.abierta, self.desde = abrir, t

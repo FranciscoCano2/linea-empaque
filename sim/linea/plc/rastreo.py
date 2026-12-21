@@ -8,8 +8,9 @@ Es lo que usa el delta para saber dónde tomar. No ve el simulador:
      no arrastra el resbalamiento del paso desde la salida;
   2. desde ahí, en cada scan, la pose estimada avanza lo que marcó el encoder del tramo que
      tiene debajo de su centro (cada tramo de la línea tiene su motor y su encoder);
-  3. en el último tramo, la caja no pasa del tope ni de la caja estimada de adelante: así
-     se estima la cola;
+  3. en la recta final (C1), la caja no pasa del tope ni de la caja estimada de adelante: así
+     se estima la cola contra el tope. Con C1 acumulando sin presión (zonas con su motor y su
+     encoder) no hay cola apretada: una caja está quieta cuando el encoder de su zona no avanza;
   3b. la cámara 3, cenital sobre la zona del delta, mide cada tanto las cajas que el rastreo
      estima quietas en la cola, una vez que pasó el asiento (los choques contra el tope o
      contra la de adelante las giran hasta 3,4°). Una pista medida quieta ya no avanza con el
@@ -55,11 +56,16 @@ class Pista:
 
 
 class Rastreo:
-    def __init__(self, tramos: list, tope: float | None = None, resolucion: float = 0.0):
+    def __init__(self, tramos: list, tope: float | None = None, resolucion: float = 0.0, recta=None,
+                 acumula=()):
         """`tramos`: los tramos de la línea en orden, colineales o no (cada uno con `desde`,
-        `direccion`, `largo` y `avance`). `tope`: avance en el último tramo de la cara del
-        tope, si lo hay. `resolucion`: m por pulso de los encoders (0 = sin cuantizar)."""
+        `direccion`, `largo` y `avance`). `recta`: la recta final (C1 entera), donde se cuenta el
+        avance de la cola; por defecto, el último tramo. `tope`: avance en la recta de la cara
+        del tope, si lo hay. `resolucion`: m por pulso de los encoders (0 = sin cuantizar).
+        `acumula`: nombres de los tramos que son zonas de acumulación sin presión."""
         self.tramos = tramos
+        self.recta = recta if recta is not None else tramos[-1]
+        self.acumula = frozenset(acumula)
         self.tope = tope
         self.resolucion = resolucion
         self.pistas: list[Pista] = []           # las que se rastrean ahora
@@ -88,8 +94,7 @@ class Rastreo:
         if not pend:
             self.sin_pista += 1
             return None
-        ult = self.tramos[-1]
-        pista = max(pend, key=lambda pi: ult.avance(pi.p))
+        pista = max(pend, key=lambda pi: self.recta.avance(pi.p))
         if np.linalg.norm(pista.p - p) > distancia_max:
             self.sin_pista += 1
             return None
@@ -113,12 +118,21 @@ class Rastreo:
         delta = {n: lectura[n] - self._encoder[n] for n in lectura}
         self._encoder = lectura
         for pista in self.pistas:
-            if pista.quieta and pista.t_medida > pista.t_quieta:
-                continue                    # la vio la cámara 3: está donde la vio
             tr = self._tramo_bajo(pista.p)
+            if tr is not None and tr.nombre in self.acumula:
+                # zona de acumulación: quieta mientras su motor no avanza
+                if delta[tr.nombre] == 0.0:
+                    if not pista.quieta:
+                        pista.quieta, pista.t_quieta = True, t
+                    continue
+                if pista.quieta:
+                    pista.quieta, pista.t_quieta, pista.t_medida = False, math.inf, -math.inf
+            elif pista.quieta and pista.t_medida > pista.t_quieta:
+                continue                    # la vio la cámara 3: está donde la vio
             if tr is not None:
                 pista.p = pista.p + tr.direccion * delta[tr.nombre]
-        self._cola()
+        if not self.acumula:
+            self._cola()
 
     def _tramo_bajo(self, p: np.ndarray):
         for tr in self.tramos:
@@ -130,7 +144,7 @@ class Rastreo:
         """En el último tramo, ninguna pasa del tope ni se monta sobre la de adelante."""
         if self.tope is None:
             return
-        ult = self.tramos[-1]
+        ult = self.recta
         sobre = sorted((pi for pi in self.pistas if 0.0 <= ult.avance(pi.p) <= self.tope),
                        key=lambda pi: -ult.avance(pi.p))
         limite = self.tope
@@ -143,11 +157,15 @@ class Rastreo:
                     pi.quieta, pi.t_quieta = True, self._t
             limite = s - pi.largo / 2
 
-    def medir_cola(self, t: float, vistas: list[tuple[str, np.ndarray, float]], distancia_max: float) -> None:
-        """Imagen de la cámara 3: (formato, centro, giro) de cada caja que ve en su campo.
-        Corrige las pistas quietas que pasaron el asiento con la caja vista más cercana."""
+    def medir_cola(self, t: float, vistas: list[tuple[str, np.ndarray, float]], distancia_max: float,
+                   campo: tuple[float, float, float, float] | None = None) -> None:
+        """Imagen de la cámara 3: (formato, centro, giro) de cada caja que ve en su `campo`
+        (x0, x1, y0, y1). Corrige las pistas quietas del campo que pasaron el asiento con la
+        caja vista más cercana."""
         for pi in self.pistas:
             if not pi.quieta or t - pi.t_quieta < ASIENTO_COLA:
+                continue
+            if campo is not None and not (campo[0] <= pi.p[0] <= campo[1] and campo[2] <= pi.p[1] <= campo[3]):
                 continue
             cerca = [(float(np.linalg.norm(p - pi.p)), p, g) for f, p, g in vistas if f == pi.formato]
             dist, p, g = min(cerca, key=lambda x: x[0], default=(math.inf, None, 0.0))
@@ -180,19 +198,19 @@ class Rastreo:
         return None
 
     def quitar(self, pista: Pista) -> None:
-        """Deja de rastrearla. Si estaba en el último tramo, las de atrás vuelven a avanzar
-        hasta la nueva cola."""
-        ult = self.tramos[-1]
+        """Deja de rastrearla. Si estaba en la cola contra el tope, las de atrás vuelven a
+        avanzar hasta la nueva cola."""
+        ult = self.recta
         s = ult.avance(pista.p)
         self.pistas.remove(pista)
-        if 0.0 <= s <= ult.largo:
+        if 0.0 <= s <= ult.largo and not self.acumula:
             for pi in self.pistas:
                 if 0.0 <= ult.avance(pi.p) < s:
                     pi.quieta, pi.t_quieta, pi.t_medida = False, math.inf, -math.inf
 
     def primera(self) -> Pista | None:
-        """La pista más adelantada en el último tramo."""
-        ult = self.tramos[-1]
+        """La pista más adelantada en la recta final."""
+        ult = self.recta
         en_ult = [pi for pi in self.pistas if ult.avance(pi.p) >= 0.0]
         return max(en_ult, key=lambda pi: ult.avance(pi.p), default=None)
 

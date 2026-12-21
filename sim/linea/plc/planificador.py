@@ -2,23 +2,25 @@
 
 Ve lo mismo que el PLC, no el simulador:
   - el rastreo de las cajas, con la pose de las cámaras 1, 2 y 3 y los encoders;
+  - el PLC de las zonas de C1 (cuentas, sensores y motores), para prever cómo se van a mover;
   - el sensor de vacío de la ventosa;
   - si C2 está quieta y lista para indexar.
 
 Cada vez que el delta queda libre elige un movimiento completo: tomar una caja y dejarla.
-Toma de C1 (en movimiento, o quieta en la cola y ya medida por la cámara 3) o del pulmón. Deja
-en la bandeja o en el pulmón. En orden:
+Toma de C1 o del pulmón; deja en la bandeja o en el pulmón. En orden:
   1. **Una caja que falta en el kit:** de todas las que puede tomar, la que deja el kit antes.
      Las del pulmón tienen una ventaja chica, porque liberan lugar. Si la bandeja está
      indexando, sale igual y llega cuando la bandeja nueva está quieta.
-  2. **Al pulmón:** si nada de lo que falta está al alcance y la cola, contando las cajas que
-     vienen, llega cerca del borde de la zona, lleva al pulmón una que no hace falta. Prefiere
-     el formato que menos hay en el pulmón.
+  2. **Al pulmón:** si nada de lo que falta está al alcance y todas las zonas de C1 al alcance
+     del delta están ocupadas, lleva al pulmón una que no hace falta, para que avancen las de
+     atrás. Prefiere el formato que menos hay en el pulmón.
   3. **Esperar:** si nada de eso se puede, espera un momento y vuelve a mirar. Si estaba
      apoyado sobre una caja, primero sube.
 
-Una caja en movimiento solo se toma si el delta la levanta antes de que llegue a la cola (así
-no se toma mientras frena contra la de adelante) y sin salir de la zona.
+C1 acumula sin presión: las cajas quietas no se tocan, así que se puede tomar cualquiera. De
+C1 se toma una caja que va a velocidad constante desde ahora hasta que el delta la levanta:
+en marcha (siguiéndola, sin salir de la zona) o quieta y ya medida por la cámara 3. Cuándo
+arranca o frena cada zona lo dice la previsión del PLC de las zonas.
 
 Cuando la tercera caja del kit queda en la bandeja y la ventosa ya subió por encima del kit,
 avisa a C2: kit completo. En F2 el aviso va directo a C2; en F3 pasa por el PLC.
@@ -33,20 +35,17 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..cinematica.trayectoria import Limites, Marco, Recta, Seguimiento, Trayectoria, trasladar
+from ..cinematica.trayectoria import Limites, Marco, Seguimiento, Trayectoria, trasladar
+from .acumulacion import Acumulacion
 from .rastreo import Pista, Rastreo
 
 ESPERA_TOMA = 0.06       # s sobre la caja con vacío antes de subir (hace vacío)
-RETROCESO = 0.0015       # m que se aparta la caja de la cola de la de adelante antes de subir
-T_RETROCESO = 0.04       # s que tarda en apartarse
-MARGEN_LLEGADA = 0.10    # s entre que la caja de la cola sube y llega a su lugar la que viene atrás
 ESPERA_SUELTA = 0.04     # s sobre la caja sin vacío antes de subir (se rompe el vacío)
 Z_ESPERA = 0.90          # m: donde espera el TCP cuando no tiene nada que hacer
 MARGEN_ZONA = 0.03       # m hacia adentro del borde de la zona
-MARGEN_COLA = 0.05       # s: la caja en movimiento tiene que estar arriba esto antes de llegar a la cola
-BORDE_COLA = 0.15        # m: si la cola llega a esto del borde de la zona, se descarga al pulmón
+MARGEN_CAMBIO = 0.05     # s: la caja tiene que estar arriba esto antes de que su zona arranque o frene
+HORIZONTE = 2.5          # s de previsión de las zonas de C1
 VENTAJA_PULMON = 0.15    # s que se le descuentan a una toma del pulmón al elegir
-VENTAJA_COLA = 0.30      # s que se le descuentan a una toma de la cola: solo sale de atrás para adelante
 CASTIGO_REPETIDO = 0.3   # s que se le suman por cada caja del mismo formato que ya hay en el pulmón
 PASO_ESPERA = 0.02       # s entre dos miradas cuando espera
 
@@ -90,7 +89,8 @@ class _Origen:
     giro: float                  # giro de la caja en el mundo (= giro de la ventosa al tomarla)
     pista: Pista | None = None
     lugar: int = -1
-    en_cola: bool = False
+    quieta: bool = False         # quieta en una zona de C1 (si no, en marcha)
+    hasta: float = math.inf      # hasta cuándo sigue en marcha o quieta, según la previsión
 
 
 @dataclass
@@ -100,7 +100,6 @@ class _Plan:
     lugar: int
     toma: object
     seguir: Seguimiento
-    aparta: Recta | None
     llevar: object
     espera: float                # s que espera quieto antes de salir
 
@@ -115,8 +114,8 @@ def _envolver_medio(a: float) -> float:
 
 
 class Planificador:
-    def __init__(self, celda: Celda, lim: Limites = Limites()):
-        self.celda, self.lim = celda, lim
+    def __init__(self, celda: Celda, acum: Acumulacion, lim: Limites = Limites()):
+        self.celda, self.acum, self.lim = celda, acum, lim
         self.formatos_kit = sorted(celda.kit)
         self.tray = Trayectoria(celda.reposo)
         self.libre = 0.0                                     # desde cuándo puede planear
@@ -132,17 +131,20 @@ class Planificador:
         d_lat = float(np.dot(c.centro - c.c1.desde, lat))
         r = c.radio - MARGEN_ZONA
         self.s_entrada = c.c1.avance(c.centro) - math.sqrt(max(r * r - d_lat * d_lat, 0.0))
+        # zonas al alcance: una caja que se detiene al final de la zona queda dentro de la del delta
+        largo_max = max(c.largos.values())
+        self.zonas_alcance = [k for k, p in enumerate(acum.pos) if p - largo_max / 2 >= self.s_entrada]
         self.ocioso = 0.0
         self.registro: list[dict] = []
-        self.contadores = {"kits": 0, "tomas": 0, "tomas_fallidas": 0, "de_cola": 0, "en_movimiento": 0,
-                           "del_pulmon": 0, "al_pulmon": 0, "pulmon_max": 0, "cola_mas_alla_del_borde": 0}
+        self.contadores = {"kits": 0, "tomas": 0, "tomas_fallidas": 0, "quietas": 0, "en_movimiento": 0,
+                           "del_pulmon": 0, "al_pulmon": 0, "pulmon_max": 0, "alcance_lleno": 0}
 
     # --- scan --------------------------------------------------------------------------------
 
     def __call__(self, t: float, rastreo: Rastreo, vacio: bool, c2_lista: bool) -> OrdenDelta:
         while self.pendientes and self.pendientes[0][0] <= t + 1e-12:
             _, tipo, plan = self.pendientes.pop(0)
-            self._cumplir(tipo, plan, rastreo, vacio)
+            self._cumplir(t, tipo, plan, rastreo, vacio)
         kit_completo = False
         if self.aviso and c2_lista and self.tray.estado(t)[0][2] >= self.z_libre:
             kit_completo, self.aviso = True, False
@@ -161,7 +163,7 @@ class Planificador:
             vac = on
         return OrdenDelta(p, v, psi, w, vac, kit_completo)
 
-    def _cumplir(self, tipo: str, plan: _Plan, rastreo: Rastreo, vacio: bool) -> None:
+    def _cumplir(self, t: float, tipo: str, plan: _Plan, rastreo: Rastreo, vacio: bool) -> None:
         o = plan.origen
         if tipo == "toma":
             if not vacio:
@@ -170,6 +172,9 @@ class Planificador:
                 return
             self.contadores["tomas"] += 1
             if o.pista is not None and o.pista in rastreo.pistas:
+                # la caja sale de su zona de C1: el PLC de las zonas lo tiene que saber
+                s = self.celda.c1.avance(o.pista.p)
+                self.acum.retirar(t, s - o.pista.largo / 2, s + o.pista.largo / 2, en_marcha=not o.quieta)
                 rastreo.quitar(o.pista)
             if o.tipo == "pulmon":
                 self.pulmon[o.lugar] = None
@@ -192,10 +197,15 @@ class Planificador:
             # con el kit completo, sube antes que nada: C2 no indexa con la ventosa sobre el kit
             self._subir(t, pos, psi)
             return
-        cola, tope_cola = self._cola_prevista(rastreo)
-        self._en_c1 = [pi for pi in rastreo.pistas if 0.0 <= c.c1.avance(pi.p) <= c.tope]
-        if tope_cola < self.s_entrada:
-            self.contadores["cola_mas_alla_del_borde"] += 1
+        cajas = []
+        for pi in rastreo.pistas:
+            s = c.c1.avance(pi.p)
+            if -pi.largo / 2 <= s <= c.tope:
+                cajas.append((pi.id, s - pi.largo / 2, s + pi.largo / 2))
+        self._prevision = self.acum.prever(t, cajas, HORIZONTE)
+        lleno = all(self.acum.e.cuenta[k] > 0 for k in self.zonas_alcance)
+        if lleno:
+            self.contadores["alcance_lleno"] += 1
         faltan = [] if self.aviso else [f for f in self.formatos_kit if f not in self.en_kit]
         origenes = self._origenes(t, rastreo)
 
@@ -203,19 +213,19 @@ class Planificador:
         for o in origenes:
             if o.formato not in faltan:
                 continue
-            plan = self._armar(t, pos, psi, o, "bandeja", -1, cola)
+            plan = self._armar(t, pos, psi, o, "bandeja", -1)
             if plan is None:
                 continue
-            pts = plan.fin - (VENTAJA_PULMON if o.tipo == "pulmon" else VENTAJA_COLA if o.en_cola else 0.0)
+            pts = plan.fin - (VENTAJA_PULMON if o.tipo == "pulmon" else 0.0)
             if pts < puntos:
                 mejor, puntos = plan, pts
         libres = [k for k, f in enumerate(self.pulmon) if f is None]
-        if mejor is None and libres and tope_cola < self.s_entrada + BORDE_COLA:
+        if mejor is None and libres and lleno:
             for o in origenes:
                 if o.tipo != "c1":
                     continue
                 lugar = min(libres, key=lambda k: float(np.linalg.norm(c.lugares_pulmon[k] - o.marco.en(t))))
-                plan = self._armar(t, pos, psi, o, "pulmon", lugar, cola)
+                plan = self._armar(t, pos, psi, o, "pulmon", lugar)
                 if plan is None:
                     continue
                 pts = plan.fin + CASTIGO_REPETIDO * sum(f == o.formato for f in self.pulmon)
@@ -252,47 +262,21 @@ class Planificador:
             s = c.c1.avance(pi.p)
             if not (0.0 <= s <= c.tope):
                 continue
-            if pi.quieta and not rastreo.medida_en_cola(pi):
+            modo, hasta = self._prevision.get(pi.id, ("rampa", t))
+            if modo == "rampa" or (modo == "quieta") != pi.quieta:
+                continue                         # cambiando de velocidad, o el rastreo no está de acuerdo
+            if modo == "quieta" and not rastreo.medida_en_cola(pi):
                 continue                         # quieta, pero la cámara 3 todavía no la midió
-            en_cola = rastreo.medida_en_cola(pi)
-            if en_cola and not self._ultima_de_la_cola(pi, rastreo):
-                continue                         # en medio de la cola: la empujan las de atrás
-            marco = Marco(pi.p.copy(), np.zeros(2) if en_cola else v.copy(), t)
+            quieta = modo == "quieta"
+            marco = Marco(pi.p.copy(), np.zeros(2) if quieta else v.copy(), t)
             out.append(_Origen("c1", pi.formato, marco, c.z_cinta + c.altos[pi.formato],
-                               c.c1.angulo + pi.giro, pista=pi, en_cola=en_cola))
+                               c.c1.angulo + pi.giro, pista=pi, quieta=quieta, hasta=hasta))
         return out
-
-    def _ultima_de_la_cola(self, pi, rastreo: Rastreo) -> bool:
-        """Si ninguna caja quieta está pegada atrás: la de la cola que se puede tomar sin
-        arrastrar a otra al subir (la de adelante la suelta el retroceso)."""
-        c = self.celda
-        s = c.c1.avance(pi.p)
-        for otra in rastreo.pistas:
-            if otra is pi or not otra.quieta:
-                continue
-            so = c.c1.avance(otra.p)
-            if so < s and s - pi.largo / 2 - (so + otra.largo / 2) < 0.005:
-                return False
-        return True
-
-    def _cola_prevista(self, rastreo: Rastreo) -> tuple[dict[int, float], float]:
-        """Dónde se va a detener cada caja de C1 (avance de su centro) si nadie la toma, y
-        hasta dónde llega la cola así formada."""
-        c = self.celda
-        sobre = sorted((pi for pi in rastreo.pistas if 0.0 <= c.c1.avance(pi.p) <= c.tope),
-                       key=lambda pi: -c.c1.avance(pi.p))
-        limite, parada = c.tope, {}
-        for pi in sobre:
-            s = c.c1.avance(pi.p) if pi.quieta else limite - pi.largo / 2
-            parada[pi.id] = s
-            limite = s - pi.largo / 2
-        return parada, limite
 
     def _en_zona(self, p) -> bool:
         return float(np.linalg.norm(np.asarray(p) - self.celda.centro)) <= self.celda.radio - MARGEN_ZONA
 
-    def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int,
-               cola: dict[int, float]) -> _Plan | None:
+    def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int) -> _Plan | None:
         c, lim = self.celda, self.lim
         desde = Marco.quieto(float(pos[0]), float(pos[1]))
         z0 = float(pos[2])
@@ -313,55 +297,27 @@ class Planificador:
         for _ in range(4):
             toma = trasladar(t0, desde, z0, psi, o.marco, o.z, o.giro, lim, despegue=(sube, lim.despegue))
             seguir = Seguimiento(toma.t1, toma.t1 + ESPERA_TOMA, o.marco, o.z, o.giro)
-            aparta, sale, t_sale = None, o.marco, seguir.t1
-            if o.en_cola:
-                # se aparta de la de adelante antes de subir: si no, el roce la levanta
-                p0 = o.marco.en(seguir.t1)
-                p1 = p0 - RETROCESO * np.asarray(c.c1.direccion, dtype=float)
-                aparta = Recta(seguir.t1, seguir.t1 + T_RETROCESO, tuple(p0), tuple(p1), o.z, o.giro)
-                sale, t_sale = Marco.quieto(float(p1[0]), float(p1[1])), aparta.t1
-            llevar = trasladar(t_sale, sale, o.z, o.giro, hacia_m, z1, psi1, lim)
+            llevar = trasladar(seguir.t1, o.marco, o.z, o.giro, hacia_m, z1, psi1, lim)
             if llevar.t1 >= llegar - 1e-9:
                 break
             t0 += llegar - llevar.t1
         else:
             return None
-        if o.tipo == "c1" and not o.en_cola:
-            # en movimiento: dentro de la zona hasta que deja de seguirla, y arriba antes de la cola
-            if not (self._en_zona(o.marco.en(toma.t1)) and self._en_zona(o.marco.en(llevar.t_h0))):
-                return None
-            s_ahora = c.c1.avance(o.pista.p)
-            llega_cola = t + (cola.get(o.pista.id, c.tope) - s_ahora) / c.v_c1
-            if llevar.t_h0 > llega_cola - MARGEN_COLA:
-                return None
-        elif not self._en_zona(o.marco.en(toma.t1)):
+        if not self._en_zona(o.marco.en(toma.t1)):
             return None
-        elif o.en_cola and not self._libre_atras(t, o, llevar, cola):
-            return None
-        return _Plan(o, destino, lugar, toma, seguir, aparta, llevar, t0 - t)
-
-    def _libre_atras(self, t: float, o: _Origen, llevar, cola: dict[int, float]) -> bool:
-        """Que la caja que viene por C1 no llegue a la que se toma de la cola antes de que suba."""
-        c = self.celda
-        s = c.c1.avance(o.pista.p) - RETROCESO
-        t_arriba = llevar.t_h0                   # ya subió el despegue
-        for pi in self._en_c1:
-            if pi is o.pista or pi.quieta:
-                continue
-            so = c.c1.avance(pi.p)
-            if so < s:
-                llega = t + (s - o.pista.largo / 2 - (so + pi.largo / 2)) / c.v_c1
-                if llega < t_arriba + MARGEN_LLEGADA:
-                    return False
-        return True
+        if o.tipo == "c1":
+            # la caja sigue en marcha (o quieta) hasta que el delta la levanta, con margen
+            if llevar.t_h0 > o.hasta - MARGEN_CAMBIO:
+                return None
+            if not o.quieta and not self._en_zona(o.marco.en(llevar.t_h0)):
+                return None                      # en marcha: dentro de la zona hasta que deja de seguirla
+        return _Plan(o, destino, lugar, toma, seguir, llevar, t0 - t)
 
     def _ejecutar(self, plan: _Plan) -> None:
         o = plan.origen
         self.ocioso += plan.espera
         self.tray.agregar(plan.toma)
         self.tray.agregar(plan.seguir)
-        if plan.aparta is not None:
-            self.tray.agregar(plan.aparta)
         self.tray.agregar(plan.llevar)
         self.vacio_eventos += [(plan.toma.t1, True), (plan.llevar.t1, False)]
         self.pendientes += [(plan.seguir.t1 - 0.0015, "toma", plan), (plan.llevar.t1, "suelta", plan)]
@@ -369,14 +325,14 @@ class Planificador:
         self.libre = plan.fin
         if o.tipo == "pulmon":
             self.contadores["del_pulmon"] += 1
-        elif o.en_cola:
-            self.contadores["de_cola"] += 1
+        elif o.quieta:
+            self.contadores["quietas"] += 1
         else:
             self.contadores["en_movimiento"] += 1
         if plan.destino == "pulmon":
             self.contadores["al_pulmon"] += 1
         self.registro.append({
-            "t": plan.toma.t0 - plan.espera, "origen": o.tipo, "en_cola": o.en_cola, "formato": o.formato,
+            "t": plan.toma.t0 - plan.espera, "origen": o.tipo, "quieta": o.quieta, "formato": o.formato,
             "pista": o.pista.id if o.pista is not None else None,
             "caja_id": o.pista.caja_id if o.pista is not None else None,
             "destino": plan.destino, "lugar": plan.lugar, "t_toma": plan.toma.t1, "t_suelta": plan.llevar.t1,

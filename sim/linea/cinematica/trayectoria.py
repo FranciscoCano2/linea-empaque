@@ -138,32 +138,6 @@ class Seguimiento:
 
 
 @dataclass(frozen=True)
-class Recta:
-    """Un desplazamiento corto en el plano, a altura fija y con el giro quieto: de `p0` a `p1`
-    con un perfil quíntico (parte y llega quieto)."""
-
-    t0: float
-    t1: float
-    p0: tuple[float, float]
-    p1: tuple[float, float]
-    z: float
-    psi: float
-
-    def muestras(self, t):
-        t = np.atleast_1d(np.asarray(t, dtype=float))
-        T = self.t1 - self.t0
-        u = np.clip((t - self.t0) / T, 0.0, 1.0)
-        s = u ** 3 * (10 - 15 * u + 6 * u ** 2)
-        ds = 30 * u ** 2 * (1 - u) ** 2 / T
-        dds = 60 * u * (1 - u) * (1 - 2 * u) / T ** 2
-        d = np.asarray(self.p1, dtype=float) - np.asarray(self.p0, dtype=float)
-        p = np.column_stack([np.asarray(self.p0) + np.outer(s, d), np.full(len(t), self.z)])
-        v = np.column_stack([np.outer(ds, d), np.zeros(len(t))])
-        a = np.column_stack([np.outer(dds, d), np.zeros(len(t))])
-        return p, v, a, np.full(len(t), self.psi)
-
-
-@dataclass(frozen=True)
 class Traslado:
     t0: float
     t1: float

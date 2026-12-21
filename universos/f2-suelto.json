@@ -21,7 +21,8 @@
       "velocidad_m_s": 0.5
     },
     "c1": {
-      "velocidad_m_s": 0.25
+      "velocidad_m_s": 0.25,
+      "acumulacion": true
     },
     "c2": {
       "indexado": {

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from ..plc.acumulacion import Acumulacion
 from ..plc.compuerta import Compuerta
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from ..plc.planificador import Z_ESPERA, Celda, Planificador
@@ -95,6 +96,8 @@ class ResultadoLinea:
     # formato, id y error respecto de su lugar (m, en el marco de la bandeja) y de giro (rad)
     kits: list[dict] = field(default_factory=list)
     planificador: Planificador | None = None
+    # PLC de las zonas de C1, con las órdenes a cada motor (si C1 acumula sin presión)
+    acumulacion: Acumulacion | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -253,7 +256,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cajas = secuencia_linea(u.generador, u.formatos, v_entrada, u.duracion)
     lateral = np.array([-entrada.direccion[1], entrada.direccion[0]])
 
-    c1 = disp.cintas["c1"]
+    c1 = disp.recta("c1")            # C1 entera, aunque esté partida en zonas
     x0, x1, y0, y1, _, _ = disp.tolva
 
     activas: list[Activa] = []
@@ -328,15 +331,23 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho, tramo_bal.largo)
     disparos: list[float] = []
 
-    # rastreo: la línea de tramos desde la entrada hasta C1, un encoder por tramo
+    # rastreo: la línea de tramos desde la entrada hasta el final de C1, un encoder por tramo
+    # (cada zona de C1 tiene el suyo)
     linea_tramos = [entrada]
-    while linea_tramos[-1].nombre != "c1":
+    while not np.allclose(linea_tramos[-1].hasta, c1.hasta):
         sig = [tr for tr in disp.cintas.values() if np.allclose(tr.desde, linea_tramos[-1].hasta)]
         if len(sig) != 1:
             raise ValueError(f"la línea no sigue después de {linea_tramos[-1].nombre!r}")
         linea_tramos.append(sig[0])
+    # C1 acumulando sin presión: el PLC de las zonas manda sus motores y la compuerta le pide permiso
+    acu = disp.acumuladoras.get("c1")
+    acum = None
+    if acu is not None and u.cintas[acu.zonas[0]].acumula:
+        if "s3" not in disp.sensores or puerta is None:
+            raise ValueError("para acumular en C1 hacen falta el sensor s3 a la entrada de C1 y la compuerta")
+        acum = Acumulacion(c1.largo / len(acu.zonas), acu.pos_sensores, u.cintas[acu.zonas[0]].velocidad, acu.rampa)
     rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
-                      resolucion=disp.resolucion_encoder)
+                      resolucion=disp.resolucion_encoder, recta=c1, acumula=acu.zonas if acum is not None else ())
     encoders = {tr.nombre: 0.0 for tr in linea_tramos}
     ruido_pos, ruido_giro = disp.ruido_camaras
     camara2 = Haz("camara2", c1, disp.camara2, mod.z_cinta, b_emp) if disp.camara2 is not None else None
@@ -385,8 +396,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         nombre_c2 = ind_c2["tramo"].nombre
         if not perfiles[nombre_c2].ix.a_demanda:
             raise ValueError(f"{nombre_c2} tiene que indexar a demanda")
+        if acum is None:
+            raise ValueError("el delta al final de C1 necesita que C1 acumule sin presión")
         if mando_delta is None:
-            planificador = Planificador(_celda(u, disp, ind_c2, perfiles[nombre_c2]))
+            planificador = Planificador(_celda(u, disp, ind_c2, perfiles[nombre_c2]), acum)
             mando_delta = planificador
     if dl is not None and mando_delta is not None:
         mocap_delta = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"delta_{n}")]
@@ -562,7 +575,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
         rastreo.scan(encoders, t)
         if disp.camara3 is not None and k % cada_camara3 == 0:
-            rastreo.medir_cola(t, vistas_camara3(), DISTANCIA_RECAPTURA)
+            rastreo.medir_cola(t, vistas_camara3(), DISTANCIA_RECAPTURA, disp.camara3)
         if fmt_cam is not None:
             # la cámara informa la pose de la caja que cortó el haz, con ruido
             b_cam = m.geom_bodyid[g_cam]
@@ -575,6 +588,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             camara2.flanco_previo = g2 >= 0
         for h in haces.values():
             h.leer(m, d)
+        if acum is not None:
+            acum.scan(t, haces["s3"].estado, [haces[n].estado for n in acu.sensores])
         n_ev = len(plc.eventos)
         if plc.scan(t, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * t):
             if t - disparo >= ciclo_emp:
@@ -592,10 +607,14 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
             elif ev["tipo"] in ("empujador", "sin_confirmar"):
                 rastreo.empuje(ev["tipo"] == "empujador")
+                if acum is not None and ev["tipo"] == "empujador":
+                    acum.empujada()
         x_emp, v_e = _perfil_empujador(t - disparo, emp)
         d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
         if puerta is not None:
-            puerta.scan(t, haces["sa"].estado, haces["s0"].estado)
+            if puerta.scan(t, haces["sa"].estado, haces["s0"].estado,
+                           permiso=acum.permiso() if acum is not None else True) and acum is not None:
+                acum.liberada()
             d.qpos[q_cp], d.qvel[v_cp] = puerta.carrera(t, cp.carrera)
 
         # 4. muestreo
@@ -610,6 +629,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         # 5. física
         for nombre_c, perfil in perfiles.items():
             por_nombre[nombre_c].velocidad = perfil.velocidad(t + 0.5 * u.paso)
+        if acum is not None:
+            for nz, v in zip(acu.zonas, acum.avanzar(u.paso)):
+                por_nombre[nz].velocidad = v
         cintas.aplicar(d)
         for tr in linea_tramos:
             encoders[tr.nombre] += por_nombre[tr.nombre].velocidad * u.paso
@@ -636,6 +658,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         cont["pegada_al_final"] = int(ventosa.vacio)
     if planificador is not None:
         cont.update({f"delta_{k_}": v_ for k_, v_ in planificador.contadores.items()})
+    if acum is not None:
+        cont.update({f"zonas_{k_}": v_ for k_, v_ in acum.contadores.items()})
     if puerta is not None:
         cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
                     compuerta_cierres=puerta.cierres)
@@ -648,7 +672,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta, rastreo, eventos_delta, inicios, kits, planificador)
+                          puerta, rastreo, eventos_delta, inicios, kits, planificador, acum)
 
 
 def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
@@ -668,12 +692,14 @@ def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
 
 
 def _celda(u: UniversoLinea, disp, ind: dict, perfil: PerfilIndexado) -> Celda:
-    c1, c2 = disp.cintas["c1"], ind["tramo"]
+    c1, c2 = disp.recta("c1"), ind["tramo"]
+    acu = disp.acumuladoras.get("c1")
+    v_c1 = u.cintas[acu.zonas[0] if acu is not None else "c1"].velocidad
     zd = disp.zonas["delta"]
     centro_bandeja = c2.desde + c2.direccion * (ind["s0"] + ind["puesto_delta"] * ind["paso"])
     kit = {f: centro_bandeja + c2.direccion * s for f, s in _lugares_kit(u, ind["sop"]).items()}
     return Celda(
-        c1=c1, v_c1=u.cintas["c1"].velocidad, tope=c1.largo, centro=zd.centro, radio=zd.radio,
+        c1=c1, v_c1=v_c1, tope=c1.largo, centro=zd.centro, radio=zd.radio,
         z_cinta=disp.z_cinta, altos={f: 2 * fm.medias[2] for f, fm in u.formatos.items()},
         largos={f: 2 * fm.medias[0] for f, fm in u.formatos.items()},
         lugares_pulmon=disp.pulmon.lugares, kit=kit, giro_bandeja=c2.angulo,

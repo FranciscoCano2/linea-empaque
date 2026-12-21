@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
@@ -117,6 +117,18 @@ class Pulmon:
 
 
 @dataclass(frozen=True)
+class Acumuladora:
+    """Cinta de acumulación sin presión: una recta partida en zonas iguales, cada una con su
+    motor (un tramo de cinta propio) y un sensor de haz cerca de su final."""
+
+    recta: Tramo                         # la cinta entera, de la primera zona a la última
+    zonas: tuple[str, ...]               # nombres de los tramos, en el sentido de avance
+    sensores: tuple[str, ...]            # nombre del sensor de cada zona
+    pos_sensores: tuple[float, ...]      # m, avance de cada sensor en la recta
+    rampa: float                         # m/s², aceleración de los motores al arrancar y al parar
+
+
+@dataclass(frozen=True)
 class Zona:
     nombre: str
     centro: np.ndarray
@@ -152,6 +164,12 @@ class Disposicion:
     ruido_camaras: tuple[float, float] = (0.0, 0.0)
     resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
     portico_delta: tuple[float, float, float, float, float] | None = None   # x0, x1, y0, y1, alto
+    acumuladoras: dict[str, Acumuladora] = field(default_factory=dict)
+
+    def recta(self, nombre: str) -> Tramo:
+        """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
+        a = self.acumuladoras.get(nombre)
+        return a.recta if a is not None else self.cintas[nombre]
 
 
 def _cargar_delta(c: dict, zona_radio: float) -> Delta:
@@ -183,10 +201,30 @@ def _mm(v) -> np.ndarray:
 
 def cargar(ruta: str | Path) -> Disposicion:
     cfg = json.loads(Path(ruta).read_text(encoding="utf-8"))
-    cintas = {
-        n: Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000)
-        for n, c in cfg["cintas"].items()
-    }
+    cintas: dict[str, Tramo] = {}
+    sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()}
+    acumuladoras = {}
+    for n, c in cfg["cintas"].items():
+        recta = Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000)
+        if "zonas" not in c:
+            cintas[n] = recta
+            continue
+        # acumuladora: la recta se parte en zonas iguales, cada una un tramo con su motor
+        z = c["zonas"]
+        k_z = int(z["cantidad"])
+        largo = recta.largo / k_z
+        antes = z["sensor_antes_del_fin_mm"] / 1000
+        nombres, ns, pos = [], [], []
+        for k in range(k_z):
+            nz = f"{n}_z{k + 1:02d}"
+            cintas[nz] = Tramo(nz, recta.desde + recta.direccion * largo * k,
+                               recta.desde + recta.direccion * largo * (k + 1), recta.ancho)
+            s_k = largo * (k + 1) - antes
+            sensores[f"s_{nz}"] = Sensor(f"s_{nz}", nz, recta.desde + recta.direccion * s_k)
+            nombres.append(nz)
+            ns.append(f"s_{nz}")
+            pos.append(s_k)
+        acumuladoras[n] = Acumuladora(recta, tuple(nombres), tuple(ns), tuple(pos), float(z["rampa_m_s2"]))
     e = cfg["empujador"]
     hacia = np.asarray(e["empuja_hacia"], dtype=float)
     t = cfg["tolva_rechazo"]
@@ -206,7 +244,8 @@ def cargar(ruta: str | Path) -> Disposicion:
         ruido_camaras=(cfg.get("camaras_ruido", {}).get("posicion_mm", 0.0) / 1000,
                        math.radians(cfg.get("camaras_ruido", {}).get("giro_deg", 0.0))),
         resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,
-        sensores={n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()},
+        sensores=sensores,
+        acumuladoras=acumuladoras,
         empujador=Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
                             e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
                             hacia / np.linalg.norm(hacia)),
@@ -246,14 +285,19 @@ def verificar(disp: Disposicion) -> None:
     if disp.compuerta is not None and not {"sa", "s0"} <= set(disp.sensores):
         raise ValueError(f"disposición {disp.nombre}: la compuerta necesita los sensores sa (antes) y s0 (después)")
     otras = [disp.compuerta.cinta] if disp.compuerta is not None else []
-    for n in [disp.balanza, disp.empujador.cinta, *disp.topes, *disp.guias, *otras,
-              *(s.cinta for s in disp.sensores.values())]:
+    for n in [disp.balanza, disp.empujador.cinta, *otras, *(s.cinta for s in disp.sensores.values())]:
         if n not in disp.cintas:
             raise ValueError(f"disposición {disp.nombre}: no hay una cinta {n!r}")
+    for n in [*disp.topes, *disp.guias]:
+        if n not in disp.cintas and n not in disp.acumuladoras:
+            raise ValueError(f"disposición {disp.nombre}: no hay una cinta {n!r}")
+    for a in disp.acumuladoras.values():
+        if min(np.diff([0.0, *a.pos_sensores])) <= 0 or a.rampa <= 0:
+            raise ValueError(f"disposición {disp.nombre}: zonas mal definidas en {a.recta.nombre!r}")
     for z in disp.zonas.values():
-        if z.alimenta not in disp.cintas:
+        if z.alimenta not in disp.cintas and z.alimenta not in disp.acumuladoras:
             raise ValueError(f"zona {z.nombre}: no hay una cinta {z.alimenta!r}")
-        fin = disp.cintas[z.alimenta].hasta
+        fin = disp.recta(z.alimenta).hasta
         dist = float(np.linalg.norm(fin - z.centro))
         if dist > z.radio:
             raise ValueError(
@@ -341,15 +385,24 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
             caja_fija(f"pata_{t.nombre}_{k}", [*pie, (zc - esp - 0.04) / 2],
                       [0.02, t.ancho / 2 - 0.01, (zc - esp - 0.04) / 2], t.angulo, choca=False)
 
+    # una acumuladora tiene tramos cortos: patas a lo largo de la recta entera
+    for n, a in disp.acumuladoras.items():
+        t = a.recta
+        k_p = max(2, int(t.largo // 0.6) + 1)
+        for k, s in enumerate(np.linspace(0.04, t.largo - 0.04, k_p)):
+            pie = t.desde + t.direccion * s
+            caja_fija(f"pata_{n}_{k}", [*pie, (zc - esp - 0.04) / 2],
+                      [0.02, t.ancho / 2 - 0.01, (zc - esp - 0.04) / 2], t.angulo, choca=False)
+
     for n, alto in disp.topes.items():
-        t = disp.cintas[n]
+        t = disp.recta(n)
         fin = t.hasta + t.direccion * 0.006
         caja_fija(f"tope_{n}", [*fin, zc + alto / 2 - 0.002], [0.006, t.ancho / 2 + 0.01, alto / 2], t.angulo,
                   rgba=VERDE_ESTACION)
 
     # guías laterales: contienen la cola contra el tope, que si no se abre hacia los costados
     for n, (sep, alto_g) in disp.guias.items():
-        t = disp.cintas[n]
+        t = disp.recta(n)
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         centro = (t.desde + t.hasta) / 2
         for k, lado in enumerate((1, -1)):
@@ -383,7 +436,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     camaras = [("camara1", disp.camara1, disp.cintas["c1_entrada"] if "c1_entrada" in disp.cintas
                 else next(iter(disp.cintas.values())))]
     if disp.camara2 is not None:
-        camaras.append(("camara2", disp.camara2, disp.cintas["c1"]))
+        camaras.append(("camara2", disp.camara2, disp.recta("c1")))
     for nombre, pos, t in camaras:
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         for k, lado in enumerate((1, -1)):

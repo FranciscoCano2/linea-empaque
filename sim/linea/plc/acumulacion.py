@@ -1,0 +1,244 @@
+"""Acumulación sin presión en C1.
+
+C1 está partida en zonas iguales, cada una con su motor y un sensor de haz cerca de su final
+(ver `Acumuladora` en la disposición). El PLC lleva la cuenta de cajas de cada zona:
+  - una caja entra a la zona 0 cuando su borde trasero libera s3, al final de la salida;
+  - pasa de la zona k a la k+1 cuando su borde trasero libera el sensor de la zona k;
+  - sale de la zona donde está cuando el delta la toma: el planificador avisa (`retirar`).
+    Al subir, la caja libera el sensor que tapaba; ese flanco no es un pase y se ignora.
+
+Regla de cada motor: la zona k anda si su sensor está libre o si la zona k+1 está vacía. La
+última anda solo con su sensor libre. Una caja que llega al final de su zona con la de adelante
+ocupada se detiene ahí, a unos 17 mm del final (el sensor está 30 mm antes y el motor frena en
+la rampa), así que las cajas quietas quedan separadas por lo menos ~25 mm y el delta puede
+tomar cualquiera sin arrastrar a la vecina. La zona que queda vacía por una toma recién cuenta
+como vacía `DESPEJE` segundos después, cuando la caja ya subió por encima de las que llegan.
+
+Los motores arrancan y frenan con rampa. La caja sigue a la cinta mientras la rampa no pase de
+mu·g.
+
+La compuerta pide permiso antes de abrir. Hay lugar si:
+  - entre las cajas que hay en C1, las que ya liberó y todavía no entraron y la que va a liberar,
+    quedan por lo menos `RESERVA` zonas vacías. Las cajas se juntan adelante, así que las zonas
+    vacías quedan atrás, en la entrada;
+  - ninguna de las `ENTRADA` primeras zonas tiene una caja parada: la que llega no la alcanza.
+
+`prever` corre la misma lógica hacia adelante, en una dimensión, con las posiciones del
+rastreo: el planificador la usa para saber hasta cuándo una caja sigue a velocidad constante
+(o quieta). Lo que pasa atrás de una caja no cambia su movimiento, así que la previsión no
+necesita las cajas que todavía no llegaron a C1.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+DESPEJE = 0.15           # s desde el aviso de toma hasta que la zona cuenta como vacía
+VENTANA_FLANCO = 0.2     # s en que se espera el flanco de un sensor que tapaba la caja tomada
+MARGEN_SENSOR = 0.003    # m: dentro de esto de un sensor, manda lo que lee el sensor
+ADELANTO_TOMA = 0.06     # s que una caja tomada en marcha puede seguir avanzando antes de subir
+RESERVA = 3              # zonas que quedan vacías con todas las cajas liberadas adentro
+ENTRADA = 2              # primeras zonas que no pueden tener una caja parada para liberar otra
+PASO_PREVISION = 0.005   # s
+TOLERANCIA_V = 1e-6      # m/s
+
+
+@dataclass
+class _Estado:
+    """Lo que cambia scan a scan: se copia entero para prever."""
+
+    cuenta: list[int]
+    sensor: list[bool]
+    vel: list[float]
+    marcha: list[bool]
+    ignorar: list[float]                  # hasta cuándo se ignora el próximo flanco de bajada
+    bajas: list[tuple[float, int]] = field(default_factory=list)   # (cuándo, zona) por tomas
+
+    def copia(self) -> _Estado:
+        return _Estado(list(self.cuenta), list(self.sensor), list(self.vel), list(self.marcha),
+                       list(self.ignorar), list(self.bajas))
+
+
+class Acumulacion:
+    def __init__(self, largo_zona: float, pos_sensores: tuple[float, ...], v_marcha: float, rampa: float):
+        n = len(pos_sensores)
+        self.largo_zona = largo_zona
+        self.pos = tuple(pos_sensores)          # avance de cada sensor en la recta de C1
+        self.v_marcha, self.rampa = v_marcha, rampa
+        self.e = _Estado([0] * n, [False] * n, [v_marcha] * n, [True] * n, [-math.inf] * n)
+        self.entrada_previa = False
+        self.en_camino = 0                      # liberadas por la compuerta que no entraron a C1
+        # (t, zona, 1 si arranca o 0 si para) de cada orden a un motor: lo que graba el guion
+        self.movimientos: list[tuple[float, int, int]] = []
+        self.contadores = {"entradas": 0, "pases": 0, "tomas": 0, "flancos_ignorados": 0,
+                           "cuenta_negativa": 0, "salida_por_el_final": 0, "entrada_con_zona_ocupada": 0}
+
+    @property
+    def n(self) -> int:
+        return len(self.pos)
+
+    # --- E/S del PLC ---------------------------------------------------------------------------
+
+    def liberada(self) -> None:
+        """La compuerta liberó una caja (su frente cortó s0)."""
+        self.en_camino += 1
+
+    def empujada(self) -> None:
+        """El empujador sacó una rechazada: ya no llega a C1."""
+        self.en_camino -= 1
+
+    def permiso(self) -> bool:
+        e = self.e
+        if sum(e.cuenta) + self.en_camino + 1 + RESERVA > self.n:
+            return False
+        return not any(e.cuenta[k] > 0 and not e.marcha[k] for k in range(ENTRADA))
+
+    def scan(self, t: float, entrada: bool, sensores: list[bool]) -> None:
+        if self.entrada_previa and not entrada:
+            self.en_camino -= 1
+            self.contadores["entradas"] += 1
+            if self.e.cuenta[0] > 0:
+                self.contadores["entrada_con_zona_ocupada"] += 1
+            self.e.cuenta[0] += 1
+        self.entrada_previa = entrada
+        self._logica(t, self.e, sensores, self.contadores, self.movimientos)
+
+    def avanzar(self, dt: float) -> list[float]:
+        """Mueve los motores un paso con su rampa. Devuelve la velocidad media de cada zona en
+        el paso (la que arrastra las cajas y suma el encoder)."""
+        return self._avanzar(self.e, dt)
+
+    def retirar(self, t: float, atras: float, adelante: float, en_marcha: bool) -> int:
+        """El delta toma la caja que ocupa [atras, adelante] en la recta de C1 (según el
+        rastreo). Devuelve la zona de la que sale."""
+        e = self.e
+        zona = 0
+        for j, p in enumerate(self.pos):
+            if abs(atras - p) <= MARGEN_SENSOR:
+                # el borde trasero está sobre el sensor: si el sensor está libre, ya pasó
+                if not e.sensor[j]:
+                    zona = j + 1
+            elif p < atras:
+                zona = j + 1
+        zona = min(zona, self.n - 1)
+        hasta = adelante + MARGEN_SENSOR + (self.v_marcha * ADELANTO_TOMA if en_marcha else 0.0)
+        # sensores que la caja tapa, o puede llegar a tapar antes de subir: al subir los libera
+        for j, p in enumerate(self.pos):
+            if abs(p - atras) <= MARGEN_SENSOR:
+                tapa = e.sensor[j]
+            elif atras < p < adelante:
+                tapa = True
+            elif adelante <= p <= hasta:
+                tapa = e.sensor[j] or en_marcha
+            else:
+                tapa = False
+            if tapa:
+                e.ignorar[j] = t + VENTANA_FLANCO
+        e.bajas.append((t + DESPEJE, zona))
+        self.contadores["tomas"] += 1
+        return zona
+
+    # --- lógica, compartida con la previsión ---------------------------------------------------
+
+    def _logica(self, t: float, e: _Estado, sensores: list[bool], cont: dict | None,
+                movimientos: list | None) -> None:
+        n = self.n
+        quedan = []
+        for tb, k in e.bajas:
+            if tb <= t + 1e-12:
+                if e.cuenta[k] > 0:
+                    e.cuenta[k] -= 1
+                elif cont is not None:
+                    cont["cuenta_negativa"] += 1
+            else:
+                quedan.append((tb, k))
+        e.bajas = quedan
+        for k in range(n):
+            if e.sensor[k] and not sensores[k]:
+                if e.ignorar[k] >= t:
+                    e.ignorar[k] = -math.inf
+                    if cont is not None:
+                        cont["flancos_ignorados"] += 1
+                else:
+                    if e.cuenta[k] > 0:
+                        e.cuenta[k] -= 1
+                    elif cont is not None:
+                        cont["cuenta_negativa"] += 1
+                    if k + 1 < n:
+                        e.cuenta[k + 1] += 1
+                        if cont is not None:
+                            cont["pases"] += 1
+                    elif cont is not None:
+                        cont["salida_por_el_final"] += 1
+            elif e.ignorar[k] < t:
+                e.ignorar[k] = -math.inf
+            e.sensor[k] = sensores[k]
+        for k in range(n):
+            anda = not e.sensor[k] or (k + 1 < n and e.cuenta[k + 1] == 0)
+            if anda != e.marcha[k]:
+                e.marcha[k] = anda
+                if movimientos is not None:
+                    movimientos.append((t, k, int(anda)))
+
+    def _avanzar(self, e: _Estado, dt: float) -> list[float]:
+        dv = self.rampa * dt
+        medias = []
+        for k in range(self.n):
+            v0 = e.vel[k]
+            meta = self.v_marcha if e.marcha[k] else 0.0
+            v1 = min(v0 + dv, meta) if v0 < meta else max(v0 - dv, meta)
+            e.vel[k] = v1
+            medias.append(0.5 * (v0 + v1))
+        return medias
+
+    # --- previsión -----------------------------------------------------------------------------
+
+    def prever(self, t: float, cajas: list[tuple[object, float, float]], horizonte: float) -> dict:
+        """Para cada caja (clave, atrás, adelante) en la recta de C1: (modo, hasta cuándo).
+        modo: "marcha" (a la velocidad de C1), "quieta" o "rampa" (cambiando de velocidad);
+        hasta cuándo sigue en ese modo, en tiempo absoluto (inf si no cambia en el horizonte).
+        Supone que nadie saca cajas de C1 en el horizonte (salvo las tomas ya avisadas)."""
+        e = self.e.copia()
+        L = self.largo_zona
+        n = self.n
+        cajas = [[c, a, b] for c, a, b in cajas if a >= -1e-9 or (a + b) / 2 >= 0.0]
+
+        def zonas_bajo(a: float, b: float) -> range:
+            k0 = min(max(int(math.floor(a / L)), 0), n - 1)
+            k1 = min(max(int(math.floor((b - 1e-9) / L)), 0), n - 1)
+            return range(k0, k1 + 1)
+
+        def modo(a: float, b: float, vel: list[float]) -> str:
+            vs = [vel[k] for k in zonas_bajo(a, b)]
+            if all(abs(v - self.v_marcha) <= TOLERANCIA_V for v in vs):
+                return "marcha"
+            if all(abs(v) <= TOLERANCIA_V for v in vs):
+                return "quieta"
+            return "rampa"
+
+        out = {}
+        for c, a, b in cajas:
+            m = modo(a, b, e.vel)
+            out[c] = (m, t if m == "rampa" else math.inf)
+        abiertas = [x for x in cajas if out[x[0]][0] != "rampa"]
+        tau, dt = t, PASO_PREVISION
+        while abiertas and tau < t + horizonte:
+            medias = self._avanzar(e, dt)
+            for x in cajas:
+                k = min(max(int(math.floor((x[1] + x[2]) / 2 / L)), 0), n - 1)
+                x[1] += medias[k] * dt
+                x[2] += medias[k] * dt
+            tau += dt
+            sensores = [any(a <= p <= b for _, a, b in cajas) for p in self.pos]
+            self._logica(tau, e, sensores, None, None)
+            # el cambio se ve en el paso en que la velocidad de alguna zona bajo la caja deja
+            # de ser la de su modo: la rampa empezó en el paso anterior
+            sigue = []
+            for x in abiertas:
+                if modo(x[1], x[2], e.vel) != out[x[0]][0]:
+                    out[x[0]] = (out[x[0]][0], tau - dt)
+                else:
+                    sigue.append(x)
+            abiertas = sigue
+        return out

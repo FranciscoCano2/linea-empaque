@@ -130,6 +130,9 @@ class Indexado:
 class CintaU:
     velocidad: float                     # m/s (continua) o 0 si es indexada
     indexado: Indexado | None
+    # zona de una acumuladora con la lógica de acumulación sin presión; si no, la zona anda
+    # siempre, como una cinta común
+    acumula: bool = False
 
 
 @dataclass(frozen=True)
@@ -186,15 +189,29 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         med = f["medidas_mm"]
         formatos[n] = Formato(n, (med["avance"] / 2000, med["ancho"] / 2000, med["alto"] / 2000),
                               f["peso_g"] / 1000, f["sigma_g"] / 1000)
+    from .disposicion import cargar as cargar_disposicion
+    disp = cargar_disposicion(_ruta(cfg["disposicion"]))
     cintas = {}
     for n, c in cfg["cintas"].items():
         ix = c.get("indexado")
-        cintas[n] = CintaU(
+        cu = CintaU(
             float(c.get("velocidad_m_s", 0.0)),
             None if ix is None else Indexado(ix["paso_mm"] / 1000, float(ix["periodo_s"]), float(ix["velocidad_m_s"]),
                                              float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0)),
                                              bool(ix.get("a_demanda", False))),
+            bool(c.get("acumulacion", False)),
         )
+        acu = disp.acumuladoras.get(n)
+        if acu is None:
+            if cu.acumula:
+                raise ValueError(f"la cinta {n} no tiene zonas en la disposición: no puede acumular")
+            cintas[n] = cu
+            continue
+        if cu.indexado is not None:
+            raise ValueError(f"la cinta {n} tiene zonas: no puede ser indexada")
+        # una acumuladora es una cinta por zona, todas con la misma velocidad de marcha
+        for nz in acu.zonas:
+            cintas[nz] = cu
     mezcla = {k: float(v) for k, v in g["mezcla"].items()}
     if set(mezcla) - set(formatos):
         raise ValueError(f"la mezcla usa formatos que no están definidos: {set(mezcla) - set(formatos)}")
@@ -214,6 +231,8 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         raise ValueError(f"final_c1: estación desconocida {fc1['estacion']!r}")
     if fc1.get("estacion") == "delta" and not cintas["c2"].indexado.a_demanda:
         raise ValueError("con el delta al final de C1, C2 indexa a demanda (\"a_demanda\": true)")
+    if fc1.get("estacion") == "delta" and not cfg["cintas"]["c1"].get("acumulacion", False):
+        raise ValueError("con el delta al final de C1, C1 acumula sin presión (\"acumulacion\": true)")
     return UniversoLinea(
         nombre=cfg["nombre"],
         disposicion=_ruta(cfg["disposicion"]),

@@ -121,7 +121,7 @@ def cola(u, r, disp) -> dict:
     `ASENTADA` en ella cuando la primera lleva al menos `ASENTADA` contra el tope (fuera de
     eso, la cola avanza a propósito después de cada retiro). El temblor se mide fuera de los
     `GOLPE` s que siguen a cada llegada a la cola; lo de esos instantes se informa aparte."""
-    c1 = disp.cintas["c1"]
+    c1 = disp.recta("c1")
     z, x_tope = disp.z_cinta, c1.hasta[0]
     por_k: dict[int, list] = {}
     for p in r.piezas:
