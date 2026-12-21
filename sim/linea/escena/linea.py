@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from ..plc.compuerta import Compuerta
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from . import disposicion as disp_mod
 from .balanza import Balanza
@@ -78,6 +79,7 @@ class ResultadoLinea:
     errores_indexado: list[tuple[str, float]] = field(default_factory=list)
     eventos: list[dict] = field(default_factory=list)
     disparos: list[float] = field(default_factory=list)                 # s, cuándo salió el empujador
+    compuerta: Compuerta | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -263,6 +265,15 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     b_emp = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "empujador")
     q_emp = m.jnt_qposadr[m.body_jntadr[b_emp]]
     v_emp = m.jnt_dofadr[m.body_jntadr[b_emp]]
+    # compuerta al final de c1_entrada (si la disposición la tiene)
+    cp = disp.compuerta
+    puerta = None
+    if cp is not None:
+        j_cp = m.body_jntadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "compuerta")]
+        q_cp, v_cp = m.jnt_qposadr[j_cp], m.jnt_dofadr[j_cp]
+        s0_cara = float(np.linalg.norm(disp.sensores["s0"].pos - cp.cara))
+        puerta = Compuerta(u.periodo_compuerta, cp.t_mov,
+                           adelanto=cp.t_mov / 2 + s0_cara / u.cintas[cp.cinta].velocidad)
     camara = Haz("camara1", entrada, disp.camara1, mod.z_cinta, b_emp)
     haces = {n: Haz(n, disp.cintas[sn.cinta], sn.pos, mod.z_cinta, b_emp) for n, sn in disp.sensores.items()}
     celda = Balanza(m, disp.balanza)
@@ -419,6 +430,9 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
         x_emp, v_e = _perfil_empujador(t - disparo, emp)
         d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
+        if puerta is not None:
+            puerta.scan(t, haces["sa"].estado, haces["s0"].estado)
+            d.qpos[q_cp], d.qvel[v_cp] = puerta.carrera(t, cp.carrera)
 
         # 4. muestreo
         if k % cada == 0:
@@ -448,6 +462,9 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
+    if puerta is not None:
+        cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
+                    compuerta_cierres=puerta.cierres)
     # cruce entre la decisión del PLC y lo que pasó con cada caja
     pesajes = [ev for ev in plc.eventos if ev["tipo"] == "pesaje"]
     decision = {ev["id"]: ev["aceptada"] for ev in pesajes if "id" in ev}
@@ -455,7 +472,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["sin_pesar"] = sum(p.caja.id not in decision for p in piezas)
     cont["rechazadas_retiradas"] = sum(decision.get(p.caja.id) is False and p.destino == "retirada" for p in piezas)
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
-    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos)
+    return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
+                          puerta)
 
 
 def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> None:

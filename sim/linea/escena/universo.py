@@ -155,6 +155,7 @@ class UniversoLinea:
     ventana_pesaje: float                # s de promedio después del asentamiento
     cola_objetivo: int
     periodo_retiro: float
+    periodo_compuerta: float             # s mínimos entre dos cajas que libera la compuerta (0: abierta)
     retiro_rechazo: float                # s en el piso hasta que se recicla una caja perdida
     vaciar_tolva_con: int                # la tolva de rechazo se vacía entera al juntar tantas cajas
     soportes: dict[str, Soporte]
@@ -228,6 +229,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         ventana_pesaje=cfg["balanza"]["ventana_ms"] / 1000,
         cola_objetivo=int(fc1["cola_objetivo"]),
         periodo_retiro=float(fc1["periodo_retiro_s"]),
+        periodo_compuerta=float(cfg["compuerta"]["periodo_min_s"]),
         retiro_rechazo=float(cfg["retiro_perdidas_s"]),
         vaciar_tolva_con=int(cfg["vaciar_tolva_con"]),
         soportes=soportes,

@@ -2,7 +2,7 @@
 // cinta (encoder), la carrera de los mecanismos y los contadores en un instante. Usa los
 // mismos perfiles que sim/linea/escena/indexada.py y linea.py.
 
-import type { CintaGuion, Encabezado, Indexado, Mecanismo } from './guion';
+import type { CintaGuion, Encabezado, Indexado, Mecanismo, PerfilDosPosiciones } from './guion';
 
 /** Último índice i con v[i] <= t, o -1. */
 export function ultimoHasta(v: number[], t: number): number {
@@ -39,11 +39,14 @@ export function posicionCinta(c: CintaGuion, t: number): number {
   return k * c.indexado.paso_m + tramoIndexado(c.indexado, t - c.indexado.inicios_s[k]);
 }
 
-/** Carrera del mecanismo en `t`: sale con smoothstep, espera y vuelve igual. */
+/** Carrera del mecanismo en `t`, con el mismo perfil que la simulación. El empujador sale
+ * con smoothstep, espera y vuelve igual. */
 export function carreraEn(m: Mecanismo, t: number): number {
-  const k = ultimoHasta(m.disparos_s, t);
+  if (m.perfil.tipo === 'dos_posiciones') return dosPosiciones(m.perfil, m.movimientos ?? [], t);
+  const disparos = m.disparos_s ?? [];
+  const k = ultimoHasta(disparos, t);
   if (k < 0) return 0;
-  const tau = t - m.disparos_s[k];
+  const tau = t - disparos[k];
   const { carrera_m, t_salida_s: ts, t_espera_s: te } = m.perfil;
   let s: number;
   if (tau >= 2 * ts + te) return 0;
@@ -51,6 +54,27 @@ export function carreraEn(m: Mecanismo, t: number): number {
   else if (tau < ts + te) return carrera_m;
   else s = 1 - (tau - ts - te) / ts;
   return carrera_m * s * s * (3 - 2 * s);
+}
+
+/** Como perfil_tramos de sim/linea/plc/compuerta.py: cada movimiento va del estado anterior
+ * a su destino con smoothstep. */
+export function dosPosiciones(p: PerfilDosPosiciones, movs: [number, number][], t: number): number {
+  let lo = 0;
+  let hi = movs.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (movs[m][0] <= t) lo = m + 1;
+    else hi = m;
+  }
+  const k = lo - 1;
+  if (k < 0) return p.carrera_m * p.inicial;
+  const [t0, destino] = movs[k];
+  const origen = k > 0 ? movs[k - 1][1] : p.inicial;
+  const s = (t - t0) / p.t_mov_s;
+  if (s >= 1 || destino === origen) return p.carrera_m * destino;
+  const a = p.carrera_m * origen;
+  const b = p.carrera_m * destino;
+  return a + (b - a) * s * s * (3 - 2 * s);
 }
 
 export interface Contadores {

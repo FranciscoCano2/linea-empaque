@@ -33,6 +33,24 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 
    Ese período limita el caudal a lo que el delta puede tomar.
 
+## Decisiones tomadas durante la fase
+
+1. **Lógica de la compuerta** (`sim/linea/plc/compuerta.py`). Hay dos haces: sa, 20 mm antes de la cara, y s0, 20 mm después de la paleta.
+   - Una caja queda liberada cuando su frente corta s0.
+   - La compuerta cierra solo con los dos haces libres, así nunca baja sobre una caja.
+   - Empieza a abrir un poco antes de que se cumpla el período. Ese adelanto es media subida de la paleta más el tramo de la cara a s0 a la velocidad de la cinta (unos 145 ms), así la caja retenida corta s0 justo al cumplirse el período.
+   - Sin ese adelanto aparecían 2 liberaciones dobles en `f2-corto`: la caja retenida llegaba tarde a s0 y la siguiente pasaba antes de que la paleta bajara. Con el adelanto no hay ninguna.
+   - Una liberación es doble si llega antes del período menos 50 ms.
+2. **Período mínimo por universo.**
+   - `f1-suelto` y `f1-corto` usan 0: la compuerta queda abierta todo el tiempo. Ese flujo trae huecos de 30 a 70 mm, donde la paleta no entra. Con 0,40 s retenía 199 cajas, todas como liberación doble.
+   - `f2-suelto` y `f2-corto` usan 0,9 s.
+     - En la prueba en papel, con 558 cajas, retuvo 50, nunca más de 2 seguidas y sin dobles.
+     - Con 1,0 s llegaba a retener 11 seguidas.
+3. **La cámara 1 pasa de x = 0,40 a 0,60 m**, sobre la espaciadora, después de la compuerta.
+   - La cola retenida llega hasta x = 0,40. El borde trasero de una F3 quedaba en el haz de la cámara y lo hacía titilar: 833 lecturas para 56 cajas y rechazos cruzados.
+   - Después de la compuerta, cada caja pasa sola y a ritmo de la espaciadora.
+4. **Dibujo de los tramos.** Cada tramo tiene su rodillo en cada punta y su motor debajo. Son geoms solo visuales, que no chocan. Los tramos rápidos de la controladora (espaciadora, balanza, salida) tienen la banda azul oscura.
+
 ## Alcance
 
 - **Acelerar el precálculo, antes de sumar el delta.** La auditoría de F1 marcó tres puntos que se recalculan en cada paso: `Tramo.largo` y `direccion`, `_en_cola` y las llamadas a `mj_kinematics`. Meta: `f1-suelto` en menos de 10 min de reloj, y el mismo guion byte a byte.
@@ -96,8 +114,8 @@ Fuera de alcance:
 
 ## Tareas
 
-- [ ] Acelerar el precálculo: perfilar `f1-suelto`, sacar los cálculos repetidos y comprobar que el guion sale idéntico (agente: opus)
-- [ ] Compuerta al final de `c1_entrada` con su sensor y su lógica de liberación; dibujar los tramos de la controladora por separado en el reproductor (agente: sonnet)
+- [x] Acelerar el precálculo: perfilar `f1-suelto`, sacar los cálculos repetidos y comprobar que el guion sale idéntico (agente: opus)
+- [x] Compuerta al final de `c1_entrada` con su sensor y su lógica de liberación; dibujar los tramos de la controladora por separado en el reproductor (agente: sonnet)
 - [ ] Recalcular `f1-suelto` y `f1-corto` con la compuerta y volver a medir el criterio de F1 con `scripts/criterio_f1.py` (agente: sonnet)
 - [ ] Delta en la disposición (`en-u.json`) y modelo armado con primitivas en la escena (agente: sonnet)
 - [ ] IK y FK analíticas del delta con límites articulares y tests de ida y vuelta (agente: opus)

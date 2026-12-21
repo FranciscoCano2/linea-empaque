@@ -25,6 +25,9 @@ PALETA = 2
 PIEZA = FIJO | PALETA
 
 GRIS_CINTA = [0.12, 0.13, 0.14, 1.0]
+AZUL_CINTA = [0.10, 0.17, 0.26, 1.0]        # banda de los tramos rápidos de la controladora
+ACERO = [0.70, 0.72, 0.75, 1.0]
+GRIS_MOTOR = [0.30, 0.33, 0.37, 1.0]
 GRIS_ESTRUCTURA = [0.55, 0.58, 0.62, 1.0]
 VERDE_ESTACION = [0.11, 0.62, 0.46, 1.0]
 GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver el empujador
@@ -80,6 +83,19 @@ class Empujador:
 
 
 @dataclass(frozen=True)
+class Compuerta:
+    """Paleta que baja delante de las cajas y las retiene; sube para liberarlas."""
+
+    cinta: str
+    cara: np.ndarray         # m, (x, y) sobre el eje de la cinta: la cara contra la que se apoya la caja
+    espesor: float           # m, de la paleta a lo largo de la cinta
+    alto: float              # m
+    luz: float               # m entre la paleta cerrada y la cinta
+    carrera: float           # m que sube para abrir
+    t_mov: float             # s que tarda en abrir o en cerrar
+
+
+@dataclass(frozen=True)
 class Zona:
     nombre: str
     centro: np.ndarray
@@ -103,6 +119,16 @@ class Disposicion:
     zonas: dict[str, Zona]
     palet: tuple[float, float, float, float]
     config: dict
+    compuerta: Compuerta | None = None
+
+
+def _quat_eje(eje) -> list[float]:
+    """Cuaternión (w, x, y, z) que lleva el eje z local a `eje`, horizontal (rodillos)."""
+    ex, ey = float(eje[0]), float(eje[1])
+    # 90° alrededor de z × eje, el eje horizontal perpendicular a `eje`
+    ax, ay = -ey, ex
+    n = math.hypot(ax, ay)
+    return [math.cos(math.pi / 4), ax / n * math.sin(math.pi / 4), ay / n * math.sin(math.pi / 4), 0.0]
 
 
 def _mm(v) -> np.ndarray:
@@ -137,6 +163,10 @@ def cargar(ruta: str | Path) -> Disposicion:
         zonas={n: Zona(n, _mm(z["centro_mm"]), z["radio_mm"] / 1000, z["alimenta"]) for n, z in cfg["zonas"].items()},
         palet=(p["x"][0] / 1000, p["x"][1] / 1000, p["y"][0] / 1000, p["y"][1] / 1000),
         config=cfg,
+        compuerta=None if "compuerta" not in cfg else Compuerta(
+            cfg["compuerta"]["cinta"], _mm(cfg["compuerta"]["cara_mm"]), cfg["compuerta"]["espesor_mm"] / 1000,
+            cfg["compuerta"]["alto_mm"] / 1000, cfg["compuerta"]["luz_mm"] / 1000,
+            cfg["compuerta"]["carrera_mm"] / 1000, cfg["compuerta"]["t_mov_ms"] / 1000),
     )
     verificar(disp)
     return disp
@@ -144,7 +174,11 @@ def cargar(ruta: str | Path) -> Disposicion:
 
 def verificar(disp: Disposicion) -> None:
     """Errores de armado que conviene atrapar al cargar, no en la simulación."""
-    for n in [disp.balanza, disp.empujador.cinta, *disp.topes, *disp.guias, *(s.cinta for s in disp.sensores.values())]:
+    if disp.compuerta is not None and not {"sa", "s0"} <= set(disp.sensores):
+        raise ValueError(f"disposición {disp.nombre}: la compuerta necesita los sensores sa (antes) y s0 (después)")
+    otras = [disp.compuerta.cinta] if disp.compuerta is not None else []
+    for n in [disp.balanza, disp.empujador.cinta, *disp.topes, *disp.guias, *otras,
+              *(s.cinta for s in disp.sensores.values())]:
         if n not in disp.cintas:
             raise ValueError(f"disposición {disp.nombre}: no hay una cinta {n!r}")
     for z in disp.zonas.values():
@@ -175,11 +209,24 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         )
         return g
 
+    rapidos = set(disp.config.get("controladora", []))
     for t in disp.cintas.values():
         centro = (t.desde + t.hasta) / 2
         # la cinta: sin fricción, condim 1 y con prioridad (el avance lo pone cinta.py)
         caja_fija(t.nombre, [*centro, zc - esp / 2], [t.largo / 2, t.ancho / 2, esp / 2], t.angulo,
-                  rgba=GRIS_CINTA, friction=[0, 0, 0], condim=1, priority=1)
+                  rgba=AZUL_CINTA if t.nombre in rapidos else GRIS_CINTA, friction=[0, 0, 0], condim=1, priority=1)
+        # rodillos de punta, por donde da la vuelta la banda, y el motor de cada tramo, colgado
+        # debajo del bastidor: cada tramo tiene el suyo. Solo se dibujan (no chocan)
+        lateral = np.array([-t.direccion[1], t.direccion[0]])
+        q_rodillo = _quat_eje(lateral)
+        for k, s in enumerate((0.0, t.largo)):
+            p = t.desde + t.direccion * s
+            w.add_geom(name=f"rodillo_{t.nombre}_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                       pos=[*map(float, p), zc - esp / 2], quat=q_rodillo,
+                       size=[esp / 2 + 0.001, t.ancho / 2 + 0.006, 0.0], rgba=ACERO, contype=0, conaffinity=0)
+        motor = centro + lateral * (t.ancho / 2 - 0.035)
+        caja_fija(f"motor_{t.nombre}", [*motor, zc - esp - 0.04 - 0.035], [min(0.04, t.largo / 4), 0.03, 0.03],
+                  t.angulo, rgba=GRIS_MOTOR, choca=False)
         caja_fija(f"bastidor_{t.nombre}", [*centro, zc - esp - 0.02], [t.largo / 2, t.ancho / 2 + 0.012, 0.02],
                   t.angulo, choca=False)
         for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS else ()):
@@ -252,5 +299,28 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     caja_fija("empujador_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
     caja_fija("empujador_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
               choca=False)
+
+    # compuerta: paleta en una junta prismática vertical, movida en forma cinemática; en qpos = 0
+    # está cerrada (a `luz` de la cinta) y sube `carrera` para abrir
+    cp = disp.compuerta
+    if cp is not None:
+        t = disp.cintas[cp.cinta]
+        centro = cp.cara + t.direccion * (cp.espesor / 2)
+        z_cerrada = zc + cp.luz + cp.alto / 2
+        b = w.add_body(name="compuerta", pos=[*map(float, centro), z_cerrada],
+                       quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
+        b.add_joint(name="compuerta", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0.0, 0.0, 1.0],
+                    range=[0.0, cp.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+        b.add_geom(name="compuerta", type=mujoco.mjtGeom.mjGEOM_BOX, size=[cp.espesor / 2, t.ancho / 2, cp.alto / 2],
+                   mass=0.5, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001])
+        # pórtico con el cilindro arriba, solo visual
+        lateral = np.array([-t.direccion[1], t.direccion[0]])
+        z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.04
+        for k, lado in enumerate((1, -1)):
+            p = centro + lateral * lado * (t.ancho / 2 + 0.03)
+            caja_fija(f"compuerta_poste_{k}", [*p, (zc - esp + z_top) / 2], [0.01, 0.01, (z_top - zc + esp) / 2],
+                      t.angulo, choca=False)
+        caja_fija("compuerta_viga", [*centro, z_top], [0.015, t.ancho / 2 + 0.04, 0.012], t.angulo, choca=False)
+        caja_fija("compuerta_cilindro", [*centro, z_top - 0.035], [0.015, 0.025, 0.025], t.angulo, choca=False)
 
     return {"empujador": "empujador", "balanza": disp.balanza}

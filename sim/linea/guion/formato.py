@@ -34,7 +34,8 @@ VERSION_LINEA = 2     # desde F1: ver armar_linea
 CLAVE = np.dtype([("t", "<f4"), ("p", "<f4", 3), ("q", "<i2", 4)])
 assert CLAVE.itemsize == 24
 
-TIPOS = {mujoco.mjtGeom.mjGEOM_PLANE: "plano", mujoco.mjtGeom.mjGEOM_BOX: "caja"}
+TIPOS = {mujoco.mjtGeom.mjGEOM_PLANE: "plano", mujoco.mjtGeom.mjGEOM_BOX: "caja",
+         mujoco.mjtGeom.mjGEOM_CYLINDER: "cilindro"}      # cilindro: medias = (radio, medio largo, 0), eje z local
 
 
 def _r(x, nd: int = 6):
@@ -159,7 +160,8 @@ def armar_linea(r) -> Guion:
     - por pieza, formato, defecto inyectado y destino (retirada, rechazo, perdida o "");
     - cintas continuas (velocidad) o indexadas (paso, perfil y comienzo de cada indexado): el
       reproductor calcula la posición de cada cinta en el tiempo con el mismo perfil;
-    - mecanismos (el empujador): geom, pose en reposo, eje, perfil y disparos;
+    - mecanismos: el empujador (geom, pose en reposo, eje, perfil y disparos) y, si la
+      disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos);
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida.
     """
@@ -236,6 +238,20 @@ def armar_linea(r) -> Guion:
                    "t_espera_s": de.t_espera},
         "disparos_s": [_r(t) for t in r.disparos],
     }]
+    # la compuerta, cerrada (qpos = 0); sube `carrera` para abrir y empieza abierta
+    if r.compuerta is not None:
+        gc = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "compuerta")
+        jc = m.body_jntadr[m.geom_bodyid[gc]]
+        d.qpos[m.jnt_qposadr[jc]] = 0.0
+        mujoco.mj_kinematics(m, d)
+        mujoco.mju_mat2Quat(quat, d.geom_xmat[gc])
+        dc = cargar_disp(u.disposicion).compuerta
+        mecanismos.append({
+            "nombre": "compuerta", "tipo": "caja", "medias": _r(m.geom_size[gc]), "pos": _r(d.geom_xpos[gc]),
+            "quat": _r(quat), "color": _r(m.geom_rgba[gc], 3), "eje": [0.0, 0.0, 1.0],
+            "perfil": {"tipo": "dos_posiciones", "carrera_m": dc.carrera, "t_mov_s": dc.t_mov, "inicial": 1},
+            "movimientos": [[_r(t), k] for t, k in r.compuerta.movimientos],
+        })
 
     flancos: dict[str, list[float]] = {"s1": [], "s2": []}
     pesajes = []

@@ -88,14 +88,23 @@ export class Escena {
       if (g.tipo === 'plano') {
         malla = new THREE.Mesh(new THREE.PlaneGeometry(2 * g.medias[0], 2 * g.medias[1]), material);
         malla.receiveShadow = true;
+      } else if (g.tipo === 'cilindro') {
+        // CylinderGeometry tiene el eje en y; el de MuJoCo va en z local
+        const geo = new THREE.CylinderGeometry(g.medias[0], g.medias[0], 2 * g.medias[1], 24).rotateX(Math.PI / 2);
+        material.roughness = 0.35;
+        material.metalness = 0.6;
+        malla = new THREE.Mesh(geo, material);
+        malla.castShadow = true;
       } else {
         const geo = new THREE.BoxGeometry(2 * g.medias[0], 2 * g.medias[1], 2 * g.medias[2]);
         const cinta = cintas.find((c) => c.geom === g.nombre);
         if (cinta) {
+          // la textura da las franjas y el color de la banda viene de la escena (los tramos
+          // rápidos de la controladora tienen otro color)
           const textura = texturaCinta();
           textura.repeat.set((2 * g.medias[0]) / PERIODO_TEXTURA, 1);
           material.map = textura;
-          material.color.set(0xffffff);
+          material.color.setRGB(r, gr, b, THREE.SRGBColorSpace); // el gris oscuro de antes
           this.cintas.push({ textura, cinta });
         }
         malla = new THREE.Mesh(geo, material);
@@ -190,12 +199,13 @@ function texturaCinta(): THREE.Texture {
   c.width = 64;
   c.height = 8;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#26292d';
+  // multiplica el color de la banda: el fondo lo deja casi igual y la franja lo aclara (en
+  // espacio lineal, sin colorSpace sRGB)
+  ctx.fillStyle = '#e0e0e0';
   ctx.fillRect(0, 0, 64, 8);
-  ctx.fillStyle = '#34383d';
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, 10, 8);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

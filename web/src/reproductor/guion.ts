@@ -10,8 +10,8 @@
 
 export interface GeomFijo {
   nombre: string;
-  tipo: 'plano' | 'caja';
-  medias: [number, number, number];
+  tipo: 'plano' | 'caja' | 'cilindro';
+  medias: [number, number, number]; // cilindro: radio, medio largo, 0 (eje z local)
   pos: [number, number, number];
   quat: [number, number, number, number]; // w, x, y, z
   color: [number, number, number, number];
@@ -46,8 +46,25 @@ export interface Mecanismo {
   quat: [number, number, number, number]; // w, x, y, z
   color: [number, number, number, number];
   eje: [number, number, number]; // hacia dónde sale, en el mundo
-  perfil: { tipo: 'ida_y_vuelta'; carrera_m: number; t_salida_s: number; t_espera_s: number };
-  disparos_s: number[];
+  perfil: PerfilIdaYVuelta | PerfilDosPosiciones;
+  disparos_s?: number[]; // ida_y_vuelta: cuándo arranca cada salida
+  movimientos?: [number, number][]; // dos_posiciones: [t, destino (0 o 1)] de cada movimiento
+}
+
+/** Sale con smoothstep, espera afuera y vuelve igual (el empujador). */
+export interface PerfilIdaYVuelta {
+  tipo: 'ida_y_vuelta';
+  carrera_m: number;
+  t_salida_s: number;
+  t_espera_s: number;
+}
+
+/** Dos posiciones, 0 y carrera, con smoothstep en t_mov_s entre una y otra (la compuerta). */
+export interface PerfilDosPosiciones {
+  tipo: 'dos_posiciones';
+  carrera_m: number;
+  t_mov_s: number;
+  inicial: number; // 0 o 1
 }
 
 /** [t, formato, peso en g, aceptada (1/0), id de la caja] */
