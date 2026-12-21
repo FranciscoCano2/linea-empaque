@@ -65,6 +65,23 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - Altura de cruce: 0,92 m con caja colgada y 0,88 m vacío.
    - **Ciclo medido:** de toma a toma son unos 1,09 s. Ese tiempo es tomar una caja en movimiento sobre C1 (60 ms de vacío), dejarla en la bandeja (40 ms para soltar) y volver a la siguiente.
    - **Riesgo:** a unas 52 aceptadas por minuto hacen falta 1,15 s por caja en promedio, o sea el delta ocupado cerca del 95 %, sin contar los viajes al pulmón. Se va a ver con el planificador; si no da abasto, se consulta subir el período de la compuerta o los límites del delta.
+10. **Cara de la compuerta de baja fricción** (0,15, como el plástico UHMW de las compuertas reales).
+   - La paleta ya tenía 0,3, pero no se aplicaba. MuJoCo usa la fricción mayor del par, o sea la de la caja (0,6). Ahora la paleta tiene prioridad y manda la suya.
+   - Con 0,6, al subir la paleta arrastraba la cara de la caja retenida y la giraba.
+     - En `f2-corto` una F3 quedó girada 17°. Girada tapaba S1 más tiempo, así que el pesaje arrancó tarde con la caja saliendo de la balanza.
+     - Pesó 63 g en lugar de 80 y fue rechazada. Después S2 no la confirmó y siguió hasta C1 sin que la empujaran.
+   - Con 0,15 ninguna caja gira más de 1,9° al pasar la compuerta, y no hay rechazos ni cajas sin confirmar por esa causa. Con 0,3 todavía giraba una 5°.
+11. **Rastreo de las cajas** (`sim/linea/plc/rastreo.py`).
+   - La cámara 1 informa la pose (centro y giro) en el flanco de su haz, con ruido: 0,3 mm por eje y 0,2° de giro, con semilla propia derivada de la del universo.
+   - Desde ahí, cada tramo mueve la pose con su encoder (0,1 mm por pulso), según el tramo que tiene debajo del centro.
+   - En C1 ninguna pasa del tope ni de la caja de adelante: así se estima la cola.
+   - Una rechazada se deja de rastrear cuando sale el empujador para ella. Si S2 no la confirma, se la sigue rastreando.
+   - **Error medido** en `f2-corto` con la cola corta, sobre cajas que avanzan libres por la zona del delta (x de 2,12 a 2,60 m):
+     - A lo largo de la controladora el error es menor que 0,5 mm.
+     - Al pasar de la salida (0,5 m/s) a C1 (0,25 m/s), la caja resbala y queda adelante de lo estimado. Son 15,3 mm en F1, 18,4 en F2 y 20,7 en F3, siempre iguales para cada formato (± 0,5 mm).
+     - Corregido ese corrimiento por formato, el error queda en 0,9 mm como máximo y el del giro en 0,4°.
+     - En la cola, con las cajas quietas, el error es de 0,1 mm.
+   - **Pendiente de decisión del autor:** con el seguimiento solo, el error pasa de 2 mm. Las opciones son una compensación por formato en el paso a C1, calibrada una vez, o una segunda cámara sobre C1.
 
 ## Alcance
 

@@ -39,6 +39,8 @@ GOMA = [0.08, 0.08, 0.09, 1.0]
 GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver el empujador
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
+MU_PALETA = 0.15         # fricción de la cara de la compuerta contra las cajas
+
 
 @dataclass(frozen=True)
 class Tramo:
@@ -127,6 +129,9 @@ class Disposicion:
     config: dict
     compuerta: Compuerta | None = None
     delta: Delta | None = None
+    # ruido de la pose que informa la cámara 1: desvío estándar del centro (m, por eje) y del giro (rad)
+    ruido_camara1: tuple[float, float] = (0.0, 0.0)
+    resolucion_encoder: float = 0.0     # m por pulso de los encoders de los tramos
     portico_delta: tuple[float, float, float, float, float] | None = None   # x0, x1, y0, y1, alto
 
 
@@ -174,6 +179,9 @@ def cargar(ruta: str | Path) -> Disposicion:
         cintas=cintas,
         balanza=cfg["balanza"],
         camara1=_mm(cfg["camara1_mm"]),
+        ruido_camara1=(cfg.get("camara1_ruido", {}).get("posicion_mm", 0.0) / 1000,
+                       math.radians(cfg.get("camara1_ruido", {}).get("giro_deg", 0.0))),
+        resolucion_encoder=cfg.get("encoder_mm_por_pulso", 0.0) / 1000,
         sensores={n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()},
         empujador=Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
                             e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
@@ -361,8 +369,12 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                        quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
         b.add_joint(name="compuerta", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0.0, 0.0, 1.0],
                     range=[0.0, cp.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+        # cara de plástico de baja fricción (como el UHMW de las compuertas reales). La prioridad
+        # hace que mande su fricción: sin ella MuJoCo usa la mayor del par (la de la caja, 0,6), y
+        # al subir la paleta arrastraba la cara de la caja retenida y la giraba hasta 17°
         b.add_geom(name="compuerta", type=mujoco.mjtGeom.mjGEOM_BOX, size=[cp.espesor / 2, t.ancho / 2, cp.alto / 2],
-                   mass=0.5, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001])
+                   mass=0.5, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA,
+                   friction=[MU_PALETA, 0.005, 0.0001], priority=2)
         # pórtico con el cilindro arriba, solo visual
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.04

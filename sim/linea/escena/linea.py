@@ -21,6 +21,7 @@ import numpy as np
 
 from ..plc.compuerta import Compuerta
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
+from ..plc.rastreo import Rastreo
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
@@ -80,6 +81,7 @@ class ResultadoLinea:
     eventos: list[dict] = field(default_factory=list)
     disparos: list[float] = field(default_factory=list)                 # s, cuándo salió el empujador
     compuerta: Compuerta | None = None
+    rastreo: Rastreo | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -294,6 +296,20 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho)
     disparos: list[float] = []
 
+    # rastreo: la línea de tramos desde la entrada hasta C1, un encoder por tramo
+    linea_tramos = [entrada]
+    while linea_tramos[-1].nombre != "c1":
+        sig = [tr for tr in disp.cintas.values() if np.allclose(tr.desde, linea_tramos[-1].hasta)]
+        if len(sig) != 1:
+            raise ValueError(f"la línea no sigue después de {linea_tramos[-1].nombre!r}")
+        linea_tramos.append(sig[0])
+    rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
+                      resolucion=disp.resolucion_encoder)
+    encoders = {tr.nombre: 0.0 for tr in linea_tramos}
+    ruido_pos, ruido_giro = disp.ruido_camara1
+    rng_camara = np.random.Generator(np.random.PCG64(np.random.SeedSequence([u.generador.semilla, 1])))
+    largo_formato = {n: 2 * f.medias[0] for n, f in u.formatos.items()}
+
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
         sop, tr = ind["sop"], ind["tramo"]
         plano = tr.desde + tr.direccion * (ind["s0"] + puesto * ind["paso"])
@@ -365,6 +381,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
             if len(cola) > u.cola_objetivo:     # retira una y quedan cola_objetivo contra el tope
                 a = max(cola, key=lambda a: c1.avance(d.xpos[a.cuerpo.body]))
                 a.estado, a.desde = "alzada", t
+                if (pi := rastreo.primera()) is not None:
+                    rastreo.quitar(pi)
                 a.origen = d.qpos[a.cuerpo.qpos:a.cuerpo.qpos + 7].copy()
                 grupo.suspender(a.cuerpo)
                 proximo_retiro = t + u.periodo_retiro
@@ -412,6 +430,17 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         antes = camara.flanco_previo
         camara.flanco_previo = g_cam >= 0
         fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
+        rastreo.scan(encoders)
+        if fmt_cam is not None:
+            # la cámara informa la pose de la caja que cortó el haz, con ruido
+            b_cam = m.geom_bodyid[g_cam]
+            w, qx, qy, qz = d.xquat[b_cam]
+            giro = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - entrada.angulo
+            giro = (giro + math.pi / 2) % math.pi - math.pi / 2      # la caja es simétrica a 180°
+            ruido = rng_camara.normal(0.0, 1.0, 3)
+            caja_id = next((a.pieza.caja.id for a in activas if a.cuerpo.body == b_cam), -1)
+            rastreo.captura(t, fmt_cam, largo_formato[fmt_cam], d.xpos[b_cam][:2] + ruido_pos * ruido[:2],
+                            giro + ruido_giro * ruido[2], caja_id)
         for h in haces.values():
             h.leer(m, d)
         n_ev = len(plc.eventos)
@@ -423,11 +452,14 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
                 cont["disparos_perdidos"] += 1     # el empujador todavía no volvió
         for ev in plc.eventos[n_ev:]:
             if ev["tipo"] == "pesaje":
+                rastreo.decidir(ev["aceptada"])
                 sobre = [a for a in activas if a.estado == "linea"
                          and 0.0 <= tramo_bal.avance(d.xpos[a.cuerpo.body]) <= tramo_bal.largo]
                 if len(sobre) == 1:
                     ev["id"] = sobre[0].pieza.caja.id
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
+            elif ev["tipo"] in ("empujador", "sin_confirmar"):
+                rastreo.empuje(ev["tipo"] == "empujador")
         x_emp, v_e = _perfil_empujador(t - disparo, emp)
         d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
         if puerta is not None:
@@ -436,6 +468,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
 
         # 4. muestreo
         if k % cada == 0:
+            rastreo.registrar(t)
             for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"])]:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, a.cuerpo.body)
@@ -446,6 +479,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         for nombre_c, perfil in perfiles.items():
             por_nombre[nombre_c].velocidad = perfil.velocidad(t + 0.5 * u.paso)
         cintas.aplicar(d)
+        for tr in linea_tramos:
+            encoders[tr.nombre] += por_nombre[tr.nombre].velocidad * u.paso
         mujoco.mj_step(m, d)
         if d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number or np.abs(d.qvel).max() > V_MAX:
             raise RuntimeError(f"simulación inestable en t = {d.time:.3f} s")
@@ -473,7 +508,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     cont["rechazadas_retiradas"] = sum(decision.get(p.caja.id) is False and p.destino == "retirada" for p in piezas)
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta)
+                          puerta, rastreo)
 
 
 def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> None:

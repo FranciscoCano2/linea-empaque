@@ -1,0 +1,134 @@
+"""Rastreo de cajas: pose desde la cámara 1 más el seguimiento por encoder, tramo a tramo.
+
+Es lo que usa el delta para saber dónde tomar. No ve el simulador:
+  1. la cámara 1 informa, en el flanco de su haz, el formato y la pose de la caja en el plano
+     (centro y giro), con ruido;
+  2. desde ahí, en cada scan, la pose estimada avanza lo que marcó el encoder del tramo que
+     tiene debajo de su centro (cada tramo de la línea tiene su motor y su encoder);
+  3. en el último tramo, la caja no pasa del tope ni de la caja estimada de adelante: así
+     se estima la cola;
+  4. la decisión de la balanza llega en el mismo orden en que pasaron por la cámara. Una
+     rechazada se deja de rastrear cuando sale el empujador para ella; si S2 no la confirmó,
+     sigue en la línea y se la sigue rastreando (marcada como rechazada).
+
+Lo que no modela, a propósito: el resbalamiento de la caja al pasar de un tramo a otro de
+distinta velocidad. Ese es el error que se mide (consigna de F2: < 2 mm en el punto de toma).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+
+@dataclass
+class Pista:
+    """Una caja rastreada."""
+
+    id: int
+    formato: str
+    largo: float                    # m, a lo largo de la cinta (nominal del formato)
+    p: np.ndarray                   # m, centro estimado en el plano
+    giro: float                     # rad, respecto del avance de la línea
+    t_captura: float
+    aceptada: bool | None = None         # None: la balanza todavía no decidió
+    empuje_resuelto: bool = False        # rechazada: ya salió el empujador o se sabe que no sale
+    # caja real que vio la cámara: solo para medir el error, el rastreo no la usa
+    caja_id: int = -1
+    historial: list[tuple[float, float, float, float]] = field(default_factory=list)   # t, x, y, giro
+
+
+class Rastreo:
+    def __init__(self, tramos: list, tope: float | None = None, resolucion: float = 0.0):
+        """`tramos`: los tramos de la línea en orden, colineales o no (cada uno con `desde`,
+        `direccion`, `largo` y `avance`). `tope`: avance en el último tramo de la cara del
+        tope, si lo hay. `resolucion`: m por pulso de los encoders (0 = sin cuantizar)."""
+        self.tramos = tramos
+        self.tope = tope
+        self.resolucion = resolucion
+        self.pistas: list[Pista] = []           # las que se rastrean ahora
+        self.todas: list[Pista] = []            # todas las que se capturaron, para medir
+        self._encoder: dict[str, float] | None = None
+        self._n = 0
+
+    def captura(self, t: float, formato: str, largo: float, p: np.ndarray, giro: float,
+                caja_id: int = -1) -> Pista:
+        pista = Pista(self._n, formato, largo, np.asarray(p, dtype=float).copy(), giro, t, caja_id=caja_id)
+        self._n += 1
+        self.pistas.append(pista)
+        self.todas.append(pista)
+        return pista
+
+    def _pulsos(self, valor: float) -> float:
+        if self.resolucion <= 0:
+            return valor
+        return math.floor(valor / self.resolucion) * self.resolucion
+
+    def scan(self, encoders: dict[str, float]) -> None:
+        """`encoders`: avance acumulado de cada tramo (m), como lo lee el PLC."""
+        lectura = {n: self._pulsos(v) for n, v in encoders.items()}
+        if self._encoder is None:
+            self._encoder = lectura
+            return
+        delta = {n: lectura[n] - self._encoder[n] for n in lectura}
+        self._encoder = lectura
+        for pista in self.pistas:
+            tr = self._tramo_bajo(pista.p)
+            if tr is not None:
+                pista.p = pista.p + tr.direccion * delta[tr.nombre]
+        self._cola()
+
+    def _tramo_bajo(self, p: np.ndarray):
+        for tr in self.tramos:
+            if 0.0 <= tr.avance(p) < tr.largo:
+                return tr
+        return None
+
+    def _cola(self) -> None:
+        """En el último tramo, ninguna pasa del tope ni se monta sobre la de adelante."""
+        if self.tope is None:
+            return
+        ult = self.tramos[-1]
+        sobre = sorted((pi for pi in self.pistas if 0.0 <= ult.avance(pi.p) <= self.tope),
+                       key=lambda pi: -ult.avance(pi.p))
+        limite = self.tope
+        for pi in sobre:
+            s = ult.avance(pi.p)
+            if s > limite - pi.largo / 2:
+                pi.p = pi.p + ult.direccion * (limite - pi.largo / 2 - s)
+                s = limite - pi.largo / 2
+            limite = s - pi.largo / 2
+
+    def decidir(self, aceptada: bool) -> Pista | None:
+        """Decisión de la balanza para la primera pista sin decidir."""
+        for pista in self.pistas:
+            if pista.aceptada is None:
+                pista.aceptada = aceptada
+                return pista
+        return None
+
+    def empuje(self, salio: bool) -> Pista | None:
+        """El PLC resolvió el empuje de la primera rechazada pendiente: si el empujador salió,
+        la caja se va a la tolva y deja de rastrearse; si no (S2 no la confirmó), sigue."""
+        for pista in self.pistas:
+            if pista.aceptada is False and not pista.empuje_resuelto:
+                pista.empuje_resuelto = True
+                if salio:
+                    self.pistas.remove(pista)
+                return pista
+        return None
+
+    def quitar(self, pista: Pista) -> None:
+        self.pistas.remove(pista)
+
+    def primera(self) -> Pista | None:
+        """La pista más adelantada en el último tramo."""
+        ult = self.tramos[-1]
+        en_ult = [pi for pi in self.pistas if ult.avance(pi.p) >= 0.0]
+        return max(en_ult, key=lambda pi: ult.avance(pi.p), default=None)
+
+    def registrar(self, t: float) -> None:
+        for pi in self.pistas:
+            pi.historial.append((t, float(pi.p[0]), float(pi.p[1]), pi.giro))
