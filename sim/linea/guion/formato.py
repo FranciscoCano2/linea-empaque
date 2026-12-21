@@ -1,4 +1,4 @@
-"""Formato del guion, versión 1: un encabezado JSON y un bloque binario de claves.
+"""Formato del guion (v1 en F0, v2 desde F1): un encabezado JSON y un bloque binario de claves.
 
     bytes 0-7    firma b"GUION\\0" + versión (u16, little endian)
     bytes 8-11   largo L del encabezado JSON en bytes (u32, little endian)

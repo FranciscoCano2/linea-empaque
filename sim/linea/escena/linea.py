@@ -39,6 +39,11 @@ ALZADA = 0.12            # m que sube la caja en el retiro desde arriba
 T_ALZADA = 0.25          # s que tarda
 V_COLA = 0.02            # m/s: por debajo, la caja está quieta en la cola
 ASIENTO_TOLVA = 1.0     # s: la tolva no se vacía hasta que la última caja lleva esto adentro
+# Constante de tiempo del contacto (solref) en todos los geoms. La de MuJoCo por defecto (0,02 s)
+# deja hundirse las cajas hasta 30 mm en los golpes del empujador y de la tolva; 0,004 s
+# (4 pasos de 1 ms) las deja en pocos mm y sigue estable (MuJoCo pide al menos 2 pasos).
+SOLREF_CONTACTO = 0.004
+HOLGURA_EMPUJADOR = 0.005   # m que deja la paleta, al volver, entre ella y la caja siguiente
 
 
 @dataclass
@@ -114,6 +119,8 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
             estaciones[nombre_s].append(pos)
         fila += 2 * ((sop.grupo + 3) // 4)
 
+    for g in spec.geoms:
+        g.solref = [SOLREF_CONTACTO, 1.0]
     m = spec.compile()
     cuerpos = {}
     for f, ns in nombres.items():
@@ -226,7 +233,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
 
     activas: list[Activa] = []
     piezas: list[Pieza] = []
-    cont = {"entradas": 0, "retiradas": 0, "rechazo": 0, "perdidas": 0}
+    cont = {"entradas": 0, "retiradas": 0, "rechazo": 0, "perdidas": 0, "disparos_perdidos": 0}
     proxima = 0
     max_en_escena = 0
     proximo_retiro = 0.0
@@ -273,6 +280,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
     formato_de_geom = {g: c.formato for cs in mod.cuerpos.values() for c in cs for g in c.geoms}
     disparo = -math.inf
     ciclo_emp = 2 * emp.t_salida + emp.t_espera
+    validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho)
     disparos: list[float] = []
 
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
@@ -343,7 +351,7 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
         # 2. retiro desde arriba al final de C1: la primera de la cola, si la cola llegó al objetivo
         if t >= proximo_retiro:
             cola = [a for a in activas if a.estado == "linea" and _en_cola(a, d, c1, mod.z_cinta)]
-            if len(cola) >= u.cola_objetivo:
+            if len(cola) > u.cola_objetivo:     # retira una y quedan cola_objetivo contra el tope
                 a = max(cola, key=lambda a: c1.avance(d.xpos[a.cuerpo.body]))
                 a.estado, a.desde = "alzada", t
                 a.origen = d.qpos[a.cuerpo.qpos:a.cuerpo.qpos + 7].copy()
@@ -400,6 +408,8 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
             if t - disparo >= ciclo_emp:
                 disparo = t
                 disparos.append(t)
+            else:
+                cont["disparos_perdidos"] += 1     # el empujador todavía no volvió
         for ev in plc.eventos[n_ev:]:
             if ev["tipo"] == "pesaje":
                 sobre = [a for a in activas if a.estado == "linea"
@@ -430,13 +440,55 @@ def correr_linea(u: UniversoLinea, observador=None) -> ResultadoLinea:
 
     for a in activas:
         a.pieza.desaparece = u.duracion
+        if a.estado == "caida":
+            a.pieza.destino = a.destino          # sigue en la tolva o en el piso
     for ind in indexadas.values():
         for a, _ in ind["vivos"]:
             a.pieza.desaparece = u.duracion
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
+    # cruce entre la decisión del PLC y lo que pasó con cada caja
+    pesajes = [ev for ev in plc.eventos if ev["tipo"] == "pesaje"]
+    decision = {ev["id"]: ev["aceptada"] for ev in pesajes if "id" in ev}
+    cont["pesajes_sin_id"] = len(pesajes) - len(decision)
+    cont["sin_pesar"] = sum(p.caja.id not in decision for p in piezas)
+    cont["rechazadas_retiradas"] = sum(decision.get(p.caja.id) is False and p.destino == "retirada" for p in piezas)
+    cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos)
+
+
+def validar_campo(u: UniversoLinea, v_bal: float, emp, ancho_cinta: float) -> None:
+    """Que la balanza y el empujador den abasto con los huecos más chicos que puede sortear el
+    generador. Con factor f = v_bal / v_entrada, una caja de largo L seguida por un hueco h en la
+    entrada deja sobre los tramos rápidos un hueco (f − 1)·L + f·h y llega al empujador
+    (L + h) / v_entrada después que la anterior. Además, la paleta tiene que estar de vuelta
+    fuera del camino de la caja siguiente cuando esta llega a su borde."""
+    ciclo_emp = 2 * emp.t_salida + emp.t_espera
+    g = u.generador
+    v_in = u.cintas[g.cinta].velocidad
+    f = v_bal / v_in
+    largos = [2 * u.formatos[n].medias[0] for n, p in g.mezcla.items() if p > 0]
+    hueco_rapido = min((f - 1) * L + f * g.hueco[0] for L in largos)
+    necesita = v_bal * (u.asentamiento_pesaje + u.ventana_pesaje)
+    if hueco_rapido < necesita:
+        raise ValueError(f"el hueco mínimo sobre la balanza ({hueco_rapido * 1000:.0f} mm) no alcanza para "
+                         f"asentar y pesar ({necesita * 1000:.0f} mm): subir el hueco o la espaciadora")
+    paso_t = min((L + g.hueco[0]) / v_in for L in largos)
+    if paso_t < ciclo_emp:
+        raise ValueError(f"llegan cajas cada {paso_t * 1000:.0f} ms y el empujador tarda "
+                         f"{ciclo_emp * 1000:.0f} ms en volver")
+    # El disparo centra la caja rechazada en la paleta a mitad de la salida; la siguiente
+    # (hueco mínimo detrás) llega al borde de la paleta cuando v_bal·τ = v_bal·ts/2 + L/2 + hueco − largo/2.
+    cara_reposo = ancho_cinta / 2 + 0.002           # la cara de la paleta en reposo, desde el eje
+    media_ancho = max(u.formatos[n].medias[1] for n, p in g.mezcla.items() if p > 0)
+    for L in largos:
+        hueco = (f - 1) * L + f * g.hueco[0]
+        llega = (v_bal * emp.t_salida / 2 + L / 2 + hueco - emp.largo / 2) / v_bal
+        for tau in np.arange(max(llega, 0.0), ciclo_emp, 0.001):
+            if cara_reposo - _perfil_empujador(tau, emp)[0] < media_ancho + HOLGURA_EMPUJADOR:
+                raise ValueError(f"la caja que sigue a una rechazada llega a la paleta {llega * 1000:.0f} ms "
+                                 f"después del disparo y el empujador todavía no volvió")
 
 
 def _perfil_empujador(tau: float, emp) -> tuple[float, float]:

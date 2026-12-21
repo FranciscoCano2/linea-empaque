@@ -72,7 +72,7 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 | Cámara 1 (mínima) | 0,40 | sobre C1 | pórtico |
 | Tramos de C1 | entrada 0 a 0,50; espaciadora 0,50 a 0,68; balanza 0,68 a 0,82; salida 0,82 a 1,30; C1 1,30 a 2,80 | −0,10 a 0,10 | cada tramo con su motor (ver abajo) |
 | Sensor S1 | 0,68 | cruza la entrada de la balanza | abre la ventana de pesaje |
-| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | paleta de 140 mm; carrera de 0,20 m en 70 ms, 10 ms afuera y 70 ms de vuelta |
+| Sensor S2 y empujador | 1,00 y 1,12 | sobre la salida, empuja hacia −y | paleta de 140 mm; carrera de 0,20 m en 120 ms, 10 ms afuera y 120 ms de vuelta |
 | Tolva de rechazo | 0,98 a 1,38 | −0,13 a −0,45 | piso a 0,40 m; paredes hasta 1,00 m, más altas que la cinta, para frenar las cajas que salen despedidas |
 | Zona del delta (F2) | centro 2,48 | centro 0,27 | Ø 0,9 m: cubre C1 de 2,12 a 2,80 (tope a 0,42 m del centro) y C2 de 2,13 a 2,83 |
 | Tope y cola | cola hasta 2,80 | sobre C1 | retiro desde arriba en la primera caja; guías laterales de 15 mm de alto, a 180 mm entre sí, en todo el tramo de 1,30 a 2,80 |
@@ -106,9 +106,11 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 - [x] Balanza dinámica: lectura por fuerzas de contacto, ventana de pesaje y error frente a la masa real (agente: opus)
 - [x] Sensores por haz, cámara 1 mínima, seguimiento por encoder y empujador (`sim/linea/plc/entrada.py`) (agente: sonnet)
   - El pesaje descarta los primeros 5 ms después de que baja S1: el haz se libera 1 a 4 ms antes de que la caja deje de tocar la espaciadora, y esas lecturas parciales daban un sesgo de −0,14 %. Con el asentamiento, el error medido en 121 pesajes (1 min de `f1-corto`) es de 0,028 g como máximo.
-  - El empujador hace una carrera corta y rápida (0,20 m en 70 ms, ciclo de 150 ms): alcanza con pasar el centro de la caja bien más allá del borde de la cinta, y vuelve antes de que llegue la caja siguiente (unos 195 ms con el hueco mínimo).
+  - El empujador hace una carrera corta (0,20 m): alcanza con pasar el centro de la caja bien más allá del borde de la cinta. Empezó con 70 ms de salida (ciclo de 150 ms, pico de 4,3 m/s).
+  - **Cambio al cierre (19/12/2026, decidido por el autor):** con 70 ms, el golpe hundía la paleta 28 mm en la caja y la caja expulsada se clavaba hasta 31 mm en la pared de la tolva. Pasó a 120 ms de salida y 120 de vuelta (ciclo de 250 ms, pico de 2,5 m/s). Con el hueco mínimo, la caja siguiente llega al borde de la paleta 220 ms después del disparo, cuando la paleta ya se retiró a 11 mm de la caja más ancha. `validar_campo` comprueba ese despeje y falla si no alcanza.
+  - **Contacto más rígido (19/12/2026, decidido por el autor):** todos los geoms usan `solref` de 0,004 s en lugar del 0,02 s de MuJoCo (`SOLREF_CONTACTO` en `linea.py`). Sobre las cintas y en la cola el solape queda por debajo de 0,2 mm y 1 mm, y el pesaje y el precálculo mejoran (0,007 g de error y 82 s de reloj por minuto de `f1-corto`, contra 0,028 g y 180 s).
   - Con 0,16 m, en `f1-suelto` dos F1 quedaron con el centro justo sobre el borde de la cinta (y = −0,10), siguieron hasta la cola y la trabaron: la presión de la cola sacó 13 cajas por los costados. Se subió la carrera a 0,20 m y se agregaron guías laterales en el último tramo de C1 (decisión auxiliar, avisada).
-- [x] Acumulación contra el tope y retiro desde arriba (agente: sonnet): el retiro toma la primera caja de la cola cuando la cola tiene al menos `cola_objetivo` cajas quietas (10), cada `periodo_retiro_s` (0,45 s) como mucho; la sube 12 cm en 0,25 s y la devuelve al grupo.
+- [x] Acumulación contra el tope y retiro desde arriba (agente: sonnet): el retiro toma la primera caja de la cola cuando la cola tiene más de `cola_objetivo` cajas quietas (11 o más, así siempre quedan 10 contra el tope; hasta el cierre era con 10 y la cola oscilaba entre 9 y 11), cada `periodo_retiro_s` (0,45 s) como mucho; la sube 12 cm en 0,25 s y la devuelve al grupo.
 - [x] Métricas de la corrida y guion v2 (posición de cintas, mecanismos, eventos), con su lector en el reproductor (agente: sonnet)
   - La posición de las cintas indexadas y la carrera del empujador no se graban muestreadas: el guion lleva el perfil y los instantes de arranque (comienzo de cada indexado, cada disparo), y el reproductor calcula con el mismo perfil que la simulación. Pesa casi nada y en F3 sirve igual, cuando los arranques los decida el PLC.
   - `f1-corto`: 377 kB por minuto simulado. La mayor parte son las claves de la cola (avanza a tirones con cada retiro) y de las bandejas (cada aceleración pide unas 7 claves para quedar dentro de 0,5 mm).
@@ -121,9 +123,11 @@ Regla de la disposición: cada robot tiene dentro de su espacio de trabajo el fi
 3. **Criterio de cierre**, sobre `f1-suelto` (10 min simulados):
    - Ninguna caja perdida: cada caja termina retirada al final de C1, en la tolva de rechazo o todavía en la cinta.
    - Ninguna caja atraviesa otra ni la cinta (solape < 1 mm) y ninguna se vuelve inestable.
+     - **Tolerancias en el camino del rechazo (decididas por el autor el 21/12/2026):** < 5 mm en el golpe del empujador y contra las paredes de la tolva, y < 8 mm en la caída libre dentro de la tolva (cajas contra el piso o contra otras cajas, a unos 2,8 m/s). Con paso de 1 ms no se puede bajar de eso sin duplicar el precálculo, y dentro de la tolva no se ve.
    - Balanza: error de lectura < 0,2 g en todas las cajas (σ del formato F1: 1 g).
    - Toda caja cuyo peso real queda fuera de tolerancia va a la tolva de rechazo, y ninguna dentro de tolerancia va a rechazo. Se excluyen las cajas a menos de 0,2 g del límite, que se informan aparte.
    - Cola de al menos 10 cajas contra el tope sin temblar (velocidad media < 1 mm/s).
+     - **Cómo se mide (decidido por el autor el 21/12/2026):** sobre las cajas asentadas, fuera de los 0,3 s que siguen a la llegada de una caja nueva a la cola. El golpe de cada llegada empuja la cola unos milímetros: no es temblor y se informa aparte.
    - C2 y C3 indexan con un error de posición final < 0,5 mm, y bandejas y cajas de envío no resbalan más de 0,5 mm.
    - Contadores coherentes: entradas = aceptadas + rechazadas + en cinta, y los flancos de los sensores coinciden con las cajas generadas.
    - El guion sale idéntico byte a byte al repetir el universo y pesa < 0,5 MB por minuto simulado.
