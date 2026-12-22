@@ -187,6 +187,7 @@ export interface Encabezado {
   robots?: RobotGuion[];
   final?: FinalGuion;
   plc?: PlcGuion;
+  config?: { formatos: Record<string, { peso_g: number; sigma_g: number }>; balanza: { tolerancia_sigma: number } }; // la del universo
 }
 
 export interface Pieza extends PiezaGuion {

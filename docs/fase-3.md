@@ -99,12 +99,12 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Pendientes de la auditoría de F2 que son del PLC (agente: opus)
 - [ ] Tiempo de máquina, parada y reinicio; universo `linea-emergencia` (agente: opus)
 - [ ] Sección `plc` y catálogo de universos en el precálculo (agente: sonnet)
-- [ ] Lector de `plc` en el reproductor, con el mismo tiempo de máquina que Python (agente: sonnet)
+- [x] Lector de `plc` en el reproductor, con el mismo tiempo de máquina que Python (agente: sonnet)
 - [ ] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera
 - [ ] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
 - [ ] Versión para el celular en vertical (agente: sonnet)
 - [x] `docs/tabla-es.md` generada desde el código (agente: haiku)
-- [ ] `scripts/criterio_f3.py` (agente: sonnet)
+- [x] `scripts/criterio_f3.py` (agente: sonnet)
 
 ## Cierre de la fase (al final, todo junto)
 
