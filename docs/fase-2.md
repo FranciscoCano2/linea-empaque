@@ -221,6 +221,17 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **Bajar la entrada no arregla la retención.** Con `c1_entrada` a 0,17 m/s, en 10 min: 107 kits, 79 cajas retenidas seguidas, 14,3 % del tiempo con la cola pasada y 25,4 % de ocio. Coincide con la decisión 16: el límite es la mezcla de formatos.
    - **Los dos puntos de la cola se escribieron antes de la acumulación en zonas y el retorno.** Con ese diseño, que C1 acumule y la compuerta retenga es lo normal. Queda a decidir por el autor si se cambian.
 
+22. **La cara de la compuerta pasa de 500 a 530 mm** (22/12/2026). Corrige el golpe de la decisión 21.
+   - Ahora cierra 30 mm adentro de la espaciadora, que va a 0,50 m/s: la caja que se libera se separa de la de atrás antes de que baje la paleta. Es la solución habitual: dos cintas con distinta velocidad y el tope donde el hueco ya está abierto. Si hiciera falta más margen, el paso siguiente es una cinta de freno.
+   - Ensayo con cajas pegadas, en 24 cierres: con la cara a 500 mm, 10 golpes; a 530 y 540 mm, ninguno, con 17 mm libres como mínimo. Con dos semillas más, tampoco.
+23. **Pase entre cintas con barra de punta.** Las bandas dan la vuelta sobre una barra de 10 mm de diámetro y entre las dos quedan 2 mm: se ve que son dos cintas. La caja cruza un hueco de 12 mm apoyada en una y otra. En 7 cajas, la altura varía 0,002 mm.
+24. **Traba por formato en `f2-suelto`, a los 345 s** (22/12/2026). C1 quedaba llena de formatos que el kit no necesitaba y el que faltaba estaba en el retorno, sin lugar para reingresar. Se corrigió en tres partes:
+   - **Los rechazos se reponen en la tanda siguiente** (`"reponer_rechazos"`), así las cantidades aceptadas de cada formato no se separan. En 4000 sorteos de 10 min, las cajas a guardar bajan de 25 a 14 (percentil 99).
+   - **La compuerta reserva 5 zonas de C1 en lugar de 3**, las que necesita el reingreso.
+   - **El retorno guarda las cajas juntas** y devuelve solo cuando falta ese formato o ya no hay lugar.
+   - Con 4 semillas de 10 min: tres completan (111, 113 y 114 kits, 0 perdidas, 0 tomas fallidas, espera máxima de 23,1 s entre kits). La semilla 3 se cortaba a los 261 s por otro error, el de la decisión 25; corregido, completa 124 kits con 18,9 s de espera máxima.
+25. **Pase falso durante el reingreso** (22/12/2026). Mientras la caja que vuelve se acomoda de costado, el haz de su zona se libera un instante. El PLC lo contaba como un pase a la zona siguiente, la caja quedaba sin contar y el rastreo terminaba cruzando dos cajas: el delta tomaba una a 39 mm de su centro. Ahora una zona frenada por el reingreso no cuenta pases (`flancos_en_reingreso` dice cuántos se descartaron: 1 en la semilla 3).
+
 ## Alcance
 
 - **Acelerar el precálculo, antes de sumar el delta.** La auditoría de F1 marcó tres puntos que se recalculan en cada paso: `Tramo.largo` y `direccion`, `_en_cola` y las llamadas a `mj_kinematics`. Meta: `f1-suelto` en menos de 10 min de reloj, y el mismo guion byte a byte.
@@ -292,13 +303,13 @@ Fuera de alcance:
 - [x] Trayectorias de 5.º orden en arco, con enganche a la caja en movimiento (agente: opus)
 - [x] Pose de cada caja desde la cámara 1 más el seguimiento por encoder, con ruido; medir el error en el punto de toma (agente: sonnet). Con la cámara 2 sobre C1 (decisión 12)
 - [x] Ventosa que pega y suelta, y pulmón como mesa fija con lugares (agente: sonnet). Ver la decisión 13
-- [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
-- [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
-- [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
+- [x] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
+- [x] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
+- [x] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
 - [x] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet). Ver la decisión 19
 - [x] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet). Ver la decisión 20
 - [x] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet). Ver la decisión 21: hoy no se cumplen tres puntos
-- [ ] Corregir el cierre en el hueco de la compuerta, que golpea la caja de atrás (decisión 21)
+- [x] Corregir el cierre en el hueco de la compuerta, que golpea la caja de atrás (decisión 22)
 
 ## Cierre de la fase (al final, todo junto)
 
