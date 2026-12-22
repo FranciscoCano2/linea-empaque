@@ -64,6 +64,8 @@ La lógica está en `sim/linea/plc/encajonado.py`, la escena y la simulación en
 | Espera máxima entre kits | 16,8 s | 28,2 s | 14,9 s |
 | Error máximo en la bandeja | 1,19 mm | 1,27 mm | 1,17 mm |
 
+Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `docs/fase-2.md`). Con ella, la semilla oficial da 106 kits del delta y 100 encajonados, 24 cajas de envío cerradas, 21 paletizadas, el palet completo a los 505,9 s y 17,9 s de espera máxima; 0 perdidas y 0 tomas fallidas. Las semillas 1 y 3 se repitieron solo en `f2-suelto`.
+
 - En las tres: 0 cajas perdidas, 0 tomas fallidas de los tres robots y de la formadora, 0 cajas de envío incompletas y 0 bandejas que vuelven con algo encima.
 - La línea arranca vacía: la primera caja llega al palet cerca de los 2 min.
 - **Bandejas:** contra el tope del elevador quedan siempre a 0,1 mm del mismo lugar, sin giro (10 vueltas de elevador en `linea-corto`). Ciclo de los elevadores: 3,22 a 3,23 s.
