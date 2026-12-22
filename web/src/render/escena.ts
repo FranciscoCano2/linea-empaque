@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { CintaGuion, Forma, Guion, Mecanismo } from '../reproductor/guion';
+import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
+import type { CintaGuion, Forma, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
 
@@ -28,6 +29,9 @@ export class Escena {
   private readonly instancias = new Map<string, THREE.InstancedMesh>();
   private readonly cintas: CintaDibujada[] = [];
   private readonly mecanismos: MecanismoDibujado[] = [];
+  private readonly delta: THREE.Group[] = []; // en el orden de PIEZAS_DELTA
+  private readonly angulos = new Float64Array(4);
+  private readonly posesDelta = new Float64Array(7 * PIEZAS_DELTA.length);
   private readonly pos = new Float32Array(3);
   private readonly quat = new Float32Array(4);
   private readonly matriz = new THREE.Matrix4();
@@ -68,6 +72,7 @@ export class Escena {
     this.escena.add(sol, sol.target);
 
     this.armarFijos();
+    this.armarDelta();
     this.armarPiezas();
     this.redimensionar();
     window.addEventListener('resize', () => this.redimensionar());
@@ -89,11 +94,9 @@ export class Escena {
         malla = new THREE.Mesh(new THREE.PlaneGeometry(2 * g.medias[0], 2 * g.medias[1]), material);
         malla.receiveShadow = true;
       } else if (g.tipo === 'cilindro') {
-        // CylinderGeometry tiene el eje en y; el de MuJoCo va en z local
-        const geo = new THREE.CylinderGeometry(g.medias[0], g.medias[0], 2 * g.medias[1], 24).rotateX(Math.PI / 2);
         material.roughness = 0.35;
         material.metalness = 0.6;
-        malla = new THREE.Mesh(geo, material);
+        malla = new THREE.Mesh(geometriaRedonda(g), material);
         malla.castShadow = true;
       } else {
         const geo = new THREE.BoxGeometry(2 * g.medias[0], 2 * g.medias[1], 2 * g.medias[2]);
@@ -108,7 +111,8 @@ export class Escena {
           this.cintas.push({ textura, cinta });
         }
         malla = new THREE.Mesh(geo, material);
-        malla.castShadow = a >= 1;
+        // las marcas finas (los lugares del pulmón) se harían sombra a sí mismas
+        malla.castShadow = a >= 1 && Math.min(...g.medias) > 0.001;
         malla.receiveShadow = true;
       }
       malla.position.set(...g.pos);
@@ -122,6 +126,38 @@ export class Escena {
       malla.castShadow = true;
       this.escena.add(malla);
       this.mecanismos.push({ malla, mecanismo: m });
+    }
+  }
+
+  /** Brazos, barras y plataforma: un grupo por pieza, que `dibujar` ubica con la FK. */
+  private armarDelta(): void {
+    const d = this.guion.encabezado.delta;
+    if (!d) return;
+    const mallas = new Map<string, () => THREE.Mesh[]>();
+    for (const [pieza, geoms] of Object.entries(d.piezas)) {
+      // las piezas repetidas comparten geometría y material
+      const partes = geoms.map((g) => ({
+        g,
+        geo: g.tipo === 'caja' ? new THREE.BoxGeometry(2 * g.medias[0], 2 * g.medias[1], 2 * g.medias[2]) : geometriaRedonda(g),
+        mat: new THREE.MeshStandardMaterial({ color: new THREE.Color(g.color[0], g.color[1], g.color[2]), roughness: 0.45, metalness: 0.2 }),
+      }));
+      mallas.set(pieza, () =>
+        partes.map(({ g, geo, mat }) => {
+          const malla = new THREE.Mesh(geo, mat);
+          malla.position.set(...g.pos);
+          malla.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
+          malla.castShadow = true;
+          malla.receiveShadow = true;
+          return malla;
+        }),
+      );
+    }
+    for (const pieza of PIEZAS_DELTA) {
+      const grupo = new THREE.Group();
+      grupo.name = `delta_${pieza}`;
+      grupo.add(...mallas.get(pieza)!());
+      this.escena.add(grupo);
+      this.delta.push(grupo);
     }
   }
 
@@ -164,6 +200,14 @@ export class Escena {
       const x = carreraEn(m, t);
       malla.position.set(m.pos[0] + x * m.eje[0], m.pos[1] + x * m.eje[1], m.pos[2] + x * m.eje[2]);
     }
+    if (this.delta.length) {
+      angulosEn(this.guion, t, this.angulos);
+      posesDelta(this.guion.encabezado.delta!, this.angulos, this.posesDelta);
+      this.delta.forEach((grupo, k) => {
+        grupo.position.fromArray(this.posesDelta, 7 * k);
+        grupo.quaternion.fromArray(this.posesDelta, 7 * k + 3);
+      });
+    }
     this.visibles = visibles;
     this.renderer.render(this.escena, this.camara);
   }
@@ -176,6 +220,13 @@ export class Escena {
     this.camara.aspect = w / h;
     this.camara.updateProjectionMatrix();
   }
+}
+
+/** Cilindro o cápsula con el eje en z local, como en MuJoCo (three.js lo pone en y). */
+function geometriaRedonda(g: GeomFijo | GeomDelta): THREE.BufferGeometry {
+  const [radio, medio] = g.medias;
+  const geo = g.tipo === 'capsula' ? new THREE.CapsuleGeometry(radio, 2 * medio, 4, 12) : new THREE.CylinderGeometry(radio, radio, 2 * medio, 24);
+  return geo.rotateX(Math.PI / 2);
 }
 
 /** Caja maciza, o abierta arriba (fondo y cuatro paredes) como las cajas de envío. */

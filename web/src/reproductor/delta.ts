@@ -76,3 +76,37 @@ export function deVentosaAMundo(g: Guion, instante: number, pos: Float32Array | 
 }
 const angulos = new Float64Array(4);
 const centro = new Float64Array(3);
+
+/** Piezas móviles, en el orden en que `posesDelta` escribe sus poses. */
+export const PIEZAS_DELTA: readonly ('brazo' | 'barra' | 'plataforma')[] = [
+  'brazo', 'brazo', 'brazo', 'barra', 'barra', 'barra', 'barra', 'barra', 'barra', 'plataforma',
+];
+
+/** Escribe la pose en el mundo de cada pieza móvil: x, y, z y qx, qy, qz, qw (7 números por
+ * pieza). Como `poses` de delta.py: el brazo por su centro con x a lo largo, cada barra por su
+ * centro con z a lo largo y la plataforma por su centro, girada. */
+export function posesDelta(d: DeltaGuion, q: ArrayLike<number>, out: Float64Array): void {
+  plataforma(d, q, centro);
+  const [bx, by, bz] = d.base;
+  const px = centro[0] - bx, py = centro[1] - by, pz = centro[2] - bz;
+  for (let k = 0; k < 3; k++) {
+    const phi = d.giro_base + k * TERCIO;
+    const c = Math.cos(phi), s = Math.sin(phi);
+    const radial = d.radio_base + d.brazo * Math.cos(q[k]);
+    const jx = radial * c, jy = radial * s, jz = -d.brazo * Math.sin(q[k]); // codo
+    const c1 = Math.cos(phi / 2), s1 = Math.sin(phi / 2), c2 = Math.cos(q[k] / 2), s2 = Math.sin(q[k] / 2);
+    out.set([bx + (d.radio_base * c + jx) / 2, by + (d.radio_base * s + jy) / 2, bz + jz / 2,
+      -s1 * s2, c1 * s2, s1 * c2, c1 * c2], 7 * k);
+    // antebrazo: del codo a la rótula de la plataforma, z local en esa dirección
+    const ax = px + d.radio_plataforma * c, ay = py + d.radio_plataforma * s;
+    const vx = (ax - jx) / d.antebrazo, vy = (ay - jy) / d.antebrazo, vz = (pz - jz) / d.antebrazo;
+    // el giro más corto de +z a la barra; solo falla con la barra vertical, que los límites no dejan
+    const n = Math.hypot(1 + vz, vx, vy);
+    for (let j = 0; j < 2; j++) {
+      const lado = (j - 0.5) * d.separacion;
+      out.set([bx + (jx + ax) / 2 - s * lado, by + (jy + ay) / 2 + c * lado, bz + (jz + pz) / 2,
+        -vy / n, vx / n, 0, (1 + vz) / n], 7 * (3 + 2 * k + j));
+    }
+  }
+  out.set([centro[0], centro[1], centro[2], 0, 0, Math.sin(q[3] / 2), Math.cos(q[3] / 2)], 63);
+}

@@ -1,5 +1,5 @@
 // HUD y línea de tiempo: fps, tiempo simulado, cajas visibles y tamaño del guion; desde
-// F1, contadores de la entrada y el último peso. Reproducir, pausar, velocidad y saltar.
+// F1, contadores de la entrada y el último peso; desde F2, kits y cajas en el pulmón. Reproducir, pausar, velocidad y saltar.
 
 import type { Contadores } from '../reproductor/movimientos';
 import type { Reloj } from '../reproductor/reloj';
@@ -44,6 +44,12 @@ export class Controles {
           <dt>aceptadas</dt><dd data-id="aceptadas">–</dd>
           <dt>rechazadas</dt><dd data-id="rechazadas">–</dd>
           <dt>último peso</dt><dd data-id="peso">–</dd>
+          ${
+            contar(0).kits === undefined
+              ? ''
+              : `<dt>kits</dt><dd data-id="kits">–</dd>
+          <dt>en el pulmón</dt><dd data-id="pulmon">–</dd>`
+          }
         </dl>`
             : ''
         }
@@ -64,7 +70,7 @@ export class Controles {
     this.barra = $<HTMLInputElement>('barra');
     this.boton = $<HTMLButtonElement>('boton');
     const velocidad = $<HTMLSelectElement>('velocidad');
-    for (const id of ['entradas', 'aceptadas', 'rechazadas', 'peso']) {
+    for (const id of ['entradas', 'aceptadas', 'rechazadas', 'peso', 'kits', 'pulmon']) {
       const el = raiz.querySelector<HTMLElement>(`[data-id="${id}"]`);
       if (el) this.filas[id] = el;
     }
@@ -98,6 +104,10 @@ export class Controles {
       this.filas.entradas.textContent = String(c.entradas);
       this.filas.aceptadas.textContent = String(c.aceptadas);
       this.filas.rechazadas.textContent = String(c.rechazadas);
+      if (c.kits !== undefined) {
+        this.filas.kits.textContent = String(c.kits);
+        this.filas.pulmon.textContent = String(c.enPulmon);
+      }
       const u = c.ultimoPeso;
       this.filas.peso.textContent = u ? `${u.formato} · ${GRAMOS.format(u.gramos)} g` : '–';
       this.filas.peso.classList.toggle('rechazo', !!u && !u.aceptada);

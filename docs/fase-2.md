@@ -165,7 +165,8 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **Qué cambió:** el estado de la trayectoria y las cuentas del delta con números simples en lugar de arreglos chicos; la búsqueda de duración descarta mirando primero los picos; la previsión de las zonas se corre solo si hay una caja útil; cada haz tira su rayo solo si algo móvil puede tocarlo; y el arrastre de las cintas agrupa los contactos sin ordenar.
    - **Comprobación:** posiciones, velocidades, fuerzas y piezas del delta iguales bit a bit en cada paso, en 90 s de `f2-suelto` y 20 s de `f1-corto`. Además, 330 s de `f2-suelto` con el mismo estado cada 0,5 s, traba incluida.
    - **Cuidado con el último bit:** en `Cintas.aplicar`, cambiar el orden de una suma ya cambia el guion.
-   - **Contra la meta:** las mediciones de 20 a 60 s dan entre 0,72 y 0,90 para `f2-suelto` y entre 0,86 y 1,00 para `f1-suelto`, según la carga de la PC. Son unos 7 a 9 min y 9 a 10 min para los 10 simulados, sin contar la exportación del guion: `f2-suelto` entra en los 15 y `f1-suelto` queda al límite de los 10. Se mide con las corridas enteras al cerrar la fase.
+   - **Contra la meta:** las mediciones de 20 a 60 s dan entre 0,72 y 0,90 para `f2-suelto` y entre 0,86 y 1,00 para `f1-suelto`, según la carga de la PC. Son unos 7 a 9 min y 9 a 10 min para los 10 simulados, sin contar la exportación del guion: `f2-suelto` entraría en los 15 y `f1-suelto` queda al límite de los 10. Se mide con las corridas enteras al cerrar la fase.
+     - **La estimación se quedó corta:** la primera corrida entera de `f2-suelto`, con la exportación, tardó 18,8 min (1.127,7 s), con el reproductor abierto en dos navegadores y otras tareas a la vez. Con más cajas en la línea, cada segundo simulado cuesta más que en los primeros 20 a 60 s. Hay que repetirla con la PC libre: hoy la meta de 15 min no está demostrada.
 18. **Entrada balanceada por tandas** (elegida por el autor el 22/12/2026). Las cajas llegan en tandas de 30, con 10 de cada formato en orden al azar (`"tanda": 30` en el generador de `f2-suelto` y `f2-corto`).
    - Cada caja se sortea entre las que le quedan a su tanda, con los mismos siete números por caja: la secuencia sigue sin depender de la duración. Sin `tanda`, como en F1, la secuencia es la de antes.
    - Con los rechazos de la balanza, el excedente máximo en 10 min queda entre 9 y 16 cajas en seis semillas. La línea guarda unas 20. La semilla de `f2-suelto` es la más exigente (16).
@@ -187,8 +188,13 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **Motores:** las zonas de C1 y el retorno llevan su rampa y las órdenes de arranque y parada.
    - **Además:** los empujadores de desvío y reingreso con sus disparos, las tomas y sueltas con su lugar (C1, pulmón o bandeja) y los kits con sus cajas, para el HUD.
    - **Medido en `f2-corto`, 60 s**, con el lector contra la simulación cada 37 ms: plataforma a 0,26 mm como máximo, caja pegada a 0,30 mm y cintas con arranques sin diferencia. En las cajas de la línea y en las que caen, el error entre muestras llega a 0,73 mm y 1,97 mm: viene del muestreo a 100 Hz y ya estaba en v2.
-   - Pesa 0,30 MB por minuto simulado (límite: 0,5) y sale idéntico byte a byte al repetir. En ese minuto no hubo desvíos ni reingresos: falta verlos en el guion de `f2-suelto`.
+   - Pesa 0,30 MB por minuto simulado (límite: 0,5) y sale idéntico byte a byte al repetir. El de `f2-suelto`, de 10 min, pesa 3,8 MB (0,38 por minuto).
    - El lector también abre v1 y v2. Los guiones de F1 en `salidas/` siguen en v2 hasta que se recalculen al cierre; hasta entonces falla el test de la web que pide la versión actual en `f1-corto`.
+20. **Delta en el reproductor** (`web/src/reproductor/delta.ts` y `web/src/render/escena.ts`).
+   - El navegador interpola los ángulos, aplica la FK y ubica los tres brazos, las seis barras y la plataforma. Las poses coinciden con las de Python (diferencia máxima de 1e-13 en 196 poses).
+   - El HUD suma los kits completos y las cajas en el pulmón. El guion por defecto pasa a ser `f2-suelto`.
+   - Visto en Chrome: toma, traslado, kit en la bandeja, desvío (73 s) y reingreso (82 s).
+   - **Rendimiento:** entre 97 y 114 fps en Chrome de escritorio a 1600 × 900, con 445 llamadas de dibujo por cuadro. Falta el celular. Si no llega a 30 fps, lo primero es unir la geometría fija, que hoy va en una malla por pieza.
 
 ## Alcance
 
@@ -265,7 +271,7 @@ Fuera de alcance:
 - [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
 - [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
 - [x] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet). Ver la decisión 19
-- [ ] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet)
+- [x] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet). Ver la decisión 20
 - [ ] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet)
 
 ## Cierre de la fase (al final, todo junto)
