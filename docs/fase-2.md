@@ -231,6 +231,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **El retorno guarda las cajas juntas** y devuelve solo cuando falta ese formato o ya no hay lugar.
    - Con 4 semillas de 10 min: tres completan (111, 113 y 114 kits, 0 perdidas, 0 tomas fallidas, espera máxima de 23,1 s entre kits). La semilla 3 se cortaba a los 261 s por otro error, el de la decisión 25; corregido, completa 124 kits con 18,9 s de espera máxima.
 25. **Pase falso durante el reingreso** (22/12/2026). Mientras la caja que vuelve se acomoda de costado, el haz de su zona se libera un instante. El PLC lo contaba como un pase a la zona siguiente, la caja quedaba sin contar y el rastreo terminaba cruzando dos cajas: el delta tomaba una a 39 mm de su centro. Ahora una zona frenada por el reingreso no cuenta pases (`flancos_en_reingreso` dice cuántos se descartaron: 1 en la semilla 3).
+26. **Reingreso a medias** (22/12/2026, auditoría de cierre). El PLC del retorno frena las zonas de C1 y unos 100 ms después dispara el empujador. Si en ese lapso el planificador dejaba de pedir la caja, no disparaba ni soltaba las zonas, y la compuerta quedaba cerrada. Pasó una vez en `linea-suelto`: 6,35 s frenado, a los 264,8 s. Ahora un reingreso empezado se completa siempre. El criterio suma el punto "sin trabas": nunca más de 60 s sin un kit, contando el principio y el final.
 
 ## Alcance
 
@@ -308,7 +309,7 @@ Fuera de alcance:
 - [x] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
 - [x] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet). Ver la decisión 19
 - [x] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet). Ver la decisión 20
-- [x] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet). Ver la decisión 21: hoy no se cumplen tres puntos
+- [x] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet). Ver la decisión 21: ahí no se cumplían tres puntos; lo medido al cierre está en el informe r03
 - [x] Corregir el cierre en el hueco de la compuerta, que golpea la caja de atrás (decisión 22)
 
 ## Cierre de la fase (al final, todo junto)
@@ -321,7 +322,7 @@ Fuera de alcance:
    - planificador con secuencias armadas a mano (incluida la que trabaría la línea sin el pulmón);
    - compuerta;
    - C2 a demanda;
-   - guion v3 de ida y vuelta;
+   - guion de ida y vuelta (hoy v5);
    - determinismo;
    - FK del reproductor contra la de Python.
 2. **Auditoría:** revisión del código por un subagente que no lo escribió (opus: hay cinemática).

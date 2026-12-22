@@ -40,6 +40,7 @@ CADA_DISTANCIA = 4           # pasos entre mediciones de la distancia de la plat
 MARGEN_LIMITES = 1e-3        # fracción: las trayectorias se verifican cada 2 ms y acá se miran cada 1
 SOLAPE_PLATAFORMA_MM = 0.5   # la ventosa apoya sobre la caja que toma: más que esto es atravesar
 FRENADA = 0.5                # fracción de la velocidad de la entrada: más lenta, la frena la compuerta
+ESPERA_TRABA_S = 60.0        # s sin un kit para dar la línea por trabada (también al principio y al final)
 
 
 class Solapes(Penetracion):
@@ -294,6 +295,8 @@ def main() -> None:
          ki["kits"] > 0 and ki["incompletos"] == 0 and ki["bandejas_que_salieron"] == ki["kits"]
          and ki["error_max_mm"] < 2 and ki["giro_max_grados"] < 1),
         ("Ninguna caja perdida", str(de), not {"perdida", "fuera_de_lugar"} & set(de)),
+        (f"Sin trabas: nunca más de {f(ESPERA_TRABA_S, 0)} s sin un kit", f"{f(ki['mayor_espera_s'], 1)} s la mayor espera",
+         ki["mayor_espera_s"] <= ESPERA_TRABA_S),
         ("El pulmón nunca se llena", f"{ab['pulmon_max']} de {ab['pulmon_lugares']}",
          ab["pulmon_max"] < ab["pulmon_lugares"]),
         ("La cola no pasa del borde de la zona del delta",

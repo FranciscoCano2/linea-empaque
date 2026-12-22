@@ -27,6 +27,7 @@ from linea.plc.acumulacion import Acumulacion
 from linea.plc.compuerta import Compuerta
 from linea.plc.planificador import Planificador
 from linea.plc.rastreo import Rastreo
+from linea.plc.retorno import CajaRetorno, Retorno
 
 DATOS_WEB = RAIZ / "web" / "src" / "reproductor" / "datos" / "delta.json"
 
@@ -255,6 +256,78 @@ def test_permiso_guarda_las_zonas_del_reingreso():
     assert a.permiso()
     a.reingreso_pendiente = True
     assert not a.permiso()
+
+
+# --- cinta de retorno ------------------------------------------------------------------------------
+
+class _Recta:
+    largo = 1.31
+
+
+def _retorno(cajas_s: list[float]) -> tuple[Retorno, Acumulacion]:
+    a = _zonas(2)
+    r = Retorno(_Recta(), 1.0, 0.25, 2.5, 0.71, 0.71, 0.1, 0.1, 2, a)
+    r.cajas = [CajaRetorno("F1", 0.06, 0.1, k, s) for k, s in enumerate(cajas_s)]
+    return r, a
+
+
+def _girar(r: Retorno, a: Acumulacion, desde: float, hasta: float, devolver) -> list[tuple[float, str]]:
+    out = []
+    for k in range(int(round(desde * 1000)), int(round(hasta * 1000))):
+        t = k / 1000
+        r.devolver = devolver(t)
+        x = r.scan(t)
+        if x is not None:
+            out.append((t, x[0]))
+        a.scan(t, False, [False] * 12)
+        a.avanzar(0.001)
+        r.avanzar(0.001)
+    return out
+
+
+def test_reingreso_frena_dispara_y_suelta():
+    r, a = _retorno([1.03])                                  # ya en la posición de espera
+    disparos = _girar(r, a, 0.0, 2.0, lambda t: t < 0.5)
+    assert [n for _, n in disparos] == ["reingreso"] and disparos[0][0] == pytest.approx(0.25 / 2.5, abs=3e-3)
+    assert not any(a.e.forzada) and all(a.e.marcha[k] for k in range(4)) and a.permiso()
+    assert a.e.cuenta[2] == 1 and r.cajas == []
+
+
+def test_reingreso_empezado_no_queda_a_medias():
+    """El planificador deja de pedirlo entre que el PLC frena las zonas y sale el empujador."""
+    r, a = _retorno([1.03])
+    disparos = _girar(r, a, 0.0, 2.0, lambda t: t < 0.05)
+    assert [n for _, n in disparos] == ["reingreso"] and disparos[0][0] < 0.2
+    assert not any(a.e.forzada) and a.permiso()
+
+
+def test_reingreso_pedido_sin_lugar_se_puede_cancelar():
+    r, a = _retorno([1.03])
+    a.e.cuenta[1] = 1                                        # una caja en las zonas del reingreso
+    assert _girar(r, a, 0.0, 1.0, lambda t: True) == [] and not a.permiso()
+    assert _girar(r, a, 1.0, 1.01, lambda t: False) == [] and a.permiso() and not any(a.e.forzada)
+
+
+def test_desvio_espera_al_retorno_quieto_y_descuenta_al_volver():
+    r, a = _retorno([])
+    a.e.cuenta[11] = 1
+    assert r.puede_desviar(0.0)
+    r.pedir_desvio(CajaRetorno("F2", 0.08, 0.12, 9, 0.1))
+    assert _girar(r, a, 0.0, 0.70, lambda t: False) == [(0.0, "desvio")]
+    assert a.e.cuenta[11] == 1 and not r.puede_desviar(0.69)      # la paleta todavía no volvió
+    _girar(r, a, 0.70, 0.75, lambda t: False)
+    assert a.e.cuenta[11] == 0
+
+
+def test_retorno_lleno():
+    r, _ = _retorno([1.03, 0.1])                             # la primera no avanza más y la última tapa la caída
+    assert r.lleno() and not r.puede_desviar(5.0)
+    r.mirar(set(), True)
+    assert r.devolver
+    r.mirar(set(), False)
+    assert not r.devolver
+    r.mirar({"F1"}, False)
+    assert r.devolver
 
 
 # --- planificador, con secuencias armadas a mano ---------------------------------------------------

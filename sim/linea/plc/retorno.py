@@ -127,7 +127,9 @@ class Retorno:
             acum.forzar(range(self.zona + 2), False)
             self.zonas_frenadas = self.disparado = False
         primera = self.cajas[0] if self.cajas else None
-        esperando = (self.devolver and primera is not None and quieto and not self.disparado
+        # con las zonas ya frenadas el reingreso se completa aunque el planificador deje de pedirlo:
+        # a medias quedarían frenadas y la compuerta cerrada
+        esperando = ((self.devolver or self.zonas_frenadas) and primera is not None and quieto and not self.disparado
                      and primera.s - primera.largo / 2 >= self.s_trasero - self.frenado - 1e-6)
         if esperando:
             if not self.zonas_frenadas and acum.libre_para_reingreso(self.zona):
