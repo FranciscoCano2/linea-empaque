@@ -194,16 +194,20 @@ def test_plc_ventana_invadida_va_a_rechazo():
 
 
 def test_validar_campo(u):
-    emp = disp_mod.cargar(u.disposicion).empujador
-    validar_campo(u, 0.5, emp, 0.2)
+    disp = disp_mod.cargar(u.disposicion)
+    emp, largo = disp.empujador, disp.cintas[disp.balanza].largo
+    validar_campo(u, 0.5, emp, 0.2, largo)
     chico = dataclasses.replace(u, generador=dataclasses.replace(u.generador, hueco=(0.001, 0.07)))
-    with pytest.raises(ValueError, match="balanza"):
+    with pytest.raises(ValueError, match="hueco mínimo sobre la balanza"):
         validar_campo(dataclasses.replace(chico, cintas={**u.cintas, "c1_entrada": dataclasses.replace(
-            u.cintas["c1_entrada"], velocidad=0.5)}), 0.5, emp, 0.2)
+            u.cintas["c1_entrada"], velocidad=0.5)}), 0.5, emp, 0.2, largo)
     with pytest.raises(ValueError, match="tarda"):           # vuelve después de que llega la siguiente
-        validar_campo(u, 0.5, dataclasses.replace(emp, t_espera=0.2), 0.2)
+        validar_campo(u, 0.5, dataclasses.replace(emp, t_espera=0.2), 0.2, largo)
     with pytest.raises(ValueError, match="no volvió"):       # la siguiente choca la paleta que vuelve
-        validar_campo(u, 0.5, dataclasses.replace(emp, t_salida=0.14), 0.2)
+        validar_campo(u, 0.5, dataclasses.replace(emp, t_salida=0.14), 0.2, largo)
+    with pytest.raises(ValueError, match="acortar la ventana"):    # la F3 no está entera los 105 ms (F2)
+        f2 = cargar(RAIZ / "universos" / "f2-corto.json")
+        validar_campo(dataclasses.replace(f2, ventana_pesaje=0.1), 0.5, emp, 0.2, largo)
 
 
 # --- simulación ------------------------------------------------------------------------------
