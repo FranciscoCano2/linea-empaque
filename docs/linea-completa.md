@@ -21,7 +21,7 @@ La lógica está en `sim/linea/plc/encajonado.py`, la escena y la simulación en
 4. **El SCARA va de C2 a C3 por el lado de afuera**, lejos de la cerradora.
 5. **C2 y C3 a demanda.** C2 indexa con el kit completo, si la última bandeja está vacía y el SCARA, arriba. C3 indexa con la caja llena, si la siguiente ya está armada, la cerradora terminó y el último puesto está libre.
 6. **Movimientos de quieto a quieto** (5.º orden), en coordenadas cilíndricas alrededor de cada robot. Son lo más simple; unir la subida, el giro y la bajada ahorra tiempo de ciclo.
-7. **Guion v4:** suma `robots` (medidas, piezas, estados del PLC y claves de los cuatro ejes) y `final` (kits encajonados, cierres, cajas en el palet y palets). Las bandejas, las planchas y los palets son piezas, como las cajas; los elevadores y el carro de la formadora van entre los mecanismos.
+7. **El guion** suma `robots` (medidas, piezas, estados del PLC y claves de los cuatro ejes) y `final` (kits encajonados, cierres, cajas en el palet y palets). Las bandejas, las planchas y los palets son piezas, como las cajas; los elevadores y el carro de la formadora van entre los mecanismos.
 8. **Cámara inicial del lado del palet**, desde donde se ven las tres cintas y los tres robots.
 
 ### Bandejas, cajas y palets reales (elegidas por el autor el 22/12/2026)
@@ -33,6 +33,20 @@ La lógica está en `sim/linea/plc/encajonado.py`, la escena y la simulación en
 13. **La formadora se carga de costado** (+y), no por la punta de C3: así la celda no se alarga. El SCARA sube 60 mm más para pasar por arriba de su techo.
 14. **Una sola salida de palets.** Si se completa otro palet y la salida sigue ocupada, el paletizador espera (`salida_ocupada`). En 10 min se completa uno. Las cajas del palet que ya salió quedan quietas y dejan de simularse, porque nada más las toca.
 15. **Sensores de C1 frente a los empujadores del retorno:** pasan a ser réflex, de un solo lado. Las cajas desviadas atravesaban el emisor.
+
+### Guion v5 (22/12/2026)
+
+16. **Mismas claves, guardadas mejor.** Con las estaciones nuevas el guion llegaba a 0,49 MB por minuto, contra un límite de 0,5, y el 94 % eran claves en 32 bits. Ahora cada columna (t, x, y, z, giro, ejes de los robots) se guarda como enteros, en diferencias entre una clave y la siguiente, y el archivo va comprimido con zlib. No se sacó ninguna clave.
+17. **Resolución:** 0,01 mm y 0,00001 rad. El redondeo mueve las cajas menos de 0,01 mm, contra los 0,5 mm de tolerancia de las claves; con más resolución crece el archivo y no se gana nada.
+18. **La compresión es parte del archivo**, no del servidor: el tamaño no depende de cómo esté configurado Caddy. El navegador lo descomprime con `DecompressionStream` (Chrome 80, Safari 16.4, Firefox 113 o más nuevos). Leer el de 10 min tarda unos 30 ms en la PC; falta medirlo en un celular.
+19. **Las versiones 2, 3 y 4 ya no se leen.** Los guiones de `salidas/` se convirtieron a v5; recalcular `linea-corto` da el mismo archivo, byte a byte, que convertirlo. La v1 sigue, para F0.
+
+| Guion | Antes | v5 |
+| --- | --- | --- |
+| `linea-suelto` (10 min) | 4,91 MB | 0,56 MB |
+| `f1-suelto` (10 min) | 3,98 MB | 0,50 MB |
+| `f2-suelto` (10 min) | 2,25 MB | 0,29 MB |
+| `linea-corto` (1 min) | 0,48 MB | 0,06 MB |
 
 ## Medido
 
@@ -53,7 +67,7 @@ La lógica está en `sim/linea/plc/encajonado.py`, la escena y la simulación en
 - En las tres: 0 cajas perdidas, 0 tomas fallidas de los tres robots y de la formadora, 0 cajas de envío incompletas y 0 bandejas que vuelven con algo encima.
 - La línea arranca vacía: la primera caja llega al palet cerca de los 2 min.
 - **Bandejas:** contra el tope del elevador quedan siempre a 0,1 mm del mismo lugar, sin giro (10 vueltas de elevador en `linea-corto`). Ciclo de los elevadores: 3,22 a 3,23 s.
-- **Guion:** 4,91 MB para 10 min (0,49 MB por minuto; el límite es 0,5). Antes de estas estaciones eran 0,43: casi no queda margen.
+- **Guion:** 0,56 MB para 10 min (0,056 MB por minuto; el límite es 0,5). Con el formato anterior eran 4,91 MB.
 - **Precálculo:** entre 1089 y 1118 s de reloj, con tres a cinco corridas a la vez. Falta medirlo con la PC libre; el límite de F2 es de 15 min.
 - **Repetición:** `linea-corto` precalculado dos veces da el mismo archivo, byte a byte. `f2-corto` da los mismos movimientos que antes de estos cambios.
 - **Choques** (entre todo lo que dibuja el guion, cada 0,2 s, en `linea-corto` entero y 100 s de `linea-suelto` que incluyen el cambio de palet): lo mayor es 1,4 mm, de la plancha con el primer rodillo de C3, que solo se dibuja y queda dentro del túnel. Entre cajas, menos de 1 mm.

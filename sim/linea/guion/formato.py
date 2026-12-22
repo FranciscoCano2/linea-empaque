@@ -1,15 +1,26 @@
-"""Formato del guion (v1 en F0, v2 en F1, v3 con el delta, v4 con la línea completa): un encabezado JSON y bloques binarios de
-claves.
+"""Formato del guion: un encabezado JSON y las claves en binario. Hay dos versiones: la 1, de F0, y la 5,
+de las líneas (la 2, la 3 y la 4 guardaban las claves como la 1 y ya no se leen).
 
     bytes 0-7    firma b"GUION\\0" + versión (u16, little endian)
     bytes 8-11   largo L del encabezado JSON en bytes (u32, little endian)
+
+Versión 1, sin comprimir:
+
     12 .. 12+L   encabezado JSON en UTF-8, relleno con espacios hasta múltiplo de 4
     después      claves de todas las piezas, una detrás de otra, 24 bytes cada una:
                  t (f32, s) · x, y, z (f32, m) · qw, qx, qy, qz (i16, escala 32767)
-    al final     desde v3, claves del delta (`delta.claves` en el encabezado), 20 bytes cada una:
-                 paso (u32, pasos de `paso_s`) · θ0, θ1, θ2, giro (f32, rad)
-                 y, desde v4, las de cada robot de `robots`, en ese orden y con el mismo formato:
-                 paso · los cuatro ejes de cinematica/brazos.py (rad, o m la caña del SCARA)
+
+Versión 5: lo que sigue a los 12 bytes va comprimido con zlib. Descomprimido:
+
+    0 .. L       encabezado JSON en UTF-8
+    después      por columnas: t, x, y, z, qw, qx, qy, qz de las claves de todas las piezas; paso y
+                 los cuatro ejes de las del delta, y lo mismo de cada robot de `robots`, en ese orden
+
+Cada columna son enteros: el valor dividido por su resolución (`resolucion` en el encabezado; los
+cuaterniones, 1/32767). De cada uno se guarda la diferencia con el anterior (i32), y la columna va por
+planos: primero el byte bajo de todas las diferencias, después el segundo, el tercero y el alto. Las
+diferencias son chicas y se repiten, así que comprimen muy bien. En memoria las claves
+son siempre las de CLAVE y CLAVE_DELTA.
 
 El encabezado lleva la escena fija (geoms con forma, medidas, pose y color), las cintas
 (para mover la textura), las formas de las piezas y, por cada pieza, su forma, peso,
@@ -25,6 +36,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import struct
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,9 +48,8 @@ from .reduccion import continuar_hemisferio, reducir, reducir_articular
 
 FIRMA = b"GUION\0"
 VERSION = 1           # F0: una cinta, un formato
-VERSION_LINEA = 3     # desde F1 (v2; v3 suma el delta): ver armar_linea
-VERSION_FINAL = 4     # suma el SCARA, la cerradora y el paletizador
-VERSIONES = (1, 2, 3, 4)
+VERSION_LINEA = 5     # las líneas, desde F1: ver armar_linea
+RES_POS, RES_EJE = 1e-5, 1e-5      # m; rad (o m, en la caña del SCARA). La tolerancia de las claves es 50 veces mayor
 CLAVE = np.dtype([("t", "<f4"), ("p", "<f4", 3), ("q", "<i2", 4)])
 assert CLAVE.itemsize == 24
 CLAVE_DELTA = np.dtype([("paso", "<u4"), ("q", "<f4", 4)])
@@ -90,30 +101,80 @@ class Guion:
 
     def a_bytes(self) -> bytes:
         js = json.dumps(self.encabezado, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        js += b" " * (-len(js) % 4)
-        return FIRMA + struct.pack("<H", self.encabezado["version"]) + struct.pack("<I", len(js)) + js + \
-            self.claves.tobytes() + self.claves_delta.tobytes() + b"".join(c.tobytes() for c in self.claves_robots)
+        version = self.encabezado["version"]
+        if version == VERSION:
+            js += b" " * (-len(js) % 4)
+            cuerpo = js + self.claves.tobytes()
+        else:
+            res = self.encabezado["resolucion"]
+            columnas = _enteros(self.claves, res)
+            for c in (self.claves_delta, *self.claves_robots):
+                columnas += _enteros_ejes(c, res)
+            cuerpo = zlib.compress(js + b"".join(_por_planos(c) for c in columnas), 9)
+        return FIRMA + struct.pack("<HI", version, len(js)) + cuerpo
 
     @classmethod
     def de_bytes(cls, datos: bytes) -> "Guion":
         if datos[:6] != FIRMA:
             raise ValueError("no es un guion")
-        (version,) = struct.unpack_from("<H", datos, 6)
-        if version not in VERSIONES:
+        version, largo = struct.unpack_from("<HI", datos, 6)
+        if version not in (VERSION, VERSION_LINEA):
             raise ValueError(f"versión de guion {version} no soportada")
-        (largo,) = struct.unpack_from("<I", datos, 8)
-        enc = json.loads(datos[12:12 + largo].decode("utf-8"))
-        n, n_delta = sum(p["claves"] for p in enc["piezas"]), enc.get("delta", {}).get("claves", 0)
-        fin = 12 + largo + n * CLAVE.itemsize
-        partes = []
-        for k in (n_delta, *(r["claves"] for r in enc.get("robots", ()))):
-            if len(datos) < fin + k * CLAVE_DELTA.itemsize:
+        cuerpo = datos[12:] if version == VERSION else zlib.decompress(datos[12:])
+        enc = json.loads(cuerpo[:largo].decode("utf-8"))
+        n = sum(p["claves"] for p in enc["piezas"])
+        if version == VERSION:
+            if len(cuerpo) != largo + n * CLAVE.itemsize:
                 raise ValueError("el guion está cortado o le sobran datos")
-            partes.append(np.frombuffer(datos, CLAVE_DELTA, k, fin))
-            fin += k * CLAVE_DELTA.itemsize
-        if len(datos) != fin:
+            return cls(enc, np.frombuffer(cuerpo, CLAVE, n, largo))
+        ejes = [enc.get("delta", {}).get("claves", 0), *(r["claves"] for r in enc.get("robots", ()))]
+        if len(cuerpo) != largo + 4 * (8 * n + 5 * sum(ejes)):
             raise ValueError("el guion está cortado o le sobran datos")
-        return cls(enc, np.frombuffer(datos, CLAVE, n, 12 + largo), partes[0], partes[1:])
+        fin = largo
+
+        def columnas(cuantas: int, k: int) -> list[np.ndarray]:
+            nonlocal fin
+            salida = []
+            for _ in range(cuantas):
+                planos = np.frombuffer(cuerpo, np.uint8, 4 * k, fin).reshape(4, k)
+                salida.append(np.cumsum(planos.T.copy().view("<i4")[:, 0], dtype=np.int64) if k else np.zeros(0, np.int64))
+                fin += 4 * k
+            return salida
+
+        res = enc["resolucion"]
+        claves = _claves_de(columnas(8, n), res)
+        partes = [_ejes_de(columnas(5, k), res) for k in ejes]
+        return cls(enc, claves, partes[0], partes[1:])
+
+
+# --- columnas de la versión 5 -----------------------------------------------------------------
+
+def _enteros(c: np.ndarray, res: dict) -> list[np.ndarray]:
+    return [np.round(c["t"].astype(float) / res["t_s"]).astype(np.int64),
+            *(np.round(c["p"][:, k].astype(float) / res["pos_m"]).astype(np.int64) for k in range(3)),
+            *(c["q"][:, k].astype(np.int64) for k in range(4))]
+
+
+def _enteros_ejes(c: np.ndarray, res: dict) -> list[np.ndarray]:
+    return [c["paso"].astype(np.int64), *(np.round(c["q"][:, k].astype(float) / res["eje"]).astype(np.int64) for k in range(4))]
+
+
+def _por_planos(x: np.ndarray) -> bytes:
+    return np.diff(x, prepend=0).astype("<i4").view(np.uint8).reshape(-1, 4).T.tobytes()
+
+
+def _claves_de(columnas: list[np.ndarray], res: dict) -> np.ndarray:
+    c = np.zeros(len(columnas[0]), dtype=CLAVE)
+    c["t"] = columnas[0] * res["t_s"]
+    c["p"] = np.stack(columnas[1:4], axis=1) * res["pos_m"]
+    c["q"] = np.stack(columnas[4:], axis=1)
+    return c
+
+
+def _ejes_de(columnas: list[np.ndarray], res: dict) -> np.ndarray:
+    c = np.zeros(len(columnas[0]), dtype=CLAVE_DELTA)
+    c["paso"], c["q"] = columnas[0], np.stack(columnas[1:], axis=1) * res["eje"]
+    return c
 
 
 def armar(r: Resultado) -> Guion:
@@ -243,7 +304,7 @@ def _delta_js(r, disp, claves: int) -> dict:
 
 
 def armar_linea(r) -> Guion:
-    """Guion v3, desde F2 (v2 en F1). El encabezado suma a v1:
+    """Guion de una línea (v5). El encabezado suma a v1:
 
     - formas de varios tipos: "caja" (maciza) y "caja_abierta" (fondo y paredes, con `pared`);
     - por pieza, formato, defecto inyectado y destino (retirada, rechazo, perdida o "");
@@ -252,11 +313,11 @@ def armar_linea(r) -> Guion:
       la posición de cada cinta en el tiempo con el mismo perfil;
     - mecanismos: los empujadores (geom, pose en reposo, eje, perfil y disparos) y, si la
       disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos);
-    - desde v3, con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
+    - con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
-    - desde v4, `robots` (SCARA y paletizador: medidas, piezas, estados y claves; las cajas que llevan
-      usan los marcos 2 y 3), el palet entre los mecanismos y los hitos del final de la línea;
+    - con el final de la línea, `robots` (SCARA y paletizador: medidas, piezas, estados y claves; las cajas que llevan
+      usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets);
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida.
     """
@@ -464,9 +525,11 @@ def armar_linea(r) -> Guion:
             "palets_s": [_r(t) for t in r.final.palets],
         }
 
+    res = {"t_s": u.paso, "pos_m": RES_POS, "eje": RES_EJE}
     enc = {
         **extra,
-        "version": VERSION_LINEA if r.final is None else VERSION_FINAL,
+        "version": VERSION_LINEA,
+        "resolucion": res,
         "universo": u.nombre,
         "config": u.config,
         "mujoco": mujoco.__version__,
@@ -483,7 +546,9 @@ def armar_linea(r) -> Guion:
         "piezas": piezas_js,
     }
     claves = np.concatenate(bloques) if bloques else np.zeros(0, dtype=CLAVE)
-    return Guion(enc, claves, claves_delta, claves_robots)
+    # en memoria, los mismos valores que se van a leer del archivo
+    return Guion(enc, _claves_de(_enteros(claves, res), res),
+                 *(lambda d, *rs: (d, list(rs)))(*(_ejes_de(_enteros_ejes(c, res), res) for c in (claves_delta, *claves_robots))))
 
 
 def _cintas(r: Resultado):

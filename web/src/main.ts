@@ -1,7 +1,7 @@
 import './estilo.css';
 import { Controles } from './hmi/controles';
 import { Escena } from './render/escena';
-import { leerGuion } from './reproductor/guion';
+import { abrirGuion } from './reproductor/guion';
 import { contadores } from './reproductor/movimientos';
 import { Reloj } from './reproductor/reloj';
 
@@ -14,7 +14,7 @@ async function iniciar(): Promise<void> {
   const app = document.getElementById('app')!;
   const resp = await fetch(`./${encodeURIComponent(nombre)}.guion`);
   if (!resp.ok) throw new Error(`no se pudo cargar el guion ${nombre} (${resp.status})`);
-  const guion = leerGuion(await resp.arrayBuffer());
+  const guion = await abrirGuion(await resp.arrayBuffer());
 
   const escena = new Escena(app, guion);
   const reloj = new Reloj(guion.encabezado.duracion_s);

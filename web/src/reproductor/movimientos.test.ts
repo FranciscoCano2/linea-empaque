@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { leerGuion, VERSION_LINEA, type CintaGuion, type Encabezado, type Mecanismo } from './guion';
+import { abrirGuion, VERSION_LINEA, type CintaGuion, type Encabezado, type Mecanismo } from './guion';
 import { carreraEn, contadores, posicionCinta, tramoIndexado, ultimoHasta } from './movimientos';
 
 // C2 de f1-suelto: paso 360 mm, 0,6 m/s, 2 m/s² (trapecio: 0,3 s acelerando, 0,3 s a velocidad)
@@ -105,11 +105,11 @@ describe('contadores', () => {
 // el guion real, si se corrió el precálculo: los contadores del reproductor tienen que terminar
 // en los del PLC grabados por Python, y las cintas indexadas en su último paso
 const real = new URL('../../../salidas/guiones/f1-corto.guion', import.meta.url);
-describe.runIf(existsSync(real))('guion real de f1-corto', () => {
+describe.runIf(existsSync(real))('guion real de f1-corto', async () => {
   const b = existsSync(real) ? readFileSync(real) : Buffer.alloc(0);
-  const g = existsSync(real) ? leerGuion(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) : null;
+  const g = existsSync(real) ? await abrirGuion(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) : null;
 
-  it('es v2 y los contadores cierran con las métricas', () => {
+  it('es v5 y los contadores cierran con las métricas', () => {
     const enc = g!.encabezado;
     expect(enc.version).toBe(VERSION_LINEA);
     const m = enc.metricas!;

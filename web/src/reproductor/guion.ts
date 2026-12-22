@@ -1,15 +1,12 @@
-// Lectura del guion, versiones 1 (F0), 2 (F1), 3 (con el delta) y 4 (línea completa). El formato está descripto en
-// sim/linea/guion/formato.py; v2 suma datos al encabezado; v3, el
-// delta y sus claves, y v4, el SCARA y el paletizador.
+// Lectura del guion, versiones 1 (F0) y 5 (las líneas). El formato está descripto en sim/linea/guion/formato.py.
 //
 //   bytes 0-7    "GUION\0" + versión (u16)
 //   bytes 8-11   largo L del encabezado JSON (u32)
-//   12 .. 12+L   encabezado JSON
-//   después      claves de 24 bytes: t (f32) · x, y, z (f32) · qw, qx, qy, qz (i16 / 32767)
-//   al final     v3: claves del delta de 20 bytes: paso (u32) · θ0, θ1, θ2, giro (f32)
-//                v4: y las de cada robot, iguales: paso (u32) · sus cuatro ejes (f32)
+//   v1           encabezado JSON y claves de 24 bytes: t (f32) · x, y, z (f32) · qw, qx, qy, qz (i16 / 32767)
+//   v5           todo lo que sigue, comprimido con zlib: el encabezado y las claves por columnas (las de las
+//                piezas y las de los ejes de cada robot), en diferencias enteras y por planos de bytes
 //
-// Las claves se pasan a arreglos separados (t, posiciones, giros) para interpolar rápido.
+// Las claves quedan en arreglos separados (t, posiciones, giros) para interpolar rápido.
 
 export interface GeomFijo {
   nombre: string;
@@ -166,15 +163,16 @@ export interface Encabezado {
   formas: Record<string, Forma | FormaCompuesta>;
   max_en_escena: number;
   piezas: PiezaGuion[];
-  // desde v2
+  // desde acá, solo en las líneas (v5)
+  resolucion?: { t_s: number; pos_m: number; eje: number }; // cuánto vale una unidad de cada columna
   mecanismos?: Mecanismo[];
   flancos?: Record<string, number[]>;
   pesajes?: Pesaje[];
   metricas?: Record<string, number>;
-  // desde v3, si la línea tiene el delta
+  // si la línea tiene el delta
   delta?: DeltaGuion;
   kits?: [number, number, number[]][]; // [t, bandeja, cajas]
-  // desde v4
+  // si tiene el final: SCARA, cerradora y paletizador
   robots?: RobotGuion[];
   final?: FinalGuion;
 }
@@ -203,57 +201,77 @@ export interface Guion {
 
 const FIRMA = 'GUION\0';
 export const VERSION = 1;
-export const VERSION_LINEA = 4;
+export const VERSION_LINEA = 5;
+const CABEZA = 12;
 const CLAVE = 24;
-const CLAVE_DELTA = 20;
 
+/** Lee un guion tal como está en el archivo: si es v5, lo descomprime. */
+export async function abrirGuion(buf: ArrayBuffer): Promise<Guion> {
+  if (buf.byteLength < CABEZA || new DataView(buf).getUint16(6, true) !== VERSION_LINEA) return leerGuion(buf);
+  const cuerpo = new Blob([new Uint8Array(buf, CABEZA)]).stream().pipeThrough(new DecompressionStream('deflate'));
+  const crudo = await new Response(cuerpo).arrayBuffer();
+  const entero = new Uint8Array(CABEZA + crudo.byteLength);
+  entero.set(new Uint8Array(buf, 0, CABEZA));
+  entero.set(new Uint8Array(crudo), CABEZA);
+  return { ...leerGuion(entero.buffer), bytes: buf.byteLength };
+}
+
+/** Lee un guion ya descomprimido (la cabeza de 12 bytes no se comprime). */
 export function leerGuion(buf: ArrayBuffer): Guion {
   const dv = new DataView(buf);
   const firma = String.fromCharCode(...new Uint8Array(buf, 0, 6));
   if (firma !== FIRMA) throw new Error('no es un guion');
   const version = dv.getUint16(6, true);
-  if (version < VERSION || version > VERSION_LINEA) throw new Error(`versión de guion ${version} no soportada`);
+  if (version !== VERSION && version !== VERSION_LINEA) throw new Error(`versión de guion ${version} no soportada`);
   const largo = dv.getUint32(8, true);
-  const encabezado = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, largo))) as Encabezado;
+  const encabezado = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, CABEZA, largo))) as Encabezado;
 
-  const inicio = 12 + largo;
-  const nd = encabezado.delta?.claves ?? 0;
-  const nr = (encabezado.robots ?? []).reduce((s, r) => s + r.claves, 0);
-  const n = (buf.byteLength - inicio - (nd + nr) * CLAVE_DELTA) / CLAVE;
-  if (!Number.isInteger(n)) throw new Error('el bloque de claves está cortado');
-  const total = encabezado.piezas.reduce((s, p) => s + p.claves, 0);
-  if (total !== n) throw new Error(`el encabezado dice ${total} claves y hay ${n}`);
+  const n = encabezado.piezas.reduce((s, p) => s + p.claves, 0);
+  const ejes = version === VERSION ? [] : [encabezado.delta?.claves ?? 0, ...(encabezado.robots ?? []).map((r) => r.claves)];
+  const esperado = version === VERSION ? CLAVE * n : 4 * (8 * n + 5 * ejes.reduce((s, k) => s + k, 0));
+  let o = CABEZA + largo;
+  if (buf.byteLength - o !== esperado) throw new Error(`el encabezado dice ${n} claves y no coincide con los datos`);
 
   const t = new Float32Array(n);
   const pos = new Float32Array(3 * n);
-  const quat = new Float32Array(4 * n);
-  for (let k = 0, o = inicio; k < n; k++, o += CLAVE) {
-    t[k] = dv.getFloat32(o, true);
-    pos[3 * k] = dv.getFloat32(o + 4, true);
-    pos[3 * k + 1] = dv.getFloat32(o + 8, true);
-    pos[3 * k + 2] = dv.getFloat32(o + 12, true);
-    const w = dv.getInt16(o + 16, true) / 32767;
-    const x = dv.getInt16(o + 18, true) / 32767;
-    const y = dv.getInt16(o + 20, true) / 32767;
-    const z = dv.getInt16(o + 22, true) / 32767;
-    const norma = Math.hypot(w, x, y, z) || 1;
-    quat[4 * k] = x / norma;
-    quat[4 * k + 1] = y / norma;
-    quat[4 * k + 2] = z / norma;
-    quat[4 * k + 3] = w / norma;
-  }
-
-  let o = inicio + n * CLAVE;
-  const leerEjes = (claves: number, paso: number): Ejes => {
-    const e: Ejes = { t: new Float64Array(claves), q: new Float32Array(4 * claves) };
-    for (let k = 0; k < claves; k++, o += CLAVE_DELTA) {
-      e.t[k] = dv.getUint32(o, true) * paso;
-      for (let c = 0; c < 4; c++) e.q[4 * k + c] = dv.getFloat32(o + 4 + 4 * c, true);
+  const quat = new Float32Array(4 * n); // x, y, z, w
+  let delta: Ejes | undefined;
+  let robots: Ejes[] = [];
+  if (version === VERSION) {
+    for (let k = 0; k < n; k++, o += CLAVE) {
+      t[k] = dv.getFloat32(o, true);
+      for (let c = 0; c < 3; c++) pos[3 * k + c] = dv.getFloat32(o + 4 + 4 * c, true);
+      for (let c = 0; c < 4; c++) quat[4 * k + ((c + 3) % 4)] = dv.getInt16(o + 16 + 2 * c, true);
     }
-    return e;
-  };
-  const delta = nd > 0 ? leerEjes(nd, encabezado.delta!.paso_s) : undefined;
-  const robots = (encabezado.robots ?? []).map((r) => leerEjes(r.claves, r.paso_s));
+  } else {
+    const b = new Uint8Array(buf);
+    const res = encabezado.resolucion!;
+    // una columna de k valores: diferencias i32 en cuatro planos, del byte bajo al alto
+    const columna = (k: number, escala: number, out: Float32Array | Float64Array, paso = 1, desde = 0): void => {
+      let v = 0;
+      for (let i = 0; i < k; i++) {
+        v += b[o + i] | (b[o + k + i] << 8) | (b[o + 2 * k + i] << 16) | (b[o + 3 * k + i] << 24);
+        out[paso * i + desde] = v * escala;
+      }
+      o += 4 * k;
+    };
+    columna(n, res.t_s, t);
+    for (let c = 0; c < 3; c++) columna(n, res.pos_m, pos, 3, c);
+    for (let c = 0; c < 4; c++) columna(n, 1, quat, 4, (c + 3) % 4);
+    const leerEjes = (claves: number, paso: number): Ejes => {
+      const e: Ejes = { t: new Float64Array(claves), q: new Float32Array(4 * claves) };
+      columna(claves, paso, e.t);
+      for (let c = 0; c < 4; c++) columna(claves, res.eje, e.q, 4, c);
+      return e;
+    };
+    const d = leerEjes(ejes[0], encabezado.delta?.paso_s ?? 1);
+    if (ejes[0] > 0) delta = d;
+    robots = (encabezado.robots ?? []).map((r) => leerEjes(r.claves, r.paso_s));
+  }
+  for (let k = 0; k < 4 * n; k += 4) {
+    const norma = Math.hypot(quat[k], quat[k + 1], quat[k + 2], quat[k + 3]) || 1;
+    for (let c = 0; c < 4; c++) quat[k + c] /= norma;
+  }
 
   let primera = 0;
   const piezas: Pieza[] = encabezado.piezas.map((p) => {
