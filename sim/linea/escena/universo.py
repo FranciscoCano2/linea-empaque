@@ -112,6 +112,8 @@ class GeneradorLinea:
     tasa_defectos: float
     defectos: tuple[Defecto, ...]
     grupo: dict[str, int]                # formato -> cuerpos que se reciclan
+    # formato -> cajas en cada tanda balanceada; None: cada caja se sortea sin mirar las demás
+    tanda: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,12 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         raise ValueError(f"la mezcla usa formatos que no están definidos: {set(mezcla) - set(formatos)}")
     if not math.isclose(sum(mezcla.values()), 1.0, abs_tol=1e-9):
         raise ValueError("las proporciones de la mezcla tienen que sumar 1")
+    tanda = None
+    if g.get("tanda") is not None:
+        tanda = {k: round(p * int(g["tanda"])) for k, p in mezcla.items()}
+        if int(g["tanda"]) <= 0 or any(not math.isclose(n, mezcla[k] * int(g["tanda"]), abs_tol=1e-6)
+                                       for k, n in tanda.items()):
+            raise ValueError(f"una tanda de {g['tanda']} cajas no da cantidades enteras con la mezcla")
     d = g["defectos"]
     defectos = tuple(Defecto(n, float(v["peso_relativo"]), float(v["proporcion"])) for n, v in d["tipos"].items())
     if defectos and not math.isclose(sum(x.proporcion for x in defectos), 1.0, abs_tol=1e-9):
@@ -253,6 +261,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             tasa_defectos=float(d["tasa"]),
             defectos=defectos,
             grupo={k: int(v) for k, v in g["grupo"].items()},
+            tanda=tanda,
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,

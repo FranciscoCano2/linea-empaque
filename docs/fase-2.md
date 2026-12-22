@@ -160,12 +160,25 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      - Con el retorno lleno no se puede desviar, y con C1 llena no se puede reingresar ni abrir la compuerta. No se destraba sola.
      - No es un caso raro. Con la mezcla al azar, el excedente de un formato crece sin límite: en 10 min y 420 cajas, el máximo tiene una mediana de 39 (percentil 95: 67), y pasa de 20 en el 98 % de 3.000 sorteos. Un retorno finito demora la traba, no la evita.
      - Con las mismas proporciones pero en tandas balanceadas de 30 cajas (10 de cada formato, en orden al azar), el máximo tiene una mediana de 10 y un percentil 95 de 13.
-     - Queda a decidir por el autor: salida para el excedente, entrada balanceada por tandas, o las dos.
+     - El autor eligió la entrada balanceada por tandas (decisión 18).
 17. **Precálculo más rápido, con el mismo resultado** (22/12/2026). Con la PC libre, en 20 s simulados, `f2-suelto` pasa de 2,02 a 0,72 s de reloj por segundo simulado (2,8 veces más rápido) y `f1-suelto`, de 1,11 a 0,86 (1,3 veces).
    - **Qué cambió:** el estado de la trayectoria y las cuentas del delta con números simples en lugar de arreglos chicos; la búsqueda de duración descarta mirando primero los picos; la previsión de las zonas se corre solo si hay una caja útil; cada haz tira su rayo solo si algo móvil puede tocarlo; y el arrastre de las cintas agrupa los contactos sin ordenar.
    - **Comprobación:** posiciones, velocidades, fuerzas y piezas del delta iguales bit a bit en cada paso, en 90 s de `f2-suelto` y 20 s de `f1-corto`. Además, 330 s de `f2-suelto` con el mismo estado cada 0,5 s, traba incluida.
    - **Cuidado con el último bit:** en `Cintas.aplicar`, cambiar el orden de una suma ya cambia el guion.
    - **Contra la meta:** las mediciones de 20 a 60 s dan entre 0,72 y 0,90 para `f2-suelto` y entre 0,86 y 1,00 para `f1-suelto`, según la carga de la PC. Son unos 7 a 9 min y 9 a 10 min para los 10 simulados, sin contar la exportación del guion: `f2-suelto` entra en los 15 y `f1-suelto` queda al límite de los 10. Se mide con las corridas enteras al cerrar la fase.
+18. **Entrada balanceada por tandas** (elegida por el autor el 22/12/2026). Las cajas llegan en tandas de 30, con 10 de cada formato en orden al azar (`"tanda": 30` en el generador de `f2-suelto` y `f2-corto`).
+   - Cada caja se sortea entre las que le quedan a su tanda, con los mismos siete números por caja: la secuencia sigue sin depender de la duración. Sin `tanda`, como en F1, la secuencia es la de antes.
+   - Con los rechazos de la balanza, el excedente máximo en 10 min queda entre 9 y 16 cajas en seis semillas. La línea guarda unas 20. La semilla de `f2-suelto` es la más exigente (16).
+   - **10 min completos, con tres semillas, sin trabas:**
+
+     | Semilla | Kits | Error máximo | Mayor espera entre kits | Desvíos / reingresos | Máximo en el retorno | Delta ocioso |
+     | --- | --- | --- | --- | --- | --- | --- |
+     | 20261212 (`f2-suelto`) | 113 | 1,43 mm y 0,56° | 25,4 s | 43 / 41 | 6 | 119,7 s |
+     | 1 | 110 | 1,40 mm y 0,64° | 15,0 s | 52 / 51 | 4 | 123,0 s |
+     | 2 | 119 | 1,14 mm y 0,65° | 15,9 s | 38 / 36 | 4 | 94,8 s |
+
+     En las tres: todos los kits completos, ninguna caja perdida, ninguna toma fallida, ninguna liberación doble y 4 cajas en el pulmón como máximo.
+   - **Queda un riesgo:** los rechazos desbalancean de a poco, y nada los compensa. En corridas mucho más largas que 10 min el excedente puede volver a crecer.
 
 ## Alcance
 

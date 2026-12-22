@@ -59,6 +59,10 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
     Cada caja saca sus siete números en el mismo orden (formato, hueco, desvío lateral,
     giro, ¿defectuosa?, tipo de defecto, peso), así que la secuencia no depende de la
     duración.
+
+    Con `gen.tanda`, las cajas vienen en tandas con cantidades fijas de cada formato, en orden
+    al azar: cada caja se sortea entre las que le quedan a su tanda. Así el excedente de un
+    formato no crece con el tiempo.
     """
     if velocidad <= 0:
         raise ValueError("la cinta de entrada tiene que avanzar")
@@ -69,6 +73,7 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
     acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
     rng = np.random.Generator(np.random.PCG64(gen.semilla))
     cajas: list[Caja] = []
+    quedan = [0] * len(nombres)                  # de la tanda en curso
     t = 0.0
     while True:
         u_formato, hueco, y, giro, u_defecto, u_tipo, z = (
@@ -80,7 +85,14 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
             rng.random(),
             rng.standard_normal(),
         )
-        f = formatos[nombres[min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)]]
+        if gen.tanda is not None:
+            if not any(quedan):
+                quedan = [gen.tanda[n] for n in nombres]
+            acum_formato = np.cumsum(quedan) / sum(quedan)
+        k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
+        if gen.tanda is not None:
+            quedan[k] -= 1
+        f = formatos[nombres[k]]
         if cajas:
             # la nueva aparece cuando la anterior dejó libre su largo más el hueco
             t += (2 * f.medias[0] + float(hueco)) / velocidad

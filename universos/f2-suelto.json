@@ -1,7 +1,7 @@
 {
   "version": 2,
   "nombre": "f2-suelto",
-  "descripcion": "F2: modo suelto con F1, F2 y F3 un tercio cada una, 5 % de defectos, unas 44 cajas por minuto (c1_entrada a 0,20 m/s, huecos de 150 a 230 mm), la cinta de retorno a 0,25 m/s y la compuerta con 0,9 s entre cajas.",
+  "descripcion": "F2: modo suelto con F1, F2 y F3 un tercio cada una, en tandas balanceadas de 30 cajas, 5 % de defectos, unas 44 cajas por minuto (c1_entrada a 0,20 m/s, huecos de 150 a 230 mm), la cinta de retorno a 0,25 m/s y la compuerta con 0,9 s entre cajas.",
   "disposicion": "modelos/disposiciones/en-u.json",
   "duracion_s": 600,
   "paso_s": 0.001,
@@ -84,6 +84,7 @@
       "F2": 0.3333333333333333,
       "F3": 0.33333333333333337
     },
+    "tanda": 30,
     "hueco_mm": [
       150,
       230
