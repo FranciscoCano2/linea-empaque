@@ -22,8 +22,8 @@ import mujoco
 import numpy as np
 
 from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
-from ..plc.compuerta import perfil_tramos
 from ..plc.encajonado import SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
+from . import abastecimiento as ab
 from . import disposicion as dm
 from .generador import Caja
 from .simulacion import Pieza
@@ -31,7 +31,6 @@ from .ventosa import Ventosa, agregar_soldaduras
 
 CERRADA = "caja_cerrada"
 CARTON = [0.72, 0.58, 0.40, 1.0]
-MADERA = [0.66, 0.52, 0.36, 1.0]
 ROBOT = [0.90, 0.52, 0.16, 1.0]
 MASA_HERRAMIENTA = 50.0      # kg: como la plataforma del delta, para que lo que lleva no la mueva
 Z_PLACA_SCARA = 0.10         # m del TCP a la placa de las ventosas: queda arriba del borde de la caja
@@ -117,10 +116,10 @@ def _herramienta(w, nombre: str, piezas: list[dict]) -> None:
 
 
 def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares: dict[str, float]) -> None:
-    """Columnas, cerradora y palet, las dos herramientas y sus soldaduras."""
+    """Columnas y cerradora, las dos herramientas y sus soldaduras, y lo que abastece."""
     w = spec.worldbody
-    if disp.scara is None or disp.paletizador is None or disp.cerradora is None:
-        raise ValueError(f"disposición {disp.nombre}: el encajonado necesita scara, paletizador y cerradora")
+    if disp.scara is None or disp.formadora is None:
+        raise ValueError(f"disposición {disp.nombre}: el encajonado necesita la disposición con el final de línea")
     fijo = dict(contype=0, conaffinity=0)
     caja, cil = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
 
@@ -151,23 +150,11 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
         w.add_geom(name=f"cerradora_lado_{k}", type=caja, pos=[x[0], x[1] + lado * ancho, z0 / 2],
                    size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
 
-    # palet: tablero que sostiene las cajas y tres tirantes, sobre una junta que lo saca
-    x0, x1, y0, y1 = disp.palet
-    h, carrera, _ = disp.palet_movil
-    b = w.add_body(name="palet", pos=[(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
-    b.add_joint(name="palet", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0, 1, 0], range=[0.0, carrera],
-                limited=mujoco.mjtLimited.mjLIMITED_TRUE)
-    hx, hy = (x1 - x0) / 2, (y1 - y0) / 2
-    b.add_geom(name="palet", type=caja, pos=[0, 0, h - 0.011], size=[hx, hy, 0.011], mass=20.0, rgba=MADERA,
-               contype=dm.PALETA, conaffinity=dm.PALETA, friction=[0.6, 0.005, 0.0001])
-    for k in range(3):
-        b.add_geom(name=f"palet_tirante_{k}", type=caja, pos=[0, (k - 1) * (hy - 0.05), (h - 0.022) / 2],
-                   size=[hx, 0.05, (h - 0.022) / 2], mass=1.0, rgba=[c * 0.85 for c in MADERA[:3]] + [1.0], **fijo)
-
     _herramienta(w, "scara_herramienta", piezas_scara(s, ventosas_scara(u, lugares))["herramienta"])
     _herramienta(w, "paletizador_herramienta", piezas_paletizador(p)["herramienta"])
     agregar_soldaduras(spec, "scara_herramienta", [n for f in lugares for n in nombres[f]], "scara")
     agregar_soldaduras(spec, "paletizador_herramienta", nombres[CERRADA], "paletizador")
+    ab.agregar(spec, u, disp, nombres)
 
 
 # --- simulación -------------------------------------------------------------------------------
@@ -217,7 +204,8 @@ class RobotGrabado:
 @dataclass
 class ResultadoFinal:
     robots: list[RobotGrabado]
-    palet: list[tuple[float, int]]               # movimientos del palet
+    # mecanismos de dos posiciones: cuerpo, eje, carrera, tiempo, posición inicial y movimientos
+    mecanismos: list[tuple[str, tuple, float, float, int, list[tuple[float, int]]]]
     encajonados: list[tuple[float, int]]         # kit dejado: t, cuántos van en la caja
     cierres: list[tuple[float, int, int]]        # t, id de la caja abierta y de la cerrada
     paletizadas: list[tuple[float, int]]         # t, cuántas van en el palet
@@ -227,7 +215,7 @@ class ResultadoFinal:
 
 class FinalDeLinea:
     def __init__(self, u, mod, m: mujoco.MjModel, grupo, ind_c2: dict, ind_c3: dict, perfil_c2, perfil_c3,
-                 soportes: list, lugares: dict[str, float], nueva_activa):
+                 perfil_vuelta, soportes: list, lugares: dict[str, float], nueva_activa):
         disp = mod.disposicion
         self.u, self.m, self.grupo, self.disp = u, m, grupo, disp
         self.ind_c2, self.ind_c3, self.perfil_c2, self.perfil_c3 = ind_c2, ind_c3, perfil_c2, perfil_c3
@@ -236,9 +224,10 @@ class FinalDeLinea:
         cfg = u.encajonado
         if not perfil_c3.ix.a_demanda:
             raise ValueError("con el encajonado, C3 indexa a demanda")
-        if not 0 < cfg.puesto_cierre < ind_c3["puestos"] - 1:
-            raise ValueError("la cerradora va entre el puesto de carga y el de descarga de C3")
-        self.reg = Final(ind_c2["puestos"], ind_c2["puesto_delta"], ind_c3["puestos"], cfg.puesto_cierre, cfg.t_cierre)
+        if not 0 < cfg.puesto_carga < cfg.puesto_cierre < ind_c3["puestos"] - 1:
+            raise ValueError("en C3 van, en orden, la formadora, el puesto de carga, la cerradora y el de descarga")
+        self.reg = Final(ind_c2["puestos"], ind_c2["puesto_delta"], ind_c3["puestos"], cfg.puesto_carga, cfg.puesto_cierre,
+                         cfg.t_cierre)
 
         def polar(base, p, cerca=None):
             dx, dy = p[0] - base[0], p[1] - base[1]
@@ -262,7 +251,7 @@ class FinalDeLinea:
         ancho_kit = 2 * max(u.formatos[f].medias[1] for f in lugares)
         if 2 * ancho_kit + LUZ_KITS > envio.medidas[1] - 2 * envio.pared:
             raise ValueError("no entran dos kits a lo ancho de la caja de envío")
-        centro, dir_c3 = puesto(ind_c3, 0), ind_c3["tramo"].direccion
+        centro, dir_c3 = puesto(ind_c3, cfg.puesto_carga), ind_c3["tramo"].direccion
         lat = np.array([-dir_c3[1], dir_c3[0]])
         # dos capas seguidas, una girada 180°: el alto del par es parejo si los lugares lo permiten
         par = max(altos[f] + altos[g] for f in lugares for g in lugares
@@ -281,10 +270,11 @@ class FinalDeLinea:
             raise ValueError(f"{cfg.kits_por_caja} kits no entran en el alto de la caja de envío")
         self.puntas = ventosas_scara(u, lugares)
         z_alto = zc + max(envio.medidas[2], bandeja.medidas[2] + max(altos.values())) + bajo + 0.04
+        z_alto = max(z_alto, zc + disp.formadora.techo[1] + bajo + 0.02)     # pasa sobre la esquina de la formadora
         self.scara = Encajonador(s, toma, dejar, z_alto, len(lugares))
 
         # paletizador
-        p, (h_palet, self.carrera_palet, self.t_palet) = disp.paletizador, disp.palet_movil
+        p, h_palet = disp.paletizador, disp.transportador.alto + disp.alto_palet
         r, phi = polar(p.base, puesto(ind_c3, ind_c3["puestos"] - 1))
         alto = envio.medidas[2]
         toma_p = Lugar(r, phi % (2 * math.pi), zc + alto + 0.0005, 0.0)
@@ -295,7 +285,7 @@ class FinalDeLinea:
                 rk, pk = polar(p.base, c, toma_p.phi)
                 dejar_p.append(Lugar(rk, pk, h_palet + (n + 1) * alto + SUELTA_SOBRE, 0.0))
         z_p = max(zc, h_palet + cfg.capas_palet * alto) + alto + 0.10
-        self.pale = Paletizado(p, toma_p, dejar_p, z_p, self.t_palet)
+        self.pale = Paletizado(p, toma_p, dejar_p, z_p, disp.transportador.t_paso)
         if cfg.cajas_cerradas < len(dejar_p) + ind_c3["puestos"]:
             raise ValueError("faltan cuerpos de caja cerrada para un palet entero y C3")
         # que alcancen todos los puntos, antes de simular
@@ -314,9 +304,13 @@ class FinalDeLinea:
                                  {c.body: np.array([v / 2 for v in envio.medidas]) for c in mod.cuerpos[CERRADA]},
                                  prefijo="paletizador", punta=np.zeros(3))
         self.eventos: list[list] = [[], []]
-        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "palet")
-        self.q_palet, self.v_palet = m.jnt_qposadr[j], m.jnt_dofadr[j]
         self.en_palet: list = []                             # cajas cerradas fuera de C3
+        self.dejados: list[Pieza] = []                       # las de los palets que ya salieron
+        # lo que abastece: bandejas, cajas de envío y palets
+        self.circuito = ab.CircuitoBandejas(u, disp, m, ind_c2, perfil_c2, perfil_vuelta, self._alta)
+        nueva = lambda forma, peso: ab.nueva_pieza(soportes, forma, peso)
+        self.formadora = ab.FormadoraDeCajas(u, disp, m, mod, grupo, self._alta, nueva)
+        self.transportador = ab.TransportadorDePalets(u, disp, m, nueva)
         self.cierres: list[tuple[float, int, int]] = []
         self.palets: list[float] = []
         self.incompletas = 0
@@ -326,49 +320,84 @@ class FinalDeLinea:
 
     @property
     def libera_c2(self) -> bool:
-        return not self.reg.c2[-1] and not self.scara.sobre_c2
+        return not self.reg.c2[-1] and not self.scara.sobre_c2 and self.circuito.plc.lista
 
     def kit_completo(self) -> None:
         self.reg.kit_completo()
 
+    def _alta(self, forma: str, pos, giro: float, t: float, pieza: Pieza | None = None):
+        """Pone en la escena un cuerpo de `forma`. Si la pieza ya existía (una plancha de la pila), sigue."""
+        if pieza is None:
+            sop = self.u.soportes[forma]
+            pieza = ab.nueva_pieza(self.soportes, forma, sop.peso, t)
+        cu = self.grupo.alta(self.d, pieza.caja, np.array(pos, dtype=float), giro, np.zeros(2))
+        mujoco.mj_kinematics(self.m, self.d)
+        if not pieza.t or pieza.t[-1] != t:
+            pieza.muestrear(t, self.d, cu.body)
+        return self.nueva_activa(pieza, cu, t)
+
+    def cargar(self, t: float, d: mujoco.MjData) -> None:
+        self.d = d
+        self.circuito.cargar(t)
+
+    @property
+    def sueltas(self) -> list:
+        """Lo que hay que muestrear y no está en C2, en C3 ni entre las cajas de producto."""
+        pl = self.formadora.plancha
+        return [*self.en_palet, *self.circuito.bandejas, *([pl] if pl is not None else ())]
+
     # --- un paso ----------------------------------------------------------------------------
 
-    def mover(self, k: int, t: float, d: mujoco.MjData, activas: list) -> None:
-        """PLC de las dos estaciones, cerradora y C3, y las poses de las herramientas y el palet."""
+    def mover(self, k: int, t: float, d: mujoco.MjData, activas: list, muestrear: bool) -> None:
+        """PLC de las estaciones y las poses de las herramientas y los mecanismos."""
         c3_quieta = self.perfil_c3.lista(t) and not self.ind_c3["entra"] and self.ind_c3["k"] == len(self.perfil_c3.inicios)
         sc, pa, reg = self.scara, self.pale, self.reg
         # con el kit ya soldado y el robot arriba, la bandeja quedó vacía
         arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c3
         sc.e.kit = reg.c2[-1] and self.perfil_c2.lista(t) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
-        sc.e.caja = c3_quieta
+        sc.e.caja = c3_quieta and reg.c3[reg.puesto_carga] == "abierta"
         sc.e.tomadas = sum(v.vacio for v in self.ventosas_s.values())
         sc.scan(t)
         if arriba_antes and not sc.sobre_c2:
             reg.c2[-1] = False
         pa.e.caja = reg.c3[-1] == "cerrada" and c3_quieta
         pa.e.tomada = self.ventosa_p.vacio
+        pa.e.salida_libre, pa.e.quedan_palets = self.transportador.salida_libre, self.transportador.quedan > 0
         pa.scan(t)
         if sobre_antes and not pa.sobre_c3:
             reg.c3[-1] = ""
-        if pa.retirar:
-            pa.retirar = False
+        if pa.avanzar:
+            pa.avanzar = False
+            self.transportador.avanzar(t)
+        if pa.llego:
+            # el palet lleno queda en la salida, a la vista. Nada más lo toca: sus cajas dejan de
+            # simularse y quedan donde están
+            pa.llego = False
             self.palets.append(t)
             for a in self.en_palet:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, a.cuerpo.body)
-                a.pieza.desaparece, a.pieza.destino = t, "palet"
+                a.pieza.desaparece, a.pieza.destino = self.u.duracion, "palet"
+                self.dejados.append(a.pieza)
                 self.grupo.baja(d, a.cuerpo)
             self.en_palet = []
         if reg.cerrar(t, c3_quieta):
             self._cerrar(t, d, activas)
         if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(t):
+            c3_quieta = False                # arranca en este mismo paso
             reg.c3_indexa()
             sc.c3_indexo()
 
         for h in self.herr:
             h.mover(k, t, d)
-        d.qpos[self.q_palet], d.qvel[self.v_palet] = perfil_tramos(t, pa.movimientos, self.carrera_palet,
-                                                                  self.t_palet, 0)
+        self.circuito.mover(t, d)
+        armada = self.formadora.mover(t, d, reg.c3[0] == "" and c3_quieta, muestrear)
+        if armada is not None:
+            (x, y, _), giro = armada
+            z = self.disp.z_cinta + self.envio.medidas[2] / 2 + 1e-4
+            self.ind_c3["vivos"].append([self._alta("caja_envio", (x, y, z), giro, t), 0])
+            reg.c3[0] = "abierta"
+        self.transportador.mover(t, d, muestrear)
 
     def _cerrar(self, t: float, d: mujoco.MjData, activas: list) -> None:
         """La caja abierta y las que lleva pasan a ser un cuerpo rígido con la misma pose."""
@@ -409,6 +438,7 @@ class FinalDeLinea:
 
     def ventosas(self, t: float, d: mujoco.MjData, activas: list) -> None:
         """Después de la cinemática del paso: tomar y soltar."""
+        self.formadora.ventosas(t, d)
         pide = self.scara.vacio
         if pide or any(v.vacio for v in self.ventosas_s.values()):
             faltan = pide and not all(v.vacio for v in self.ventosas_s.values())
@@ -442,6 +472,12 @@ class FinalDeLinea:
         cont = {"kits": self.scara.kits, "tomas_fallidas": self.scara.tomas_fallidas, "cajas_cerradas": len(self.cierres),
                 "cajas_incompletas": self.incompletas, "paletizadas": self.pale.cajas,
                 "paletizador_fallidas": self.pale.tomas_fallidas, "palets": len(self.palets),
-                "inclinacion_max_grados": round(math.degrees(self.inclinacion_max), 3)}
-        return ResultadoFinal(robots, self.pale.movimientos, self.scara.dejadas, self.cierres, self.pale.dejadas,
+                "inclinacion_max_grados": round(math.degrees(self.inclinacion_max), 3),
+                "vueltas_bandejas": self.circuito.plc.vueltas, "bandejas_con_resto": self.circuito.con_resto,
+                "cajas_formadas": self.formadora.plc.cajas, "formadora_fallidas": self.formadora.plc.tomas_fallidas,
+                "planchas_quedan": self.formadora.plc.planchas}
+        ci, fo = self.circuito, self.formadora
+        mec = [*(((n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, 1, ci.plc.movimientos)) for n in ("elevador_baja", "elevador_sube")),
+               ("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, 0, fo.plc.carro)]
+        return ResultadoFinal(robots, mec, self.scara.dejadas, self.cierres, self.pale.dejadas,
                               self.palets, cont)

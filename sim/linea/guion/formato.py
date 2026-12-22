@@ -322,6 +322,11 @@ def armar_linea(r) -> Guion:
         from ..escena.final import CARTON, CERRADA
         formas[CERRADA] = {"tipo": "caja_cerrada", "color": CARTON,
                            "medias": _r([v / 2 for v in u.soportes["caja_envio"].medidas])}
+        from ..escena import abastecimiento as ab
+        plancha = ab.medidas_plancha(u.soportes["caja_envio"])
+        formas[ab.PLANCHA] = {"tipo": "caja", "color": CARTON, "medias": _r([v / 2 for v in plancha])}
+        for n, partes in ((ab.PALET, ab.partes_palet(disp)), (ab.CARGADOR, ab.partes_cargador(plancha))):
+            formas[n] = {"tipo": "compuesta", "partes": [{k: _r(v, 4) for k, v in g.items()} for g in partes]}
 
     from ..escena.cinta import Cintas
     motores = {}
@@ -387,19 +392,24 @@ def armar_linea(r) -> Guion:
             "movimientos": [[_r(t), k] for t, k in r.compuerta.movimientos],
         })
 
-    # el palet: tablero y tirantes salen y vuelven juntos
-    if r.final is not None:
-        carrera, t_mov = disp.palet_movil[1:]
+    # los elevadores de bandejas y el carro de la formadora: todas las piezas de cada uno van juntas
+    for n, eje, carrera, t_mov, inicial, movs in (r.final.mecanismos if r.final is not None else ()):
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
+        j0 = m.jnt_qposadr[m.body_jntadr[b]]
+        # la posición 0 del guion: los elevadores, abajo; el carro, sobre el cargador
+        d.qpos[j0] = -carrera if inicial else 0.0
+        mujoco.mj_kinematics(m, d)
         for g in range(m.ngeom):
-            n = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
-            if n == "palet" or n.startswith("palet_"):
-                mujoco.mju_mat2Quat(quat, d.geom_xmat[g])
-                mecanismos.append({
-                    "nombre": n, "tipo": "caja", "medias": _r(m.geom_size[g]), "pos": _r(d.geom_xpos[g]),
-                    "quat": _r(quat), "color": _r(m.geom_rgba[g], 3), "eje": [0.0, 1.0, 0.0],
-                    "perfil": {"tipo": "dos_posiciones", "carrera_m": carrera, "t_mov_s": t_mov, "inicial": 0},
-                    "movimientos": [[_r(t), k] for t, k in r.final.palet],
-                })
+            if m.geom_bodyid[g] != b:
+                continue
+            mujoco.mju_mat2Quat(quat, d.geom_xmat[g])
+            mecanismos.append({
+                "nombre": mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g), "tipo": TIPOS[int(m.geom_type[g])],
+                "medias": _r(m.geom_size[g]), "pos": _r(d.geom_xpos[g]), "quat": _r(quat),
+                "color": _r(m.geom_rgba[g], 3), "eje": _r(eje),
+                "perfil": {"tipo": "dos_posiciones", "carrera_m": _r(carrera), "t_mov_s": t_mov, "inicial": inicial},
+                "movimientos": [[_r(t), k] for t, k in movs],
+            })
 
     flancos: dict[str, list[float]] = {"s1": [], "s2": []}
     pesajes = []
@@ -469,7 +479,7 @@ def armar_linea(r) -> Guion:
         "pesajes": pesajes,
         "metricas": metricas,
         "max_en_escena": r.max_en_escena + sum(s.grupo for s in u.soportes.values())
-                         + (u.encajonado.cajas_cerradas if u.encajonado is not None else 0),
+                         + (len(r.soportes) if u.encajonado is not None else 0),
         "piezas": piezas_js,
     }
     claves = np.concatenate(bloques) if bloques else np.zeros(0, dtype=CLAVE)

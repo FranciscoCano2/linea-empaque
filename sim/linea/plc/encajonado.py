@@ -9,10 +9,13 @@ un movimiento y el siguiente se consultan las señales. Los movimientos son de q
   capas impares van giradas 180°, así la caja más alta cae sobre la más baja y cada par de
   capas queda parejo.
 - **C2** no indexa mientras haya un kit sin tomar en la última bandeja o el SCARA esté abajo.
-- **C3** indexa cuando la caja de envío está llena, la cerradora terminó y el último puesto
-  está libre.
+- **C3** indexa cuando la caja de envío está llena, la siguiente ya está armada, la cerradora
+  terminó y el último puesto está libre.
 - **Paletizador:** toma la caja cerrada del final de C3 y arma columnas sin trabar. Con el
-  palet completo, lo saca y espera el vacío.
+  palet completo pide que avance el transportador: espera si la salida está ocupada o no
+  quedan palets vacíos.
+
+Lo que abastece a estas estaciones está en `abastecimiento.py`.
 """
 
 from __future__ import annotations
@@ -22,44 +25,25 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..cinematica.brazos import LimitesBrazo, Recorrido
+from .abastecimiento import T_VACIO, Secuencia
 
-T_VACIO = 0.10           # s que se queda abajo para hacer o cortar el vacío
 SUELTA_SOBRE = 0.001     # m entre la caja y donde apoya, al soltarla
 # (r, φ, z, giro): m/s y rad/s; m/s² y rad/s²
 LIMITES_SCARA = LimitesBrazo((1.5, 6.0, 0.8, 8.0), (12.0, 30.0, 10.0, 60.0))
 LIMITES_PALETIZADOR = LimitesBrazo((1.2, 1.6, 0.8, 2.5), (3.0, 4.0, 4.0, 8.0))
 
 
-class _Robot:
+class _Robot(Secuencia):
     def __init__(self, brazo, limites: LimitesBrazo, reposo):
+        super().__init__()
         self.rec = Recorrido(brazo, limites, reposo)
-        self.t = 0.0
         self.vacio = False
-        self.estado = ""
-        self.estados: list[tuple[float, str]] = []
-        self._ciclo = None
-
-    def _pasar(self, estado: str) -> None:
-        if estado != self.estado:
-            self.estado = estado
-            self.estados.append((self.t, estado))
 
     def _mover(self, r=None, phi=None, z=None, giro=None):
         destino = [a if b is None else b for a, b in zip(self.rec.b, (r, phi, z, giro))]
         self.rec.ir(self.t, destino)
         while not self.rec.quieto(self.t):
             yield
-
-    def _esperar(self, dt: float):
-        fin = self.t + dt
-        while self.t < fin:
-            yield
-
-    def scan(self, t: float) -> None:
-        self.t = t
-        if self._ciclo is None:
-            self._ciclo = self.ciclo()
-        next(self._ciclo)
 
 
 @dataclass
@@ -133,6 +117,8 @@ class Encajonador(_Robot):
 class SenalesPaletizador:
     caja: bool = False           # hay una caja cerrada en el último puesto y C3 está quieta
     tomada: bool = False
+    salida_libre: bool = True    # no hay un palet lleno esperando que lo retiren
+    quedan_palets: bool = True   # hay un palet vacío en la pila
 
 
 class Paletizado(_Robot):
@@ -147,8 +133,8 @@ class Paletizado(_Robot):
         self.cajas = 0
         self.tomas_fallidas = 0
         self.dejadas: list[tuple[float, int]] = []
-        self.movimientos: list[tuple[float, int]] = []       # del palet: [t, 1 sale o 0 entra]
-        self.retirar = False                                 # el palet lleno ya salió: vaciarlo
+        self.avanzar = False                                 # orden: el transportador avanza un puesto
+        self.llego = False                                   # orden: el palet lleno está en la salida
 
     def ciclo(self):
         while True:
@@ -177,15 +163,16 @@ class Paletizado(_Robot):
             self._pasar("volviendo")
             yield from self._mover(self.toma.r, self.toma.phi, None, self.toma.giro)
             if self.en_palet == len(self.lugares):
+                while not (self.e.salida_libre and self.e.quedan_palets):
+                    self._pasar("sin_palets" if self.e.salida_libre else "salida_ocupada")
+                    yield
                 self._pasar("cambio_palet")
-                self.movimientos.append((self.t, 1))
+                self.avanzar = True
                 yield from self._esperar(self.t_palet)
                 self.palets += 1
-                self.retirar = True
-                yield
-                self.movimientos.append((self.t, 0))
-                yield from self._esperar(self.t_palet)
+                self.llego = True
                 self.en_palet = 0
+                yield
 
 
 @dataclass
@@ -194,6 +181,7 @@ class Final:
     puestos_c2: int
     puesto_delta: int
     puestos_c3: int
+    puesto_carga: int
     puesto_cierre: int
     t_cierre: float
     c2: list[bool] = field(init=False)                       # kit en cada puesto
@@ -202,7 +190,7 @@ class Final:
 
     def __post_init__(self):
         self.c2 = [False] * self.puestos_c2
-        self.c3 = ["abierta"] + [""] * (self.puestos_c3 - 1)
+        self.c3 = ["abierta" if k == self.puesto_carga else "" for k in range(self.puestos_c3)]
 
     def kit_completo(self) -> None:
         """El delta terminó el kit y C2 empieza a indexar."""
@@ -212,10 +200,11 @@ class Final:
         self.c2 = [False] + self.c2[:-1]
 
     def c3_puede(self, llena: bool) -> bool:
-        return llena and self.c3[-1] == "" and self.c3[self.puesto_cierre] != "abierta"
+        return ((llena or self.c3[self.puesto_carga] == "") and self.c3[0] == "abierta" and self.c3[-1] == ""
+                and self.c3[self.puesto_cierre] != "abierta")
 
     def c3_indexa(self) -> None:
-        self.c3 = ["abierta"] + self.c3[:-1]
+        self.c3 = [""] + self.c3[:-1]
 
     def cerrar(self, t: float, c3_quieta: bool) -> bool:
         """True en el paso en que la cerradora termina."""

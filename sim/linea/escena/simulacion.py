@@ -40,6 +40,12 @@ class Pieza:
         self.pos.append(d.xpos[cuerpo].copy())
         self.quat.append(d.xquat[cuerpo].copy())
 
+    def anotar(self, t: float, pos) -> None:
+        """Para lo que mueve un mecanismo sin girar: la pose se calcula, no se lee de la simulación."""
+        self.t.append(t)
+        self.pos.append(np.array(pos, dtype=float))
+        self.quat.append(np.array([1.0, 0.0, 0.0, 0.0]))
+
 
 @dataclass
 class Resultado:

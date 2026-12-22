@@ -42,6 +42,9 @@ export interface CintaGuion {
   indexado?: Indexado;
 }
 
+/** Los soportes (bandejas, cajas de envío, planchas y palets) numeran desde acá, aparte de las cajas. */
+export const ID_SOPORTES = 1_000_000;
+
 export interface Forma {
   tipo: 'caja' | 'caja_abierta' | 'caja_cerrada';
   medias: [number, number, number];
@@ -49,9 +52,15 @@ export interface Forma {
   color: [number, number, number, number];
 }
 
+/** Varias cajas de colores que se mueven juntas (un palet, la bandeja del cargador). */
+export interface FormaCompuesta {
+  tipo: 'compuesta';
+  partes: { medias: [number, number, number]; pos: [number, number, number]; color: [number, number, number, number] }[];
+}
+
 export interface Mecanismo {
   nombre: string;
-  tipo: 'caja';
+  tipo: 'caja' | 'cilindro';
   medias: [number, number, number];
   pos: [number, number, number]; // en reposo
   quat: [number, number, number, number]; // w, x, y, z
@@ -154,7 +163,7 @@ export interface Encabezado {
   duracion_s: number;
   escena: GeomFijo[];
   cintas: CintaGuion[];
-  formas: Record<string, Forma>;
+  formas: Record<string, Forma | FormaCompuesta>;
   max_en_escena: number;
   piezas: PiezaGuion[];
   // desde v2

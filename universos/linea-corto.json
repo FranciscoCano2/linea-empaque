@@ -2,7 +2,7 @@
   "version": 2,
   "nombre": "linea-corto",
   "descripcion": "La línea completa, 1 min, para pruebas: arranca en marcha, con kits en C2.",
-  "disposicion": "modelos/disposiciones/en-u.json",
+  "disposicion": "modelos/disposiciones/en-u-completa.json",
   "duracion_s": 60,
   "paso_s": 0.001,
   "muestreo_hz": 100,
@@ -34,6 +34,15 @@
         "periodo_s": 1.0,
         "velocidad_m_s": 0.6,
         "aceleracion_m_s2": 2.0
+      }
+    },
+    "vuelta": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 810,
+        "periodo_s": 1.2,
+        "velocidad_m_s": 1.0,
+        "aceleracion_m_s2": 3.0
       }
     },
     "c3": {
@@ -137,7 +146,7 @@
         "alto": 15
       },
       "peso_g": 80,
-      "grupo": 10
+      "grupo": 12
     },
     "caja_envio": {
       "cinta": "c3",
@@ -148,7 +157,7 @@
       },
       "pared_mm": 4,
       "peso_g": 180,
-      "grupo": 7
+      "grupo": 4
     }
   },
   "tolerancia_guion": {
@@ -157,10 +166,13 @@
   },
   "encajonado": {
     "kits_por_caja": 4,
-    "puesto_cierre": 1,
+    "puesto_carga": 1,
+    "puesto_cierre": 2,
     "t_cierre_s": 2.0,
     "capas_palet": 2,
     "cajas_cerradas": 24,
-    "kits_iniciales": true
+    "kits_iniciales": true,
+    "planchas": 40,
+    "palets_vacios": 3
   }
 }

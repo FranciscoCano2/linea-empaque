@@ -65,8 +65,5 @@
     "scara": { "centro_mm": [250, 860], "radio_mm": 500, "alimenta": "c2" },
     "paletizador": { "centro_mm": [3000, 1200], "radio_mm": 1650, "alimenta": "c3" }
   },
-  "scara": { "base_mm": [250, 860], "eslabones_mm": [250, 250], "codo": 1, "z_brazos_mm": 1250 },
-  "cerradora": { "largo_mm": 460, "alto_mm": 150 },
-  "paletizador": { "base_mm": [3000, 1200, 750], "eslabones_mm": [800, 850], "muneca_mm": 200 },
-  "palet_mm": { "x": [2000, 3200], "y": [1650, 2650], "alto": 144, "carrera_salida": 1600, "t_salida_s": 5 }
+  "palet_mm": { "x": [2000, 3200], "y": [1650, 2650] }
 }

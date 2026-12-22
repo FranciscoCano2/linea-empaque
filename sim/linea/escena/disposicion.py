@@ -54,6 +54,7 @@ class Tramo:
     desde: np.ndarray        # m, (x, y)
     hasta: np.ndarray        # m, (x, y)
     ancho: float             # m
+    z: float | None = None   # m, altura de la cara de arriba; None: la de todas las cintas
 
     # cached_property escribe en el __dict__ de la instancia, así que anda con frozen; se
     # calculan una vez porque el bucle de simulación los pide en cada paso
@@ -161,6 +162,39 @@ class Zona:
 
 
 @dataclass(frozen=True)
+class Elevadores:
+    """Los dos elevadores que pasan las bandejas entre C2 y la cinta de vuelta, que corre debajo."""
+    x_baja: float            # m, centro de la bandeja contra el tope del que baja (lado del SCARA)
+    x_sube: float            # m, ídem el que sube (lado del delta)
+    arrimo: float            # m antes del tope donde la deja el indexado; el resto lo hace el arrimo
+    v_arrimo: float          # m/s
+    ancho: float             # m
+    t_mov: float             # s
+
+
+@dataclass(frozen=True)
+class FormadoraD:
+    """Túnel que arma la caja de envío desde una plancha, y el cargador de planchas al costado."""
+    largo: float             # m
+    techo: tuple[float, float]       # m sobre la cinta: cara de abajo y de arriba del techo
+    t_forma: float           # s
+    cargador: np.ndarray     # m, centro de la pila de planchas en el plano
+    luz: float               # m entre la plancha que lleva el carro y la cinta
+    despegue: float          # m que baja la pila después de que el carro toma la de arriba
+    t_carro: float           # s
+    t_cargador: float        # s
+
+
+@dataclass(frozen=True)
+class TransportadorPalets:
+    """Transportador de cadenas en +x: pila de vacíos, estación del paletizador y salida."""
+    alto: float              # m, cara de las cadenas
+    paso: float              # m entre puestos
+    t_paso: float            # s
+    t_baja: float            # s que tarda la pila en bajar un palet
+
+
+@dataclass(frozen=True)
 class Disposicion:
     nombre: str
     z_cinta: float
@@ -200,7 +234,10 @@ class Disposicion:
     scara: Scara | None = None
     paletizador: Paletizador | None = None
     cerradora: tuple[float, float] | None = None        # m: largo del túnel, alto sobre la caja
-    palet_movil: tuple[float, float, float] | None = None   # m, m y s: alto, carrera de salida y su tiempo
+    alto_palet: float = 0.0                             # m
+    elevadores: Elevadores | None = None
+    formadora: FormadoraD | None = None
+    transportador: TransportadorPalets | None = None
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -235,13 +272,27 @@ def _mm(v) -> np.ndarray:
     return np.asarray(v, dtype=float) / 1000.0
 
 
+def _leer(ruta: Path) -> dict:
+    """El JSON de la disposición. Con "base", parte de ese archivo (de la misma carpeta) y cambia
+    solo lo que trae, clave por clave."""
+    cfg = json.loads(ruta.read_text(encoding="utf-8"))
+    if "base" not in cfg:
+        return cfg
+
+    def mezclar(a: dict, b: dict) -> dict:
+        return {**a, **{k: mezclar(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+                        for k, v in b.items()}}
+    return mezclar(_leer(ruta.parent / cfg.pop("base")), cfg)
+
+
 def cargar(ruta: str | Path) -> Disposicion:
-    cfg = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    cfg = _leer(Path(ruta))
     cintas: dict[str, Tramo] = {}
     sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()}
     acumuladoras = {}
     for n, c in cfg["cintas"].items():
-        recta = Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000)
+        recta = Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000,
+                      c["z_mm"] / 1000 if "z_mm" in c else None)
         if "zonas" not in c:
             cintas[n] = recta
             continue
@@ -320,7 +371,17 @@ def cargar(ruta: str | Path) -> Disposicion:
             paletizador=Paletizador(tuple(v / 1000 for v in r["base_mm"]), r["eslabones_mm"][0] / 1000,
                                     r["eslabones_mm"][1] / 1000, r["muneca_mm"] / 1000),
             cerradora=(ce["largo_mm"] / 1000, ce["alto_mm"] / 1000),
-            palet_movil=(p["alto"] / 1000, p["carrera_salida"] / 1000, float(p["t_salida_s"])))
+            alto_palet=p["alto"] / 1000)
+        e, f, tp = cfg["elevadores"], cfg["formadora"], cfg["transportador_palets"]
+        disp = dataclasses.replace(
+            disp,
+            elevadores=Elevadores(e["x_baja_mm"] / 1000, e["x_sube_mm"] / 1000, e["arrimo_mm"] / 1000,
+                                  float(e["v_arrimo_m_s"]), e["ancho_mm"] / 1000, float(e["t_mov_s"])),
+            formadora=FormadoraD(f["largo_mm"] / 1000, (f["techo_mm"][0] / 1000, f["techo_mm"][1] / 1000),
+                                 float(f["t_forma_s"]), _mm(f["cargador_mm"]), f["luz_plancha_mm"] / 1000,
+                                 f["despegue_mm"] / 1000, float(f["t_carro_s"]), float(f["t_cargador_s"])),
+            transportador=TransportadorPalets(tp["alto_mm"] / 1000, tp["paso_mm"] / 1000, float(tp["t_paso_s"]),
+                                              float(tp["t_baja_pila_s"])))
     verificar(disp)
     return disp
 
@@ -430,7 +491,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         return g
 
     rapidos = set(disp.config.get("controladora", []))
+    z_comun = zc
     for t in disp.cintas.values():
+        zc = z_comun if t.z is None else t.z
         centro = (t.desde + t.hasta) / 2
         # pase a la cinta que sigue: cada banda da la vuelta sobre una barra de punta fina y entre
         # las dos queda una luz. La parte plana, que es la que sostiene y arrastra la caja, termina
@@ -461,8 +524,15 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                   t.angulo, choca=False)
         for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS else ()):
             pie = t.desde + t.direccion * s
+            if t.nombre in disp.config.get("patas_abiertas", ()):
+                # dos parantes a los costados: por debajo pasa otra cinta
+                for j, lado in enumerate((1, -1)):
+                    caja_fija(f"pata_{t.nombre}_{k}_{j}", [*(pie + lateral * lado * t.ancho / 2), (zc - esp - 0.04) / 2],
+                              [0.02, 0.012, (zc - esp - 0.04) / 2], t.angulo, choca=False)
+                continue
             caja_fija(f"pata_{t.nombre}_{k}", [*pie, (zc - esp - 0.04) / 2],
                       [0.02, t.ancho / 2 - 0.01, (zc - esp - 0.04) / 2], t.angulo, choca=False)
+    zc = z_comun
 
     # una acumuladora tiene tramos cortos: patas a lo largo de la recta entera
     for n, a in disp.acumuladoras.items():
@@ -513,12 +583,22 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     # la pared del lado de la cinta llega hasta debajo de ella, para que la caja empujada caiga adentro
     caja_fija("tolva_pared_y1", [cx, y1 + 0.01, zp + (zc - esp - 0.05 - zp) / 2], [mx, 0.01, (zc - esp - 0.05 - zp) / 2])
 
-    # sensores de haz: emisor y receptor a los costados de la cinta, solo visuales
+    # sensores de haz: emisor y receptor a los costados de la cinta, solo visuales. Donde la guía
+    # tiene una abertura (ahí cruzan las cajas que empuja el retorno), el sensor es réflex y va
+    # de un solo lado
+    abiertas = []
+    for n, gu in disp.guias.items():
+        t = disp.recta(n)
+        lateral = np.array([-t.direccion[1], t.direccion[0]])
+        abiertas += [(t, lateral * la, a0, a1) for la, a0, a1 in gu.aberturas]
     for s in disp.sensores.values():
         t = disp.cintas[s.cinta]
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         for k, lado in enumerate((1, -1)):
             p = s.pos + lateral * lado * (t.ancho / 2 + 0.02)
+            if any(a0 <= r.avance(s.pos) <= a1 and np.allclose(lat, lateral * lado) and np.dot(s.pos - r.desde, lat) < 1e-6
+                   for r, lat, a0, a1 in abiertas if abs(np.dot(s.pos - r.desde, lat)) < r.ancho / 2):
+                continue
             # del bastidor de la cinta hasta 5 cm sobre la superficie
             z0, z1 = zc - esp - 0.04, zc + 0.05
             caja_fija(f"sensor_{s.nombre}_{k}", [*p, (z0 + z1) / 2], [0.008, 0.008, (z1 - z0) / 2], t.angulo,
@@ -562,7 +642,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                    friction=[MU_PALETA, 0.005, 0.0001], priority=2)
         # pórtico con el cilindro arriba, solo visual
         lateral = np.array([-t.direccion[1], t.direccion[0]])
-        z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.04
+        z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.065
         for k, lado in enumerate((1, -1)):
             p = centro + lateral * lado * (t.ancho / 2 + 0.03)
             caja_fija(f"compuerta_poste_{k}", [*p, (zc - esp + z_top) / 2], [0.01, 0.01, (z_top - zc + esp) / 2],

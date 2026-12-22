@@ -6,7 +6,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
 import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
-import type { CintaGuion, Forma, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
+import { ID_SOPORTES } from '../reproductor/guion';
+import type { CintaGuion, Forma, FormaCompuesta, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
 
@@ -130,7 +131,7 @@ export class Escena {
     }
     for (const m of this.guion.encabezado.mecanismos ?? []) {
       const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(m.color[0], m.color[1], m.color[2]), roughness: 0.5 });
-      const malla = new THREE.Mesh(new THREE.BoxGeometry(2 * m.medias[0], 2 * m.medias[1], 2 * m.medias[2]), mat);
+      const malla = new THREE.Mesh(m.tipo === 'cilindro' ? geometriaRedonda(m) : new THREE.BoxGeometry(2 * m.medias[0], 2 * m.medias[1], 2 * m.medias[2]), mat);
       malla.quaternion.set(m.quat[1], m.quat[2], m.quat[3], m.quat[0]);
       malla.castShadow = true;
       this.escena.add(malla);
@@ -184,7 +185,8 @@ export class Escena {
     for (const [nombre, f] of Object.entries(formas)) {
       const geo = geometriaForma(f);
       // la cinta de la caja cerrada va en el color de los vértices
-      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6, vertexColors: f.tipo === 'caja_cerrada' });
+      const color = f.tipo === 'compuesta' ? new THREE.Color(1, 1, 1) : new THREE.Color(f.color[0], f.color[1], f.color[2]);
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, vertexColors: f.tipo === 'caja_cerrada' || f.tipo === 'compuesta' });
       const im = new THREE.InstancedMesh(geo, mat, max_en_escena + 4);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.castShadow = true;
@@ -208,7 +210,7 @@ export class Escena {
       this.q.set(this.quat[0], this.quat[1], this.quat[2], this.quat[3]);
       this.matriz.compose(this.p, this.q, this.uno);
       im.setMatrixAt(im.count++, this.matriz);
-      visibles++;
+      if (p.id < ID_SOPORTES) visibles++; // cajas de producto, sin bandejas, cartones ni palets
     }
     for (const im of this.instancias.values()) im.instanceMatrix.needsUpdate = true;
     for (const c of this.cintas) {
@@ -250,14 +252,23 @@ export class Escena {
 }
 
 /** Cilindro o cápsula con el eje en z local, como en MuJoCo (three.js lo pone en y). */
-function geometriaRedonda(g: GeomFijo | GeomDelta): THREE.BufferGeometry {
+function geometriaRedonda(g: Pick<GeomFijo | GeomDelta | Mecanismo, 'tipo' | 'medias'>): THREE.BufferGeometry {
   const [radio, medio] = g.medias;
   const geo = g.tipo === 'capsula' ? new THREE.CapsuleGeometry(radio, 2 * medio, 4, 12) : new THREE.CylinderGeometry(radio, radio, 2 * medio, 24);
   return geo.rotateX(Math.PI / 2);
 }
 
 /** Caja maciza, o abierta arriba (fondo y cuatro paredes) como las cajas de envío. */
-function geometriaForma(f: Forma): THREE.BufferGeometry {
+function geometriaForma(f: Forma | FormaCompuesta): THREE.BufferGeometry {
+  if (f.tipo === 'compuesta') {
+    return mergeGeometries(
+      f.partes.map(({ medias: m, pos, color }) => {
+        const geo = new THREE.BoxGeometry(2 * m[0], 2 * m[1], 2 * m[2]).translate(...pos);
+        const c = new Float32Array(3 * geo.getAttribute('position').count).map((_, i) => color[i % 3]);
+        return geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      }),
+    )!;
+  }
   const [lx, ly, lz] = f.medias;
   if (f.tipo === 'caja_cerrada') {
     // la cinta de embalar, a lo largo de la tapa y doblada sobre los extremos

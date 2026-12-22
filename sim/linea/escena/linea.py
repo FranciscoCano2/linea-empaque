@@ -148,6 +148,9 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
     if u.encajonado is not None:
         grupos_soporte[final_mod.CERRADA] = dataclasses.replace(u.soportes["caja_envio"], pared=0.0,
                                                                grupo=u.encajonado.cajas_cerradas)
+        # la plancha que lleva el carro y la que espera en el túnel
+        grupos_soporte[final_mod.ab.PLANCHA] = dataclasses.replace(
+            u.soportes["caja_envio"], medidas=final_mod.ab.medidas_plancha(u.soportes["caja_envio"]), pared=0.0, grupo=2)
     for nombre_s, sop in grupos_soporte.items():
         nombres[nombre_s], estaciones[nombre_s] = [], []
         for i in range(sop.grupo):
@@ -270,7 +273,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     m, disp = mod.m, mod.disposicion
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
-    cintas = Cintas(m, u.config_cintas())
+    config = u.config_cintas()
+    if u.encajonado is not None:
+        config |= {n: {"velocidad_m_s": 0.0, "mu": u.mu_cinta} for n in ("elevador_baja", "elevador_sube")}
+    cintas = Cintas(m, config)
     grupo = Grupo(mod)
 
     entrada = disp.cintas[u.generador.cinta]
@@ -488,7 +494,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             raise ValueError("el encajonado necesita el delta al final de C1")
         lugares = _lugares_kit(u, ind_c2["sop"])
         encaj = final_mod.FinalDeLinea(u, mod, m, grupo, ind_c2, indexadas["c3"], perfiles[nombre_c2], perfiles["c3"],
-                                     soportes, lugares, lambda p_, cu_, t_: Activa(p_, cu_, desde=t_))
+                                     perfiles["vuelta"], soportes, lugares, lambda p_, cu_, t_: Activa(p_, cu_, desde=t_))
 
     def kits_iniciales(t: float) -> None:
         """La línea arranca en marcha: con un kit en cada bandeja que ya pasó por el delta."""
@@ -555,8 +561,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             perfil = perfiles[nombre_c]
             if k == 0:
                 # con encajonado, C3 arranca con una sola caja: la que se está por llenar
-                for puesto in range(1 if encaj is not None and nombre_c == "c3" else ind["puestos"]):
+                for puesto in ([u.encajonado.puesto_carga] if encaj is not None and nombre_c == "c3" else range(ind["puestos"])):
                     alta_soporte(ind, puesto, t)
+                if encaj is not None and nombre_c == "c3":
+                    encaj.cargar(t, d)
             k_ix, tau = perfil.indice(t)
             if k_ix > ind["k"]:
                 # empieza un indexado: medir dónde quedó cada soporte (está quieto desde el anterior)
@@ -566,7 +574,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     real = tr.avance(d.xpos[a.cuerpo.body])
                     if a.pieza.aparece < t - 1e-9 and ind["k"] > 0 and puesto > 0:
                         errores_indexado.append((nombre_c, real - (ind["s0"] + puesto * ind["paso"])))
-                    if puesto == ind["puestos"] - 1:
+                    if puesto == ind["puestos"] - 1 and encaj is not None:
+                        # la bandeja vacía sigue al elevador y entra la que esperaba en el otro
+                        resto = len(_sobre(d, a, [x for x in activas if x.estado == "suelta"], ind["sop"]))
+                        siguen_s.append([encaj.circuito.cambiar_en_c2(a, resto), 0])
+                    elif puesto == ind["puestos"] - 1:
                         # al final de la cinta se va la bandeja, con las cajas que lleva encima
                         for b_ in _sobre(d, a, [x for x in activas if x.estado == "suelta"], ind["sop"]):
                             if b_.pieza.t[-1] != t:
@@ -585,14 +597,15 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 ind["vivos"] = siguen_s
                 ind["k"], ind["entra"] = k_ix, True
             if ind["entra"] and tau >= perfil.duracion:
-                alta_soporte(ind, 0, t)
+                if encaj is None:
+                    alta_soporte(ind, 0, t)
                 ind["entra"] = False
 
         if encaj is not None:
             if k == 0 and u.encajonado.kits_iniciales:
                 kits_iniciales(t)
             # 1c. encajonado y paletizado: PLC y poses de las herramientas
-            encaj.mover(k, t, d, activas)
+            encaj.mover(k, t, d, activas, k % cada == 0)
             if any(a.estado == "encajada" for a in activas):
                 activas = [a for a in activas if a.estado != "encajada"]
 
@@ -763,7 +776,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if k % cada == 0:
             rastreo.registrar(t)
             for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"]),
-                      *(encaj.en_palet if encaj is not None else ())]:
+                      *(encaj.sueltas if encaj is not None else ())]:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, a.cuerpo.body)
 
@@ -777,6 +790,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 por_nombre[nz].velocidad = v
         if ret is not None:
             por_nombre[disp.retorno.cinta].velocidad = ret.avanzar(u.paso)
+        if encaj is not None:
+            por_nombre["elevador_baja"].velocidad, por_nombre["elevador_sube"].velocidad = \
+                encaj.circuito.plc.velocidades(t + 0.5 * u.paso)
         cintas.aplicar(d)
         for tr in linea_tramos:
             encoders[tr.nombre] += por_nombre[tr.nombre].velocidad * u.paso
@@ -794,8 +810,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         for a, _ in ind["vivos"]:
             a.pieza.desaparece = u.duracion
     if encaj is not None:
-        for a in encaj.en_palet:
+        for a in encaj.sueltas:
             a.pieza.desaparece = u.duracion
+        for p in soportes:
+            if math.isnan(p.desaparece):         # pilas de planchas y palets
+                p.desaparece = u.duracion
         cont.update({f"final_{k_}": v_ for k_, v_ in encaj.resultado().contadores.items()})
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)

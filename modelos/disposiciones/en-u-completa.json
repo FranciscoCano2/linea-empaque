@@ -1,0 +1,19 @@
+{
+  "base": "en-u.json",
+  "nombre": "en-u-completa",
+  "descripcion": "La celda en U con el final de línea. Cambia C2, que se acorta 80 mm al comienzo y 130 al final para dejar lugar a dos elevadores, y C3, que empieza 500 mm antes. Las bandejas vacías bajan por el elevador del lado del SCARA, vuelven en +x por la cinta \"vuelta\", debajo de C2, y suben por el del lado del delta. Al comienzo de C3, la formadora toma planchas de cartón del cargador (del lado +y) y arma las cajas de envío. El transportador de palets corre en +x: pila de vacíos, estación del paletizador y salida.",
+  "cintas": {
+    "c2": { "desde_mm": [3020, 550], "hasta_mm": [130, 550] },
+    "vuelta": { "desde_mm": [130, 550], "hasta_mm": [3020, 550], "ancho_mm": 240, "z_mm": 500 },
+    "c3": { "desde_mm": [-500, 1225] }
+  },
+  "patas_abiertas": ["c2"],
+  "scara": { "base_mm": [250, 860], "eslabones_mm": [250, 250], "codo": 1, "z_brazos_mm": 1250 },
+  "cerradora": { "largo_mm": 460, "alto_mm": 150 },
+  "paletizador": { "base_mm": [3000, 1200, 750], "eslabones_mm": [800, 850], "muneca_mm": 200 },
+  "elevadores": { "x_baja_mm": -45, "x_sube_mm": 3200, "arrimo_mm": 5, "v_arrimo_m_s": 0.15, "ancho_mm": 240, "t_mov_s": 0.55 },
+  "formadora": { "largo_mm": 570, "techo_mm": [130, 160], "t_forma_s": 1.5, "cargador_mm": [-295, 1825],
+                 "luz_plancha_mm": 5, "despegue_mm": 10, "t_carro_s": 1.0, "t_cargador_s": 0.3 },
+  "palet_mm": { "alto": 144 },
+  "transportador_palets": { "alto_mm": 100, "paso_mm": 1400, "t_paso_s": 5, "t_baja_pila_s": 1.5 }
+}
