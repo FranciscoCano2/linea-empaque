@@ -4,7 +4,7 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
 - Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
-- Fase actual: **F3 · PLC virtual y HMI en el reproductor**, sin consigna confirmada todavía. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
+- Fase actual: **F3 · PLC virtual y HMI en el reproductor**. Consigna: `docs/fase-3.md` (propuesta el 22/12/2026, sin confirmar). F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
 - **Cambio de plan del autor (22/12/2026):** primero la línea completa en versión simple, de punta a punta, y después mejorar cada parte. Lo adelantado de F4 y F5 está en `docs/linea-completa.md`.
 - Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, que se cierra en F6. No el sistema completo.
 
