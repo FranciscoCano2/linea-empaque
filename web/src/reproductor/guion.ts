@@ -8,6 +8,8 @@
 //
 // Las claves quedan en arreglos separados (t, posiciones, giros) para interpolar rápido.
 
+import type { Estado } from './plc';
+
 export interface GeomFijo {
   nombre: string;
   tipo: 'plano' | 'caja' | 'cilindro';
@@ -135,6 +137,15 @@ export interface FinalGuion {
   palets_s: number[];
 }
 
+/** Sección `plc` (F3): lo que muestra la HMI y las paradas de emergencia. */
+export interface PlcGuion {
+  estaciones: { nombre: string; titulo: string; cambios: [number, Estado, string][] }[]; // [t, estado, motivo]
+  senales: { nombre: string; clase: 'DI' | 'DO' | 'M'; estacion: string; descripcion: string; flancos: number[] }[];
+  paradas: [number, number, number, number][]; // parada, suelta el pulsador, rearme, marcha
+  rampa_s: number;
+  pesajes_interrumpidos: number[]; // ids de cajas
+}
+
 export const MUNDO = 0;
 export const VENTOSA = 1;
 export const ROBOTS = 2; // marco del primer robot de `robots`; los demás siguen
@@ -175,6 +186,7 @@ export interface Encabezado {
   // si tiene el final: SCARA, cerradora y paletizador
   robots?: RobotGuion[];
   final?: FinalGuion;
+  plc?: PlcGuion;
 }
 
 export interface Pieza extends PiezaGuion {

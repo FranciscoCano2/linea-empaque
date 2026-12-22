@@ -10,6 +10,7 @@ import { ID_SOPORTES } from '../reproductor/guion';
 import type { CintaGuion, Forma, FormaCompuesta, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
+import { tiempoMaquina } from '../reproductor/plc';
 
 const PERIODO_TEXTURA = 0.1; // m: una franja de la cinta cada 10 cm
 
@@ -202,6 +203,7 @@ export class Escena {
   dibujar(t: number): void {
     for (const im of this.instancias.values()) im.count = 0;
     let visibles = 0;
+    const tm = tiempoMaquina(this.guion.encabezado.plc, t);
     for (const p of piezasActivas(this.guion, t)) {
       const im = this.instancias.get(p.forma);
       if (!im || im.count >= im.instanceMatrix.count) continue;
@@ -215,10 +217,10 @@ export class Escena {
     for (const im of this.instancias.values()) im.instanceMatrix.needsUpdate = true;
     for (const c of this.cintas) {
       // la textura se corre con la cinta: avance / periodo, en vueltas de textura
-      c.textura.offset.x = -(posicionCinta(c.cinta, t) / PERIODO_TEXTURA) % 1;
+      c.textura.offset.x = -(posicionCinta(c.cinta, tm) / PERIODO_TEXTURA) % 1;
     }
     for (const { malla, mecanismo: m } of this.mecanismos) {
-      const x = carreraEn(m, t);
+      const x = carreraEn(m, tm);
       malla.position.set(m.pos[0] + x * m.eje[0], m.pos[1] + x * m.eje[1], m.pos[2] + x * m.eje[2]);
     }
     if (this.delta.length) {
