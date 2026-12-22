@@ -2,7 +2,7 @@
 // cinta (encoder), la carrera de los mecanismos y los contadores en un instante. Usa los
 // mismos perfiles que sim/linea/escena/indexada.py y linea.py.
 
-import type { CintaGuion, Encabezado, Indexado, Mecanismo, PerfilDosPosiciones } from './guion';
+import type { Arranques, CintaGuion, Encabezado, Indexado, Mecanismo, PerfilDosPosiciones } from './guion';
 
 /** Último índice i con v[i] <= t, o -1. */
 export function ultimoHasta(v: number[], t: number): number {
@@ -31,8 +31,44 @@ export function tramoIndexado(ix: Indexado, tau: number): number {
   return ix.paso_m;
 }
 
+interface EstadoMotor {
+  t: number[];
+  x: number[]; // m, posición al recibir cada orden
+  v: number[]; // m/s, velocidad en ese momento
+}
+const motores = new WeakMap<Arranques, EstadoMotor>();
+
+/** Avance en `tau` segundos desde la velocidad v0 hacia `meta` con rampa, y la velocidad final. */
+function conRampa(v0: number, meta: number, rampa: number, tau: number): [number, number] {
+  const tr = Math.min(Math.abs(meta - v0) / rampa, tau);
+  const v = v0 + Math.sign(meta - v0) * rampa * tr;
+  return [0.5 * (v0 + v) * tr + v * (tau - tr), v];
+}
+
+function posicionMotor(a: Arranques, vMarcha: number, t: number): number {
+  let e = motores.get(a);
+  if (!e) {
+    // estado al recibir cada orden, empezando por el inicial
+    e = { t: [0], x: [0], v: [a.inicial * vMarcha] };
+    let meta = a.inicial;
+    for (const [ti, anda] of a.movimientos) {
+      const k = e.t.length - 1;
+      const [dx, v] = conRampa(e.v[k], meta * vMarcha, a.rampa_m_s2, ti - e.t[k]);
+      e.t.push(ti);
+      e.x.push(e.x[k] + dx);
+      e.v.push(v);
+      meta = anda;
+    }
+    motores.set(a, e);
+  }
+  const k = Math.max(ultimoHasta(e.t, t), 0);
+  const meta = k > 0 ? a.movimientos[k - 1][1] : a.inicial;
+  return e.x[k] + conRampa(e.v[k], meta * vMarcha, a.rampa_m_s2, Math.max(t - e.t[k], 0))[0];
+}
+
 /** Posición de la cinta (m recorridos desde t = 0). */
 export function posicionCinta(c: CintaGuion, t: number): number {
+  if (c.arranques) return posicionMotor(c.arranques, c.velocidad_m_s, t);
   if (!c.indexado) return c.velocidad_m_s * t;
   const k = ultimoHasta(c.indexado.inicios_s, t);
   if (k < 0) return 0;

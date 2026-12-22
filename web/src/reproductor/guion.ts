@@ -1,10 +1,11 @@
-// Lectura del guion, versiones 1 (F0) y 2 (desde F1). El formato está descripto en
-// sim/linea/guion/formato.py; v2 suma datos al encabezado y deja igual el bloque de claves.
+// Lectura del guion, versiones 1 (F0), 2 (F1) y 3 (desde F2). El formato está descripto en
+// sim/linea/guion/formato.py; v2 suma datos al encabezado y v3, el delta y sus claves.
 //
 //   bytes 0-7    "GUION\0" + versión (u16)
 //   bytes 8-11   largo L del encabezado JSON (u32)
 //   12 .. 12+L   encabezado JSON
 //   después      claves de 24 bytes: t (f32) · x, y, z (f32) · qw, qx, qy, qz (i16 / 32767)
+//   al final     v3: claves del delta de 20 bytes: paso (u32) · θ0, θ1, θ2, giro (f32)
 //
 // Las claves se pasan a arreglos separados (t, posiciones, giros) para interpolar rápido.
 
@@ -24,9 +25,17 @@ export interface Indexado {
   inicios_s: number[];
 }
 
+/** Motor que arranca y para con rampa (las zonas de C1 y el retorno). */
+export interface Arranques {
+  rampa_m_s2: number;
+  inicial: number; // 1 si empieza en marcha, a velocidad constante
+  movimientos: [number, number][]; // [t, 1 arranca o 0 para]
+}
+
 export interface CintaGuion {
   geom: string;
-  velocidad_m_s: number; // continua; 0 si es indexada
+  velocidad_m_s: number; // continua, o de marcha si tiene arranques; 0 si es indexada
+  arranques?: Arranques;
   direccion: [number, number, number];
   indexado?: Indexado;
 }
@@ -70,7 +79,41 @@ export interface PerfilDosPosiciones {
 /** [t, formato, peso en g, aceptada (1/0), id de la caja] */
 export type Pesaje = [number, string, number, number, number];
 
+/** Geom de una pieza móvil del delta, en el marco de la pieza. */
+export interface GeomDelta {
+  nombre: string;
+  tipo: 'caja' | 'cilindro' | 'capsula';
+  medias: [number, number, number]; // cilindro y cápsula: radio, medio largo, 0 (eje z local)
+  pos: [number, number, number];
+  quat: [number, number, number, number]; // w, x, y, z
+  color: [number, number, number, number];
+}
+
+/** [t, tipo, id de la caja, dónde] */
+export type EventoDelta = [number, 'toma' | 'suelta', number, 'c1' | 'pulmon' | 'bandeja'];
+
+export interface DeltaGuion {
+  claves: number;
+  paso_s: number;
+  base: [number, number, number];
+  giro_base: number;
+  radio_base: number;
+  radio_plataforma: number;
+  brazo: number;
+  antebrazo: number;
+  separacion: number;
+  largo_ventosa: number;
+  piezas: Record<'brazo' | 'barra' | 'plataforma', GeomDelta[]>;
+  eventos: EventoDelta[];
+}
+
+export const MUNDO = 0;
+export const VENTOSA = 1;
+
 export interface PiezaGuion {
+  // v3, solo las que tomó el delta: [marco, comienzo en s, claves]; con marco VENTOSA la pose
+  // es relativa a la plataforma del delta
+  tramos?: [number, number, number][];
   id: number;
   forma: string;
   peso_kg: number;
@@ -96,6 +139,9 @@ export interface Encabezado {
   flancos?: Record<string, number[]>;
   pesajes?: Pesaje[];
   metricas?: Record<string, number>;
+  // desde v3, si la línea tiene el delta
+  delta?: DeltaGuion;
+  kits?: [number, number, number[]][]; // [t, bandeja, cajas]
 }
 
 export interface Pieza extends PiezaGuion {
@@ -109,25 +155,28 @@ export interface Guion {
   pos: Float32Array; // 3 por clave
   quat: Float32Array; // 4 por clave, en orden x, y, z, w (el de three.js)
   bytes: number;
+  delta?: { t: Float64Array; q: Float32Array }; // s, y 4 por clave: tres brazos y giro
   vidaMaxima: number; // s, la vida más larga de una pieza: acota la búsqueda de activas
 }
 
 const FIRMA = 'GUION\0';
 export const VERSION = 1;
-export const VERSION_LINEA = 2;
+export const VERSION_LINEA = 3;
 const CLAVE = 24;
+const CLAVE_DELTA = 20;
 
 export function leerGuion(buf: ArrayBuffer): Guion {
   const dv = new DataView(buf);
   const firma = String.fromCharCode(...new Uint8Array(buf, 0, 6));
   if (firma !== FIRMA) throw new Error('no es un guion');
   const version = dv.getUint16(6, true);
-  if (version !== VERSION && version !== VERSION_LINEA) throw new Error(`versión de guion ${version} no soportada`);
+  if (version < VERSION || version > VERSION_LINEA) throw new Error(`versión de guion ${version} no soportada`);
   const largo = dv.getUint32(8, true);
   const encabezado = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, largo))) as Encabezado;
 
   const inicio = 12 + largo;
-  const n = (buf.byteLength - inicio) / CLAVE;
+  const nd = encabezado.delta?.claves ?? 0;
+  const n = (buf.byteLength - inicio - nd * CLAVE_DELTA) / CLAVE;
   if (!Number.isInteger(n)) throw new Error('el bloque de claves está cortado');
   const total = encabezado.piezas.reduce((s, p) => s + p.claves, 0);
   if (total !== n) throw new Error(`el encabezado dice ${total} claves y hay ${n}`);
@@ -151,13 +200,24 @@ export function leerGuion(buf: ArrayBuffer): Guion {
     quat[4 * k + 3] = w / norma;
   }
 
+  let delta: Guion['delta'];
+  if (nd > 0) {
+    delta = { t: new Float64Array(nd), q: new Float32Array(4 * nd) };
+    for (let k = 0, o = inicio + n * CLAVE; k < nd; k++, o += CLAVE_DELTA) {
+      delta.t[k] = dv.getUint32(o, true) * encabezado.delta!.paso_s;
+      for (let c = 0; c < 4; c++) delta.q[4 * k + c] = dv.getFloat32(o + 4 + 4 * c, true);
+    }
+  }
+
   let primera = 0;
   const piezas: Pieza[] = encabezado.piezas.map((p) => {
+    if (p.tramos && p.tramos.reduce((s, x) => s + x[2], 0) !== p.claves) throw new Error(`pieza ${p.id}: los tramos no cierran`);
+    if (p.tramos && !delta) throw new Error(`pieza ${p.id}: va pegada al delta y el guion no lo trae`);
     const pieza = { ...p, primera };
     primera += p.claves;
     return pieza;
   });
   piezas.sort((a, b) => a.aparece_s - b.aparece_s || a.id - b.id);
   const vidaMaxima = piezas.reduce((m, p) => Math.max(m, p.desaparece_s - p.aparece_s), 0);
-  return { encabezado, piezas, t, pos, quat, bytes: buf.byteLength, vidaMaxima };
+  return { encabezado, piezas, t, pos, quat, delta, bytes: buf.byteLength, vidaMaxima };
 }

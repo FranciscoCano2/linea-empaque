@@ -178,7 +178,17 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      | 2 | 119 | 1,14 mm y 0,65° | 15,9 s | 38 / 36 | 4 | 94,8 s |
 
      En las tres: todos los kits completos, ninguna caja perdida, ninguna toma fallida, ninguna liberación doble y 4 cajas en el pulmón como máximo.
+   - **La compuerta sigue reteniendo:** en `f2-suelto`, 40 de 371 cierres duran más de 2 s (176 s en total; el más largo, 9,9 s) y 65 cajas demoran su entrada. Con las cajas ya frenadas no se pierde ninguna, pero el criterio de "no más de 3 seguidas" hay que medirlo con `scripts/criterio_f2.py` y puede no cumplirse.
    - **Queda un riesgo:** los rechazos desbalancean de a poco, y nada los compensa. En corridas mucho más largas que 10 min el excedente puede volver a crecer.
+19. **Guion v3** (`sim/linea/guion/formato.py`; lector en `web/src/reproductor/`).
+   - **Delta:** un bloque aparte con las claves de los tres brazos y el giro, 20 bytes cada una, con el tiempo en pasos de simulación. Se reducen midiendo el error donde importa: en la plataforma, después de la FK.
+     - Se guardan los ángulos en cada paso de 1 ms y no a 100 Hz: a 30 m/s², interpolar lineal entre muestras de 10 ms ya erraría 0,4 mm.
+   - **Caja pegada:** sus claves pasan al marco de la plataforma entre la toma y la suelta (`tramos`), y el lector la ubica con la FK. La soldadura es tan rígida que alcanzan 2 claves. La tolerancia de 0,5 mm se reparte: la mitad para el delta y la mitad para la caja.
+   - **Motores:** las zonas de C1 y el retorno llevan su rampa y las órdenes de arranque y parada.
+   - **Además:** los empujadores de desvío y reingreso con sus disparos, las tomas y sueltas con su lugar (C1, pulmón o bandeja) y los kits con sus cajas, para el HUD.
+   - **Medido en `f2-corto`, 60 s**, con el lector contra la simulación cada 37 ms: plataforma a 0,26 mm como máximo, caja pegada a 0,30 mm y cintas con arranques sin diferencia. En las cajas de la línea y en las que caen, el error entre muestras llega a 0,73 mm y 1,97 mm: viene del muestreo a 100 Hz y ya estaba en v2.
+   - Pesa 0,30 MB por minuto simulado (límite: 0,5) y sale idéntico byte a byte al repetir. En ese minuto no hubo desvíos ni reingresos: falta verlos en el guion de `f2-suelto`.
+   - El lector también abre v1 y v2. Los guiones de F1 en `salidas/` siguen en v2 hasta que se recalculen al cierre; hasta entonces falla el test de la web que pide la versión actual en `f1-corto`.
 
 ## Alcance
 
@@ -254,7 +264,7 @@ Fuera de alcance:
 - [ ] Planificador del delta: qué caja tomar, cuándo usar el pulmón, aviso de kit completo (agente: opus)
 - [ ] C2 a demanda: indexa con el aviso de kit completo (agente: sonnet)
 - [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
-- [ ] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet)
+- [x] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet). Ver la decisión 19
 - [ ] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet)
 - [ ] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet)
 

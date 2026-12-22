@@ -1,10 +1,13 @@
-"""Formato del guion (v1 en F0, v2 desde F1): un encabezado JSON y un bloque binario de claves.
+"""Formato del guion (v1 en F0, v2 en F1, v3 desde F2): un encabezado JSON y bloques binarios de
+claves.
 
     bytes 0-7    firma b"GUION\\0" + versión (u16, little endian)
     bytes 8-11   largo L del encabezado JSON en bytes (u32, little endian)
     12 .. 12+L   encabezado JSON en UTF-8, relleno con espacios hasta múltiplo de 4
     después      claves de todas las piezas, una detrás de otra, 24 bytes cada una:
                  t (f32, s) · x, y, z (f32, m) · qw, qx, qy, qz (i16, escala 32767)
+    al final     desde v3, claves del delta (`delta.claves` en el encabezado), 20 bytes cada una:
+                 paso (u32, pasos de `paso_s`) · θ0, θ1, θ2, giro (f32, rad)
 
 El encabezado lleva la escena fija (geoms con forma, medidas, pose y color), las cintas
 (para mover la textura), las formas de las piezas y, por cada pieza, su forma, peso,
@@ -19,23 +22,28 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
 from ..escena.simulacion import Resultado
-from .reduccion import continuar_hemisferio, reducir
+from .reduccion import continuar_hemisferio, reducir, reducir_articular
 
 FIRMA = b"GUION\0"
 VERSION = 1           # F0: una cinta, un formato
-VERSION_LINEA = 2     # desde F1: ver armar_linea
+VERSION_LINEA = 3     # desde F1 (v2; v3 suma el delta): ver armar_linea
+VERSIONES = (1, 2, 3)
 CLAVE = np.dtype([("t", "<f4"), ("p", "<f4", 3), ("q", "<i2", 4)])
 assert CLAVE.itemsize == 24
+CLAVE_DELTA = np.dtype([("paso", "<u4"), ("q", "<f4", 4)])
+assert CLAVE_DELTA.itemsize == 20
+MUNDO, VENTOSA = 0, 1       # marco de las claves de un tramo de pieza
 
 TIPOS = {mujoco.mjtGeom.mjGEOM_PLANE: "plano", mujoco.mjtGeom.mjGEOM_BOX: "caja",
-         mujoco.mjtGeom.mjGEOM_CYLINDER: "cilindro"}      # cilindro: medias = (radio, medio largo, 0), eje z local
+         mujoco.mjtGeom.mjGEOM_CYLINDER: "cilindro",      # cilindro: medias = (radio, medio largo, 0), eje z local
+         mujoco.mjtGeom.mjGEOM_CAPSULE: "capsula"}        # como el cilindro, con las puntas redondas aparte
 
 
 def _r(x, nd: int = 6):
@@ -73,23 +81,28 @@ def escena_fija(m: mujoco.MjModel) -> list[dict]:
 class Guion:
     encabezado: dict
     claves: np.ndarray          # arreglo estructurado con dtype CLAVE
+    claves_delta: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=CLAVE_DELTA))
 
     def a_bytes(self) -> bytes:
         js = json.dumps(self.encabezado, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         js += b" " * (-len(js) % 4)
-        return FIRMA + struct.pack("<H", self.encabezado["version"]) + struct.pack("<I", len(js)) + js + self.claves.tobytes()
+        return FIRMA + struct.pack("<H", self.encabezado["version"]) + struct.pack("<I", len(js)) + js + \
+            self.claves.tobytes() + self.claves_delta.tobytes()
 
     @classmethod
     def de_bytes(cls, datos: bytes) -> "Guion":
         if datos[:6] != FIRMA:
             raise ValueError("no es un guion")
         (version,) = struct.unpack_from("<H", datos, 6)
-        if version not in (VERSION, VERSION_LINEA):
+        if version not in VERSIONES:
             raise ValueError(f"versión de guion {version} no soportada")
         (largo,) = struct.unpack_from("<I", datos, 8)
         enc = json.loads(datos[12:12 + largo].decode("utf-8"))
-        claves = np.frombuffer(datos, dtype=CLAVE, offset=12 + largo)
-        return cls(enc, claves)
+        n, n_delta = sum(p["claves"] for p in enc["piezas"]), enc.get("delta", {}).get("claves", 0)
+        fin = 12 + largo + n * CLAVE.itemsize
+        if len(datos) != fin + n_delta * CLAVE_DELTA.itemsize:
+            raise ValueError("el guion está cortado o le sobran datos")
+        return cls(enc, np.frombuffer(datos, CLAVE, n, 12 + largo), np.frombuffer(datos, CLAVE_DELTA, n_delta, fin))
 
 
 def armar(r: Resultado) -> Guion:
@@ -139,9 +152,11 @@ def armar(r: Resultado) -> Guion:
 
 
 def _bloque(p, tol_posicion: float, tol_giro: float) -> np.ndarray:
-    t = np.asarray(p.t)
-    pos = np.asarray(p.pos)
-    quat = continuar_hemisferio(np.asarray(p.quat))
+    return _claves(np.asarray(p.t), np.asarray(p.pos), np.asarray(p.quat), tol_posicion, tol_giro)
+
+
+def _claves(t, pos, quat, tol_posicion: float, tol_giro: float) -> np.ndarray:
+    quat = continuar_hemisferio(quat)
     idx = reducir(t, pos, quat, tol_posicion, tol_giro)
     b = np.zeros(len(idx), dtype=CLAVE)
     b["t"] = t[idx]
@@ -153,15 +168,86 @@ def _bloque(p, tol_posicion: float, tol_giro: float) -> np.ndarray:
 ID_SOPORTES = 1_000_000      # los soportes numeran aparte de las cajas
 
 
+class _Ventosa:
+    """La pose de la plataforma del delta en cada muestra, para pasar una caja pegada a su marco."""
+
+    def __init__(self, r, delta):
+        self.pasos, self.q, self.paso = r.delta_pasos, r.delta_q, r.universo.paso
+        self.pos = delta.fk_lote(self.q[:, :3]) + np.asarray(delta.base)
+
+    def relativa(self, t: np.ndarray, pos: np.ndarray, quat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        k = np.searchsorted(self.pasos, np.round(t / self.paso).astype(np.int64), side="right") - 1
+        g = self.q[k, 3]
+        c, s = np.cos(g), np.sin(g)
+        dx, dy, dz = (pos - self.pos[k]).T
+        c2, s2 = np.cos(g / 2), np.sin(g / 2)
+        w, x, y, z = quat.T
+        return (np.stack([c * dx + s * dy, -s * dx + c * dy, dz], axis=1),
+                np.stack([c2 * w + s2 * z, c2 * x + s2 * y, c2 * y - s2 * x, c2 * z - s2 * w], axis=1))
+
+
+def _bloques_caja(p, eventos: list[tuple[float, str]], ventosa: _Ventosa | None, tol_posicion: float,
+                  tol_giro: float) -> tuple[np.ndarray, list[list]]:
+    """Las claves de una caja y sus tramos [marco, comienzo en s, claves]. Mientras va pegada a la
+    ventosa, las claves son la pose en el marco de la plataforma, con la mitad de la tolerancia:
+    la otra mitad es de los ángulos del delta."""
+    t, pos, quat = np.asarray(p.t), np.asarray(p.pos), np.asarray(p.quat)
+    cortes = [t[0], *(te for te, _ in eventos), t[-1]]
+    marcos = [MUNDO] + [VENTOSA if tipo == "toma" else MUNDO for _, tipo in eventos]
+    bloques, tramos = [], []
+    for marco, a, b in zip(marcos, cortes, cortes[1:]):
+        sel = (t >= a - 1e-9) & (t <= b + 1e-9)
+        if marco == VENTOSA:
+            pr, qr = ventosa.relativa(t[sel], pos[sel], quat[sel])
+            bloques.append(_claves(t[sel], pr, qr, tol_posicion / 2, tol_giro / 2))
+        else:
+            bloques.append(_claves(t[sel], pos[sel], quat[sel], tol_posicion, tol_giro))
+        tramos.append([marco, _r(a), len(bloques[-1])])
+    return np.concatenate(bloques), tramos
+
+
+def _delta_js(r, disp, claves: int) -> dict:
+    """Lo que necesita el reproductor para la FK y para dibujar el delta, y las tomas y sueltas."""
+    d, m = disp.delta, r.modelo
+    piezas = {}
+    for n in ("brazo_0", "barra_0_0", "plataforma"):
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"delta_{n}")
+        piezas[n.split("_")[0]] = [
+            {"nombre": mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g), "tipo": TIPOS[int(m.geom_type[g])],
+             "medias": _r(m.geom_size[g]), "pos": _r(m.geom_pos[g]), "quat": _r(m.geom_quat[g]),
+             "color": _r(m.geom_rgba[g], 3)}
+            for g in range(m.ngeom) if m.geom_bodyid[g] == b]
+    por_id = {p.caja.id: p for p in r.piezas}
+    eventos = []
+    for ev in r.eventos_delta:
+        p = por_id[ev["id"]]
+        x, y, _ = p.pos[int(np.searchsorted(p.t, ev["t"] - 1e-9))]
+        pu = disp.pulmon
+        en_pulmon = pu is not None and pu.x[0] <= x <= pu.x[1] and pu.y[0] <= y <= pu.y[1]
+        eventos.append([_r(ev["t"]), ev["tipo"], ev["id"],
+                        "pulmon" if en_pulmon else "c1" if ev["tipo"] == "toma" else "bandeja"])
+    return {
+        "claves": claves, "paso_s": r.universo.paso,
+        "base": _r(d.base), "giro_base": _r(d.giro_base, 12), "radio_base": d.radio_base,
+        "radio_plataforma": d.radio_plataforma, "brazo": d.brazo, "antebrazo": d.antebrazo,
+        "separacion": d.separacion, "largo_ventosa": d.largo_ventosa,
+        "piezas": piezas, "eventos": eventos,
+    }
+
+
 def armar_linea(r) -> Guion:
-    """Guion v2, desde F1. Mismo bloque de claves que v1; el encabezado suma:
+    """Guion v3, desde F2 (v2 en F1). El encabezado suma a v1:
 
     - formas de varios tipos: "caja" (maciza) y "caja_abierta" (fondo y paredes, con `pared`);
     - por pieza, formato, defecto inyectado y destino (retirada, rechazo, perdida o "");
-    - cintas continuas (velocidad) o indexadas (paso, perfil y comienzo de cada indexado): el
-      reproductor calcula la posición de cada cinta en el tiempo con el mismo perfil;
-    - mecanismos: el empujador (geom, pose en reposo, eje, perfil y disparos) y, si la
+    - cintas continuas (velocidad), indexadas (paso, perfil y comienzo de cada indexado) o con
+      arranques (rampa y órdenes al motor: las zonas de C1 y el retorno): el reproductor calcula
+      la posición de cada cinta en el tiempo con el mismo perfil;
+    - mecanismos: los empujadores (geom, pose en reposo, eje, perfil y disparos) y, si la
       disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos);
+    - desde v3, con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
+      y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
+      claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida.
     """
@@ -170,11 +256,19 @@ def armar_linea(r) -> Guion:
 
     assert isinstance(r, ResultadoLinea)
     u, m = r.universo, r.modelo
+    from ..escena.disposicion import cargar as cargar_disp
+    disp = cargar_disp(u.disposicion)
+    con_delta = r.delta_pasos is not None and len(r.delta_pasos) > 0
+    ventosa = _Ventosa(r, disp.delta) if con_delta else None
+    tomadas: dict[int, list[tuple[float, str]]] = {}
+    for ev in r.eventos_delta:
+        tomadas.setdefault(ev["id"], []).append((ev["t"], ev["tipo"]))
     piezas_js, bloques = [], []
     for p in r.piezas:
-        b = _bloque(p, u.tol_posicion, u.tol_giro)
+        b, tramos = _bloques_caja(p, tomadas.get(p.caja.id, []), ventosa, u.tol_posicion, u.tol_giro)
         bloques.append(b)
         piezas_js.append({
+            **({"tramos": tramos} if len(tramos) > 1 else {}),
             "id": p.caja.id, "forma": p.forma, "peso_kg": _r(p.caja.peso, 7),
             "defecto": p.caja.defecto, "destino": p.destino,
             "aparece_s": _r(p.aparece), "desaparece_s": _r(p.desaparece), "claves": len(b),
@@ -205,12 +299,22 @@ def armar_linea(r) -> Guion:
                          "color": _r(m.geom_rgba[g], 3)}
 
     from ..escena.cinta import Cintas
+    motores = {}
+    if r.acumulacion is not None:
+        for k, nz in enumerate(disp.acumuladoras["c1"].zonas):
+            motores[nz] = {"rampa_m_s2": r.acumulacion.rampa, "inicial": 1,
+                           "movimientos": [[_r(t), anda] for t, z, anda in r.acumulacion.movimientos if z == k]}
+    if r.retorno is not None:
+        motores[disp.retorno.cinta] = {"rampa_m_s2": r.retorno.rampa, "inicial": 0,
+                                       "movimientos": [[_r(t), anda] for t, anda in r.retorno.movimientos]}
     cintas = []
     for c in Cintas(m, u.config_cintas()).cintas:
         cu = u.cintas[c.nombre]
         js = {"geom": c.nombre, "direccion": _r(c.direccion)}
         if cu.indexado is None:
             js["velocidad_m_s"] = cu.velocidad
+            if c.nombre in motores:
+                js["arranques"] = motores[c.nombre]
         else:
             ix, perfil = cu.indexado, PerfilIndexado(cu.indexado)
             inicios = []
@@ -225,21 +329,24 @@ def armar_linea(r) -> Guion:
                               "aceleracion_m_s2": ix.aceleracion, "inicios_s": inicios}
         cintas.append(js)
 
-    # el empujador, en reposo
+    # los empujadores, en reposo
     d = mujoco.MjData(m)
     mujoco.mj_kinematics(m, d)
-    ge = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "empujador")
     quat = np.empty(4)
-    mujoco.mju_mat2Quat(quat, d.geom_xmat[ge])
-    from ..escena.disposicion import cargar as cargar_disp
-    de = cargar_disp(u.disposicion).empujador
-    mecanismos = [{
-        "nombre": "empujador", "tipo": "caja", "medias": _r(m.geom_size[ge]), "pos": _r(d.geom_xpos[ge]),
-        "quat": _r(quat), "color": _r(m.geom_rgba[ge], 3), "eje": _r([*de.hacia, 0.0]),
-        "perfil": {"tipo": "ida_y_vuelta", "carrera_m": de.carrera, "t_salida_s": de.t_salida,
-                   "t_espera_s": de.t_espera},
-        "disparos_s": [_r(t) for t in r.disparos],
-    }]
+    empujadores = {"empujador": (disp.empujador, r.disparos)}
+    for n, e in disp.empujadores.items():
+        empujadores[f"empujador_{n}"] = (e, [t for t, k in r.retorno.disparos if k == n] if r.retorno else [])
+    mecanismos = []
+    for n, (de, disparos) in empujadores.items():
+        ge = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, n)
+        mujoco.mju_mat2Quat(quat, d.geom_xmat[ge])
+        mecanismos.append({
+            "nombre": n, "tipo": "caja", "medias": _r(m.geom_size[ge]), "pos": _r(d.geom_xpos[ge]),
+            "quat": _r(quat), "color": _r(m.geom_rgba[ge], 3), "eje": _r([*de.hacia, 0.0]),
+            "perfil": {"tipo": "ida_y_vuelta", "carrera_m": de.carrera, "t_salida_s": de.t_salida,
+                       "t_espera_s": de.t_espera},
+            "disparos_s": [_r(t) for t in disparos],
+        })
     # la compuerta, cerrada (qpos = 0); sube `carrera` para abrir y empieza abierta
     if r.compuerta is not None:
         gc = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "compuerta")
@@ -247,7 +354,7 @@ def armar_linea(r) -> Guion:
         d.qpos[m.jnt_qposadr[jc]] = 0.0
         mujoco.mj_kinematics(m, d)
         mujoco.mju_mat2Quat(quat, d.geom_xmat[gc])
-        dc = cargar_disp(u.disposicion).compuerta
+        dc = disp.compuerta
         mecanismos.append({
             "nombre": "compuerta", "tipo": "caja", "medias": _r(m.geom_size[gc]), "pos": _r(d.geom_xpos[gc]),
             "quat": _r(quat), "color": _r(m.geom_rgba[gc], 3), "eje": [0.0, 0.0, 1.0],
@@ -271,7 +378,21 @@ def armar_linea(r) -> Guion:
     ei = [abs(e) for _, e in r.errores_indexado]
     metricas["error_indexado_max_mm"] = _r(max(ei) * 1000 if ei else 0.0, 4)
 
+    claves_delta = np.zeros(0, dtype=CLAVE_DELTA)
+    extra = {}
+    if con_delta:
+        idx = reducir_articular(r.delta_pasos * u.paso, r.delta_q, disp.delta.fk_lote,
+                                u.tol_posicion / 2, u.tol_giro / 2)
+        claves_delta = np.zeros(len(idx), dtype=CLAVE_DELTA)
+        claves_delta["paso"], claves_delta["q"] = r.delta_pasos[idx], r.delta_q[idx]
+        extra["delta"] = _delta_js(r, disp, len(idx))
+        extra["kits"] = [[_r(k["t"]), ID_SOPORTES + k["bandeja"], [c["id"] for c in k["cajas"]]] for k in r.kits]
+        en_kit = [c for k in r.kits for c in k["cajas"]]
+        metricas["error_kit_max_mm"] = _r(max((float(np.hypot(*c["error"])) for c in en_kit), default=0.0) * 1000, 4)
+        metricas["giro_kit_max_grados"] = _r(np.degrees(max((abs(c["giro"]) for c in en_kit), default=0.0)), 4)
+
     enc = {
+        **extra,
         "version": VERSION_LINEA,
         "universo": u.nombre,
         "config": u.config,
@@ -288,7 +409,7 @@ def armar_linea(r) -> Guion:
         "piezas": piezas_js,
     }
     claves = np.concatenate(bloques) if bloques else np.zeros(0, dtype=CLAVE)
-    return Guion(enc, claves)
+    return Guion(enc, claves, claves_delta)
 
 
 def _cintas(r: Resultado):

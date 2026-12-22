@@ -15,6 +15,7 @@ estacionadas sin colisiones y con compensación de gravedad, así no cuestan con
 from __future__ import annotations
 
 import math
+from array import array
 from dataclasses import dataclass, field
 
 import mujoco
@@ -103,6 +104,10 @@ class ResultadoLinea:
     acumulacion: Acumulacion | None = None
     # PLC de la cinta de retorno, con las órdenes al motor y los disparos de los empujadores
     retorno: Retorno | None = None
+    # delta: (n,) pasos de simulación en que cambió la pose y (n, 4) ángulos de los tres brazos y
+    # giro. Entre dos pasos que no son seguidos estuvo quieto
+    delta_pasos: np.ndarray | None = None
+    delta_q: np.ndarray | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -423,6 +428,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     dl = disp.delta
     ventosa = None
     eventos_delta: list[dict] = []
+    delta_pasos, delta_q = array("q"), array("d")
     kits: list[dict] = []
     planificador = None
     ind_c2 = next((ind for ind in indexadas.values() if ind["puesto_delta"] >= 0), None)
@@ -570,7 +576,13 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             pose = (*np.asarray(tcp, dtype=float).tolist(), float(giro_tcp))
             movio = pose != pose_previa
             if movio:
-                pose_previa, piezas_delta = pose, dl.poses(dl.ik(tcp), giro_tcp)
+                th = dl.ik(tcp)
+                if delta_pasos and delta_pasos[-1] < k - 1:
+                    delta_pasos.append(k - 1)              # hasta acá estuvo quieto
+                    delta_q.extend(delta_q[-4:])
+                delta_pasos.append(k)
+                delta_q.extend((*th.tolist(), pose[3]))
+                pose_previa, piezas_delta = pose, dl.poses(th, giro_tcp)
             for n, (pos, q) in piezas_delta.items():
                 if n == "plataforma":
                     # pose y velocidad: la soldadura de la ventosa ve la velocidad real
@@ -590,6 +602,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 if ev[0] == "toma":
                     reg.update(relpos=ventosa.pegada.relpos.tolist(), relquat=ventosa.pegada.relquat.tolist())
                 eventos_delta.append(reg)
+                if a.pieza.t[-1] != t:                     # el guion cambia de marco justo acá
+                    a.pieza.muestrear(t, d, a.cuerpo.body)
         mujoco.mj_kinematics(m, d)
 
         # 3. bajas: alzadas que terminaron y caídas que ya pasaron su tiempo en el piso
@@ -744,7 +758,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     cont["aceptadas_en_tolva"] = sum(decision.get(p.caja.id) is True and p.destino == "rechazo" for p in piezas)
     inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
-                          puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret)
+                          puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret,
+                          np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4))
 
 
 def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:

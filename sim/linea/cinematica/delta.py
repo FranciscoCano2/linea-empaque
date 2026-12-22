@@ -127,6 +127,28 @@ class Delta:
         """Centro de la plataforma en el marco de la base."""
         return np.array(self._fk(self._codos(np.asarray(th, dtype=float).tolist())))
 
+    def fk_lote(self, th: np.ndarray) -> np.ndarray:
+        """`fk_plataforma` para muchas poses a la vez: (n, 3) ángulos -> (n, 3) centros."""
+        th = np.asarray(th, dtype=float)
+        dirs = np.array([[c, s] for _, c, s in self._brazos])
+        radial = self.radio_base + self.brazo * np.cos(th) - self.radio_plataforma
+        c = np.concatenate([radial[..., None] * dirs, -self.brazo * np.sin(th)[..., None]], axis=2)
+        ex = c[:, 1] - c[:, 0]
+        d = np.linalg.norm(ex, axis=1, keepdims=True)
+        ex = ex / d
+        v = c[:, 2] - c[:, 0]
+        i = (ex * v).sum(axis=1, keepdims=True)
+        ey = v - i * ex
+        j = np.linalg.norm(ey, axis=1, keepdims=True)
+        ey = ey / j
+        ez = np.cross(ex, ey)
+        x = d / 2
+        y = (i * i + j * j - 2 * i * x) / (2 * j)
+        z2 = self.antebrazo ** 2 - x * x - y * y
+        if (z2 < 0).any():
+            raise FueraDeAlcance("los antebrazos no se cruzan: ángulos imposibles")
+        return c[:, 0] + x * ex + y * ey - np.sign(ez[:, 2:]) * np.sqrt(z2) * ez
+
     def _fk(self, J: list[list[float]]) -> list[float]:
         r = self.radio_plataforma
         return _tres_esferas([[x - r * c, y - r * s, z] for (x, y, z), (_, c, s) in zip(J, self._brazos)],

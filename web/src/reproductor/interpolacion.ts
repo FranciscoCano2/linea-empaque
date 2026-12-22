@@ -1,10 +1,11 @@
 // Pose de una pieza en un instante: lineal en posición y slerp en giro entre claves,
 // igual que la reducción de sim/linea/guion/reduccion.py.
 
-import type { Guion, Pieza } from './guion';
+import { deVentosaAMundo } from './delta';
+import { VENTOSA, type Guion, type Pieza } from './guion';
 
-/** Índice de la última clave de la pieza con t <= instante (acotado a su rango). */
-export function claveAnterior(g: Guion, p: Pieza, instante: number): number {
+/** Índice de la última clave con t <= instante, entre `claves` claves desde `primera` (acotado). */
+export function claveAnterior(g: Guion, p: { primera: number; claves: number }, instante: number): number {
   let lo = p.primera;
   let hi = p.primera + p.claves - 1;
   if (instante <= g.t[lo]) return lo;
@@ -17,8 +18,20 @@ export function claveAnterior(g: Guion, p: Pieza, instante: number): number {
   return lo;
 }
 
-/** Escribe la pose en `pos` (x, y, z) y `quat` (x, y, z, w). */
+/** Escribe la pose en el mundo en `pos` (x, y, z) y `quat` (x, y, z, w). Mientras la caja va
+ * pegada al delta, sale de los ángulos de los brazos. */
 export function poseEn(g: Guion, p: Pieza, instante: number, pos: Float32Array | number[], quat: Float32Array | number[]): void {
+  if (!p.tramos) return entreClaves(g, p, instante, pos, quat);
+  // el último tramo que ya empezó
+  let k = 0;
+  let primera = p.primera;
+  while (k + 1 < p.tramos.length && p.tramos[k + 1][1] <= instante) primera += p.tramos[k++][2];
+  const [marco, , claves] = p.tramos[k];
+  entreClaves(g, { primera, claves }, instante, pos, quat);
+  if (marco === VENTOSA) deVentosaAMundo(g, instante, pos, quat);
+}
+
+function entreClaves(g: Guion, p: { primera: number; claves: number }, instante: number, pos: Float32Array | number[], quat: Float32Array | number[]): void {
   const i = claveAnterior(g, p, instante);
   const ultima = p.primera + p.claves - 1;
   if (i === ultima || instante <= g.t[i]) {
