@@ -1,0 +1,63 @@
+"""Referencia de movimientos de F3: que ordenar el PLC no cambie cómo se mueve la línea.
+
+La huella de un guion es el sha256 de todo lo que se mueve o se mide: claves de cajas y robots,
+piezas, cintas, mecanismos, flancos, pesajes, kits y final de línea. Quedan afuera la sección
+`plc` y las métricas, que F3 sí cambia.
+
+Uso (desde la raíz del repo):
+    sim/.venv/Scripts/python scripts/referencia_movimientos.py --fijar      guarda la huella de salidas/guiones/
+    sim/.venv/Scripts/python scripts/referencia_movimientos.py [carpeta]    compara los guiones de una carpeta
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "sim"))
+
+from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
+
+REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f2.json"
+FUERA = ("plc", "metricas")
+
+
+def huella(ruta: Path) -> str | None:
+    g = Guion.de_bytes(ruta.read_bytes())
+    if g.encabezado["version"] != VERSION_LINEA:
+        return None                                   # el de F0 no es una línea
+    enc = {k: v for k, v in g.encabezado.items() if k not in FUERA}
+    h = hashlib.sha256(json.dumps(enc, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    for c in (g.claves, g.claves_delta, *g.claves_robots):
+        h.update(c.tobytes())
+    return h.hexdigest()
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("carpeta", nargs="?", default=str(RAIZ / "salidas" / "guiones"))
+    ap.add_argument("--fijar", action="store_true")
+    ap.add_argument("--referencia", type=Path, default=REFERENCIA)
+    args = ap.parse_args()
+    huellas = {r.stem: h for r in sorted(Path(args.carpeta).glob("*.guion")) if (h := huella(r)) is not None}
+    if args.fijar:
+        args.referencia.parent.mkdir(parents=True, exist_ok=True)
+        args.referencia.write_text(json.dumps(huellas, indent=2) + "\n", encoding="utf-8")
+        print(f"referencia de {len(huellas)} universos en {args.referencia}")
+        return 0
+    ref = json.loads(args.referencia.read_text(encoding="utf-8"))
+    distintos = 0
+    for n, h in huellas.items():
+        estado = "sin referencia" if n not in ref else "idéntico" if ref[n] == h else "DISTINTO"
+        distintos += estado == "DISTINTO"
+        print(f"{n}: {estado}")
+    return 1 if distintos else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

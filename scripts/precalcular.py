@@ -7,6 +7,7 @@ Uso (desde la raíz del repo):
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import sys
 import time
@@ -25,9 +26,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("universo", nargs="+", help="archivos JSON de universos")
     ap.add_argument("--salidas", default=str(RAIZ / "salidas" / "guiones"))
+    ap.add_argument("--duracion", type=float, help="simular solo estos segundos (para comprobaciones rápidas)")
     args = ap.parse_args()
     for ruta in args.universo:
         u = cargar(ruta)
+        if args.duracion is not None:
+            u = dataclasses.replace(u, duracion=args.duracion)
         t0 = time.perf_counter()
         r = correr_linea(u) if isinstance(u, UniversoLinea) else correr(u)
         destino = escribir(r, Path(args.salidas) / f"{u.nombre}.guion")

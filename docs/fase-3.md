@@ -1,6 +1,6 @@
 # F3 · PLC virtual y HMI en el reproductor
 
-> **Estado:** consigna propuesta el 22/12/2026, sin confirmar. El autor ya eligió que cubra la línea completa (SCARA, cajas de envío y palet incluidos), no solo hasta el delta.
+> **Estado:** consigna confirmada por el autor el 22/12/2026. Eligió que cubra la línea completa (SCARA, cajas de envío y palet incluidos), no solo hasta el delta.
 
 ## Objetivo
 
@@ -16,7 +16,7 @@ Criterio del anteproyecto: C2 indexa solo con el kit completo y la HMI refleja c
 - **El HUD es mínimo:** fps, tiempo, contadores, último peso, pausa, velocidad y barra de tiempo. El universo se elige escribiéndolo en la dirección.
 - **Guion v5:** `linea-suelto` pesa 0,055 MB por minuto, contra un límite de 0,5.
 
-## Decisiones a confirmar con la consigna
+## Decisiones confirmadas con la consigna (22/12/2026)
 
 1. **Cinco estados, iguales para todas las estaciones.** El anteproyecto pide cuatro; se suma "parada", para la emergencia.
 
