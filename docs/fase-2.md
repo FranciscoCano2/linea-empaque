@@ -1,6 +1,6 @@
 # F2 · Delta
 
-> **Estado:** consigna confirmada por el autor el 21/12/2026, con el pulmón junto a C1.
+> **Estado:** consigna confirmada por el autor el 21/12/2026, con el pulmón junto a C1. **Fase cerrada el 22/12/2026:** `docs/informes/2026-12-22-r03-fase-2-delta.md`.
 
 ## Objetivo
 
@@ -219,7 +219,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - **El detector de choques está probado:** con la ventosa hundida a propósito 2 y 10 mm en el pulmón y en una caja, midió 2,0 y 10,0 mm.
    - **Error en la compuerta:** el cierre en el hueco (decisión 16) supone que la caja de atrás está a unos 17 mm de la cara. En los tres casos revisados estaba a 1 o 2 mm y avanzando a 0,20 m/s, y la paleta tarda 50 ms en bajar. Le cae encima y empuja la cola hacia atrás. Se ve en 107 de los 372 cierres, con retrocesos de hasta 62 mm (medido sobre el guion, con más de 1 mm).
    - **Bajar la entrada no arregla la retención.** Con `c1_entrada` a 0,17 m/s, en 10 min: 107 kits, 79 cajas retenidas seguidas, 14,3 % del tiempo con la cola pasada y 25,4 % de ocio. Coincide con la decisión 16: el límite es la mezcla de formatos.
-   - **Los dos puntos de la cola se escribieron antes de la acumulación en zonas y el retorno.** Con ese diseño, que C1 acumule y la compuerta retenga es lo normal. Queda a decidir por el autor si se cambian.
+   - **Los dos puntos de la cola se escribieron antes de la acumulación en zonas y el retorno.** Con ese diseño, que C1 acumule y la compuerta retenga es lo normal. El autor los cambió (decisión 27).
 
 22. **La cara de la compuerta pasa de 500 a 530 mm** (22/12/2026). Corrige el golpe de la decisión 21.
    - Ahora cierra 30 mm adentro de la espaciadora, que va a 0,50 m/s: la caja que se libera se separa de la de atrás antes de que baje la paleta. Es la solución habitual: dos cintas con distinta velocidad y el tope donde el hueco ya está abierto. Si hiciera falta más margen, el paso siguiente es una cinta de freno.
@@ -232,6 +232,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - Con 4 semillas de 10 min: tres completan (111, 113 y 114 kits, 0 perdidas, 0 tomas fallidas, espera máxima de 23,1 s entre kits). La semilla 3 se cortaba a los 261 s por otro error, el de la decisión 25; corregido, completa 124 kits con 18,9 s de espera máxima.
 25. **Pase falso durante el reingreso** (22/12/2026). Mientras la caja que vuelve se acomoda de costado, el haz de su zona se libera un instante. El PLC lo contaba como un pase a la zona siguiente, la caja quedaba sin contar y el rastreo terminaba cruzando dos cajas: el delta tomaba una a 39 mm de su centro. Ahora una zona frenada por el reingreso no cuenta pases (`flancos_en_reingreso` dice cuántos se descartaron: 1 en la semilla 3).
 26. **Reingreso a medias** (22/12/2026, auditoría de cierre). El PLC del retorno frena las zonas de C1 y unos 100 ms después dispara el empujador. Si en ese lapso el planificador dejaba de pedir la caja, no disparaba ni soltaba las zonas, y la compuerta quedaba cerrada. Pasó una vez en `linea-suelto`: 6,35 s frenado, a los 264,8 s. Ahora un reingreso empezado se completa siempre. El criterio suma el punto "sin trabas": nunca más de 60 s sin un kit, contando el principio y el final.
+27. **El abasto se juzga por el resultado, no por la cola** (22/12/2026, decidido por el autor). Se sacan del criterio "la cola no pasa del borde de la zona del delta" y "la compuerta no retiene más de 3 seguidas": se escribieron cuando C1 era una sola cinta con tope, y con la acumulación por zonas y el retorno es normal que C1 acumule y la compuerta retenga. En su lugar quedan "sin trabas" (decisión 26) y un piso de 10 kits por minuto. La cola y la compuerta se siguen informando.
 
 ## Alcance
 
@@ -329,7 +330,7 @@ Fuera de alcance:
 3. **Criterio de cierre**, sobre `f2-suelto` (10 min simulados):
    - Cada bandeja que sale de la zona del delta lleva una F1, una F2 y una F3 en su lugar (error < 2 mm y < 1°). No sale ninguna bandeja incompleta.
    - Ninguna caja perdida: cada caja termina en un kit, en la tolva de rechazo, en el pulmón o todavía en la línea.
-   - El delta da abasto: el pulmón nunca se llena, la cola no pasa del borde de la zona del delta y la compuerta no retiene más de 3 cajas seguidas. Se informan los kits por minuto y cuánto tiempo está ocioso el delta.
+   - El delta da abasto: el pulmón nunca se llena, nunca pasan más de 60 s sin un kit y salen al menos 10 kits por minuto (decisión 27). Se informan cuánto tiempo está ocioso el delta, cuánto pasa la cola del borde de su zona y cuántas cajas seguidas retiene la compuerta.
    - Las IK y FK coinciden en ida y vuelta (< 0,01 mm) y ninguna trayectoria se sale de los límites articulares, de 30 m/s² ni de 3 m/s.
    - Ni la plataforma ni la caja que va pegada atraviesan otra caja, las guías, la bandeja o el pulmón. Las tolerancias de solape de F1 siguen valiendo en la línea.
    - El error de la pose en el punto de toma es < 2 mm.

@@ -1,6 +1,6 @@
 # Línea completa, versión simple
 
-El 22/12/2026 el autor cambió el orden del plan: primero armar todo el sistema de punta a punta en una versión simple que funcione, y después mejorar cada parte. Se puede bajar la velocidad de la cinta o usar menos formatos si hace falta. Este documento cubre lo que se adelantó de F4 (SCARA y caja de envío) y de F5 (paletizador y cambio de palet). F2 sigue abierta: su cierre formal (tests, auditoría e informe) queda para después.
+El 22/12/2026 el autor cambió el orden del plan: primero armar todo el sistema de punta a punta en una versión simple que funcione, y después mejorar cada parte. Se puede bajar la velocidad de la cinta o usar menos formatos si hace falta. Este documento cubre lo que se adelantó de F4 (SCARA y caja de envío) y de F5 (paletizador y cambio de palet). F2 se cerró el 22/12/2026 (`docs/informes/2026-12-22-r03-fase-2-delta.md`).
 
 ## Qué hace
 

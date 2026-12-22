@@ -41,6 +41,7 @@ MARGEN_LIMITES = 1e-3        # fracción: las trayectorias se verifican cada 2 m
 SOLAPE_PLATAFORMA_MM = 0.5   # la ventosa apoya sobre la caja que toma: más que esto es atravesar
 FRENADA = 0.5                # fracción de la velocidad de la entrada: más lenta, la frena la compuerta
 ESPERA_TRABA_S = 60.0        # s sin un kit para dar la línea por trabada (también al principio y al final)
+KITS_POR_MINUTO = 10.0       # piso de ritmo (decisión 27)
 
 
 class Solapes(Penetracion):
@@ -260,6 +261,7 @@ def tomas(r) -> dict:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")   # redirigida en Windows usa cp1252 y no puede con "≤"
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("universo")
     ap.add_argument("--precalculo", action="store_true", help="correr antes precalcular.py y medir su tiempo")
@@ -299,11 +301,8 @@ def main() -> None:
          ki["mayor_espera_s"] <= ESPERA_TRABA_S),
         ("El pulmón nunca se llena", f"{ab['pulmon_max']} de {ab['pulmon_lugares']}",
          ab["pulmon_max"] < ab["pulmon_lugares"]),
-        ("La cola no pasa del borde de la zona del delta",
-         f"pasada el {f(100 * ab['cola_pasada_fraccion'], 1)} % del tiempo", ab["cola_pasada_fraccion"] == 0),
-        ("La compuerta no retiene más de 3 seguidas",
-         f"{ab['retenidas_seguidas_max']} seguidas, {ab['retenidas_a_la_vez_max']} a la vez",
-         ab["retenidas_seguidas_max"] <= 3),
+        (f"Ritmo: al menos {f(KITS_POR_MINUTO, 0)} kits por minuto", f"{f(ki['por_minuto'], 1)} kits por minuto",
+         ki["por_minuto"] >= KITS_POR_MINUTO),
         ("IK y FK de ida y vuelta (< 0,01 mm)", f"{ci['ida_y_vuelta_max_mm']:.1e} mm", ci["ida_y_vuelta_max_mm"] < 0.01),
         ("Límites articulares", f"brazos {f(ci['brazo_grados'][0], 1)}° a {f(ci['brazo_grados'][1], 1)}°, "
          f"rótulas {f(ci['cono_max_grados'], 1)}°",
@@ -339,7 +338,10 @@ def main() -> None:
     print("| Criterio | Medido | ¿Cumple? |\n| --- | --- | --- |")
     for a, b, ok in filas:
         print(f"| {a} | {b} | {'sin medir' if ok is None else 'sí' if ok else '**no**'} |")
-    print(f"\n{f(ki['por_minuto'], 1)} kits por minuto; delta ocioso {f(100 * ki['delta_ocioso_fraccion'], 1)} % del tiempo; "
+    print(f"\nDelta ocioso {f(100 * ki['delta_ocioso_fraccion'], 1)} % del tiempo; "
+          f"cola pasada del borde el {f(100 * ab['cola_pasada_fraccion'], 1)} % del tiempo; "
+          f"compuerta: {ab['retenidas_seguidas_max']} retenidas seguidas, {ab['retenidas_a_la_vez_max']} a la vez, "
+          f"cierre más largo {f(ab['cierre_mas_largo_s'], 1)} s; "
           f"mal clasificadas {len(cl['mal_clasificadas'])}; "
           f"golpes de la compuerta {go['golpes']} en {go['cierres']} cierres; {reloj:.0f} s de reloj con observadores. Detalle: {sal}")
 
