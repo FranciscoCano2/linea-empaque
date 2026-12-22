@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 
@@ -47,9 +48,18 @@ class Delta:
     zona_radio: float                # m, cilindro de trabajo del TCP alrededor del eje de la base
     zona_z: tuple[float, float]      # m, alturas del TCP en el mundo
 
-    @property
+    @cached_property
     def phis(self) -> np.ndarray:
         return self.giro_base + TERCIO * np.arange(3)
+
+    @cached_property
+    def _base(self) -> tuple[float, float, float]:
+        return tuple(np.asarray(self.base, dtype=float).tolist())
+
+    @cached_property
+    def _brazos(self) -> tuple[tuple[float, float, float], ...]:
+        """(phi, cos phi, sin phi) de cada brazo."""
+        return tuple((phi, math.cos(phi), math.sin(phi)) for phi in self.phis.tolist())
 
     # --- marcos ---------------------------------------------------------------------------
 
@@ -65,11 +75,10 @@ class Delta:
 
     def ik(self, tcp, verificar: bool = True) -> np.ndarray:
         """Ángulos θ (rad) de los tres brazos para llevar el TCP a `tcp` (mundo)."""
-        p = self.plataforma_de_tcp(tcp)
+        p = self.plataforma_de_tcp(tcp).tolist()
         R, r, L1, L2 = self.radio_base, self.radio_plataforma, self.brazo, self.antebrazo
         th = np.empty(3)
-        for k, phi in enumerate(self.phis):
-            c, s = math.cos(phi), math.sin(phi)
+        for k, (_, c, s) in enumerate(self._brazos):
             a = c * p[0] + s * p[1] + r - R          # radial, desde el hombro
             y = -s * p[0] + c * p[1]                 # fuera del plano del brazo
             z = p[2]
@@ -89,14 +98,15 @@ class Delta:
     def verificar(self, th, p=None) -> None:
         """Límites del brazo y de la rótula; `p` (marco de la base) se calcula si falta."""
         lo, hi = self.limites_brazo
+        th = np.asarray(th, dtype=float).tolist()
         for k, t in enumerate(th):
             if not lo - 1e-12 <= t <= hi + 1e-12:
                 raise FueraDeAlcance(f"brazo {k}: θ = {math.degrees(t):.1f}° fuera de "
                                      f"[{math.degrees(lo):.0f}°, {math.degrees(hi):.0f}°]")
         if p is None:
             p = self.fk_plataforma(th)
-        conos = self.conos(th, p)
-        k = int(np.argmax(conos))
+        conos = self._conos(th, p)
+        k = conos.index(max(conos))
         if conos[k] > self.cono_max + 1e-12:
             raise FueraDeAlcance(f"rótula {k}: {math.degrees(conos[k]):.1f}° fuera del plano del brazo")
 
@@ -104,16 +114,23 @@ class Delta:
 
     def codos(self, th) -> np.ndarray:
         """Codos J_k en el marco de la base, (3, 3)."""
-        th = np.asarray(th, dtype=float)
-        c, s = np.cos(self.phis), np.sin(self.phis)
-        radial = self.radio_base + self.brazo * np.cos(th)
-        return np.stack([radial * c, radial * s, -self.brazo * np.sin(th)], axis=1)
+        return np.array(self._codos(np.asarray(th, dtype=float).tolist()))
+
+    def _codos(self, th: list[float]) -> list[list[float]]:
+        out = []
+        for t, (_, c, s) in zip(th, self._brazos):
+            radial = self.radio_base + self.brazo * math.cos(t)
+            out.append([radial * c, radial * s, -self.brazo * math.sin(t)])
+        return out
 
     def fk_plataforma(self, th) -> np.ndarray:
         """Centro de la plataforma en el marco de la base."""
-        c, s = np.cos(self.phis), np.sin(self.phis)
-        centros = self.codos(th) - self.radio_plataforma * np.stack([c, s, np.zeros(3)], axis=1)
-        return _tres_esferas(centros, self.antebrazo)
+        return np.array(self._fk(self._codos(np.asarray(th, dtype=float).tolist())))
+
+    def _fk(self, J: list[list[float]]) -> list[float]:
+        r = self.radio_plataforma
+        return _tres_esferas([[x - r * c, y - r * s, z] for (x, y, z), (_, c, s) in zip(J, self._brazos)],
+                             self.antebrazo)
 
     def fk(self, th) -> np.ndarray:
         """TCP en el mundo."""
@@ -123,34 +140,39 @@ class Delta:
 
     def conos(self, th, p) -> np.ndarray:
         """Inclinación de cada antebrazo fuera del plano de su brazo (rad)."""
-        c, s = np.cos(self.phis), np.sin(self.phis)
-        A = np.asarray(p) + self.radio_plataforma * np.stack([c, s, np.zeros(3)], axis=1)
-        f = (A - self.codos(th)) / self.antebrazo
-        fuera = -s * f[:, 0] + c * f[:, 1]
-        return np.arcsin(np.clip(np.abs(fuera), 0.0, 1.0))
+        return np.array(self._conos(np.asarray(th, dtype=float).tolist(), p))
+
+    def _conos(self, th: list[float], p) -> list[float]:
+        r, out = self.radio_plataforma, []
+        for J, (_, c, s) in zip(self._codos(th), self._brazos):
+            fx = (float(p[0]) + r * c - J[0]) / self.antebrazo
+            fy = (float(p[1]) + r * s - J[1]) / self.antebrazo
+            out.append(math.asin(min(abs(-s * fx + c * fy), 1.0)))
+        return out
 
     def poses(self, th, giro: float = 0.0) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """Pose en el mundo (pos, quat w x y z) de cada pieza móvil, para dibujar:
         brazo_k (centro del brazo; x a lo largo del brazo, y por el eje del motor),
         barra_k_j (centro de cada barra del antebrazo; z a lo largo) y plataforma (centro,
         girada `giro` alrededor de z)."""
-        th = np.asarray(th, dtype=float)
-        p = self.fk_plataforma(th)
-        J = self.codos(th)
+        th = np.asarray(th, dtype=float).tolist()
+        J = self._codos(th)
+        px, py, pz = self._fk(J)
+        bx, by, bz = self._base
+        R, r = self.radio_base, self.radio_plataforma
         out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        for k, phi in enumerate(self.phis):
-            c, s = math.cos(phi), math.sin(phi)
-            S = np.array([self.radio_base * c, self.radio_base * s, 0.0])
+        for k, (phi, c, s) in enumerate(self._brazos):
+            jx, jy, jz = J[k]
             # brazo: girar phi alrededor de z y después θ alrededor del eje y local (baja con θ > 0)
-            q = _qmul(_qz(phi), _qy(th[k]))
-            out[f"brazo_{k}"] = (self.base + (S + J[k]) / 2, q)
-            A = p + self.radio_plataforma * np.array([c, s, 0.0])
-            tang = np.array([-s, c, 0.0])
-            q_barra = _quat_z_a(A - J[k])
+            out[f"brazo_{k}"] = (np.array([bx + (R * c + jx) / 2, by + (R * s + jy) / 2, bz + (0.0 + jz) / 2]),
+                                 _qmul(_qz(phi), _qy(th[k])))
+            ax, ay = px + r * c, py + r * s
+            q_barra = _quat_z_a((ax - jx, ay - jy, pz - jz))
             for j, lado in enumerate((-0.5, 0.5)):
-                off = tang * lado * self.separacion
-                out[f"barra_{k}_{j}"] = (self.base + (J[k] + A) / 2 + off, q_barra)
-        out["plataforma"] = (self.base + p, _qz(giro))
+                out[f"barra_{k}_{j}"] = (np.array([bx + (jx + ax) / 2 + -s * lado * self.separacion,
+                                                   by + (jy + ay) / 2 + c * lado * self.separacion,
+                                                   bz + (jz + pz) / 2]), q_barra)
+        out["plataforma"] = (np.array([bx + px, by + py, bz + pz]), _qz(giro))
         return out
 
 
@@ -158,26 +180,28 @@ def _envolver(t: float) -> float:
     return (t + math.pi) % (2 * math.pi) - math.pi
 
 
-def _tres_esferas(c: np.ndarray, radio: float) -> np.ndarray:
+def _tres_esferas(c, radio: float) -> list[float]:
     """Punto de abajo a distancia `radio` de los tres centros (filas de `c`)."""
-    ex = c[1] - c[0]
-    d = np.linalg.norm(ex)
-    ex = ex / d
-    v = c[2] - c[0]
-    i = float(np.dot(ex, v))
-    ey = v - i * ex
-    j = np.linalg.norm(ey)
-    ey = ey / j
-    ez = np.cross(ex, ey)
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = c
+    ex, ey, ez = bx - ax, by - ay, bz - az
+    d = math.sqrt(ex * ex + ey * ey + ez * ez)
+    ex, ey, ez = ex / d, ey / d, ez / d
+    vx, vy, vz = cx - ax, cy - ay, cz - az
+    i = ex * vx + ey * vy + ez * vz
+    fx, fy, fz = vx - i * ex, vy - i * ey, vz - i * ez
+    j = math.sqrt(fx * fx + fy * fy + fz * fz)
+    fx, fy, fz = fx / j, fy / j, fz / j
+    gx, gy, gz = ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx
     x = d / 2                                   # radios iguales
     y = (i * i + j * j - 2 * i * x) / (2 * j)
     z2 = radio * radio - x * x - y * y
     if z2 < 0:
         raise FueraDeAlcance("los antebrazos no se cruzan: ángulos imposibles")
     z = math.sqrt(z2)
-    p1 = c[0] + x * ex + y * ey + z * ez
-    p2 = c[0] + x * ex + y * ey - z * ez
-    return p1 if p1[2] < p2[2] else p2
+    mx, my, mz = ax + x * ex + y * fx, ay + x * ey + y * fy, az + x * ez + y * fz
+    if mz + z * gz < mz - z * gz:
+        return [mx + z * gx, my + z * gy, mz + z * gz]
+    return [mx - z * gx, my - z * gy, mz - z * gz]
 
 
 def _qz(a: float) -> np.ndarray:
@@ -201,10 +225,11 @@ def _qmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 def _quat_z_a(v) -> np.ndarray:
     """Cuaternión que lleva el eje z a la dirección de `v` (el giro más corto)."""
-    v = np.asarray(v, dtype=float)
-    v = v / np.linalg.norm(v)
-    w = 1.0 + v[2]
+    x, y, z = v
+    n = math.sqrt(x * x + y * y + z * z)
+    x, y, z = x / n, y / n, z / n
+    w = 1.0 + z
     if w < 1e-12:                               # v = −z
         return np.array([0.0, 1.0, 0.0, 0.0])
-    q = np.array([w, -v[1], v[0], 0.0])
-    return q / np.linalg.norm(q)
+    n = math.sqrt(w * w + y * y + x * x)
+    return np.array([w / n, -y / n, x / n, 0.0])

@@ -17,6 +17,7 @@ tope tiemblan (~9 mm/s de velocidad media); con el arrastre quedan quietas.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import mujoco
@@ -24,8 +25,8 @@ import numpy as np
 
 K_ARRASTRE = 200.0       # 1/s: constante de tiempo de 5 ms para alcanzar la velocidad de la cinta
 RADIO_GIRO = 0.02        # m: brazo equivalente del par de fricción de giro
-_LINEAL = np.array([0, 1])       # dofs de una junta libre: vx, vy
-_ANGULAR = np.array([3, 4, 5])   # wx, wy, wz en ejes del cuerpo
+_DOFS = np.array([0, 1, 3, 4, 5])   # dofs de una junta libre: vx, vy y wx, wy, wz en ejes del cuerpo
+_FUERZAS = np.array([0, 1, 5])      # columnas de xfrc_applied: fx, fy y el par en z
 
 
 @dataclass
@@ -62,8 +63,9 @@ class Cintas:
         # geom -> índice de su cinta en self.cintas (-1 si no es cinta): reemplaza a np.isin
         self._cinta_de_geom = np.full(m.ngeom, -1, dtype=np.int64)
         self._cinta_de_geom[self._geoms] = np.arange(len(self.cintas))
-        self._mu = np.array([c.mu for c in self.cintas])
-        self._dir = np.array([c.direccion[:2] for c in self.cintas]).reshape(-1, 2)
+        self._mu_c = [float(c.mu) for c in self.cintas]
+        self._dir_xy = [tuple(c.direccion[:2].tolist()) for c in self.cintas]
+        self._cuerpo_de_geom = np.array(m.geom_bodyid, dtype=np.int64)
         # cuerpos con junta libre: dirección de su primer dof
         self._dof_libre = np.full(m.nbody, -1, dtype=np.int64)
         for b in range(m.nbody):
@@ -80,54 +82,60 @@ class Cintas:
         n = d.ncon
         if n == 0:
             return
-        geom = d.contact.geom[:n]
-        c0 = self._cinta_de_geom[geom[:, 0]]
-        c1 = self._cinta_de_geom[geom[:, 1]]
-        es1 = c0 >= 0
-        sel = np.nonzero(es1 | (c1 >= 0))[0]
+        contacto = d.contact
+        geom = contacto.geom
+        par = self._cinta_de_geom[geom]
+        sel = np.flatnonzero((par >= 0).any(axis=1))
         if sel.size == 0:
             return
-        e1 = es1[sel]
-        i_cinta = np.where(e1, c0[sel], c1[sel])
-        g_otro = np.where(e1, geom[sel, 1], geom[sel, 0])
-        cuerpo = m.geom_bodyid[g_otro]
+        par, geom = par[sel], geom[sel]
+        e1 = par[:, 0] >= 0
+        i_cinta = np.where(e1, par[:, 0], par[:, 1])
+        cuerpo = self._cuerpo_de_geom[np.where(e1, geom[:, 1], geom[:, 0])]
         libre = self._dof_libre[cuerpo] >= 0
-        if not libre.any():
-            return
-        sel, i_cinta, cuerpo = sel[libre], i_cinta[libre], cuerpo[libre]
+        if not libre.all():
+            if not libre.any():
+                return
+            sel, i_cinta, cuerpo = sel[libre], i_cinta[libre], cuerpo[libre]
         # con condim 1 cada contacto tiene una sola fila: la fuerza normal
-        normal = d.efc_force[d.contact.efc_address[sel]]
-        normal = np.maximum(normal, 0.0)
+        normal = np.maximum(d.efc_force[contacto.efc_address[sel]], 0.0)
 
         # Un grupo por par (cinta, cuerpo), todas las cintas juntas. Una caja apoyada en dos
         # cintas recibe el arrastre de cada una, sumado en el orden de self.cintas (las claves
-        # ordenan primero por cinta). Las cuentas por cuerpo son las mismas que con un bucle
-        # por cinta, así que el resultado no cambia ni en el último bit.
-        claves, inv = np.unique(i_cinta * m.nbody + cuerpo, return_inverse=True)
-        ic = claves // m.nbody
-        cuerpos_c = claves % m.nbody
-        n_c = np.zeros(claves.size)
-        np.add.at(n_c, inv, normal)
-        dof = self._dof_libre[cuerpos_c][:, None]
-        v = d.qvel[dof + _LINEAL]
-        # la velocidad angular de una junta libre está en ejes del cuerpo: pasarla a z del mundo
-        w_local = d.qvel[dof + _ANGULAR]
-        w = np.einsum("ij,ij->i", d.xmat[cuerpos_c][:, 6:9], w_local)
+        # ordenan primero por cinta). Los grupos salen de contar claves (enteros chicos), que
+        # suma en el orden de los contactos; después son pocos y conviene ir con números simples.
+        nb = m.nbody
+        clave = i_cinta * nb + cuerpo
+        claves = np.flatnonzero(np.bincount(clave))
+        n_c = np.bincount(clave, weights=normal)[claves].tolist()
+        cuerpos_c = claves % nb
+        vels = d.qvel[self._dof_libre[cuerpos_c][:, None] + _DOFS].tolist()
+        ejes_z = d.xmat[cuerpos_c, 6:9].tolist()
         # body_mass y no body_subtreemass: el simulador cambia la masa de cada caja al darla de
         # alta y subtreemass no se recalcula (las cajas son cuerpos de un solo nivel)
-        masa = m.body_mass[cuerpos_c]
-        vel = np.array([c.velocidad for c in self.cintas])
-        v_cinta = (vel[:, None] * self._dir)[ic]
-        f = -K_ARRASTRE * masa[:, None] * (v - v_cinta)
-        limite = self._mu[ic] * n_c
-        mod = np.linalg.norm(f, axis=1)
-        escala = np.where(mod > limite, limite / np.maximum(mod, 1e-12), 1.0)
-        f *= escala[:, None]
-        # giro: el par lleva el giro relativo a cero, limitado por mu·N·r
-        inercia_z = m.body_inertia[cuerpos_c, 2]
-        tau = np.clip(-K_ARRASTRE * inercia_z * w, -limite * RADIO_GIRO, limite * RADIO_GIRO)
-        xf = d.xfrc_applied
-        np.add.at(xf[:, 0], cuerpos_c, f[:, 0])
-        np.add.at(xf[:, 1], cuerpos_c, f[:, 1])
-        np.add.at(xf[:, 5], cuerpos_c, tau)
-        self._tocados = np.unique(cuerpos_c)
+        masas, inercias = m.body_mass[cuerpos_c].tolist(), m.body_inertia[cuerpos_c, 2].tolist()
+        suma: dict[int, list[float]] = {}
+        for ic, b, normal_c, (vx, vy, wx, wy, wz), (ax, ay, az), masa, inercia_z in zip(
+                (claves // nb).tolist(), cuerpos_c.tolist(), n_c, vels, ejes_z, masas, inercias):
+            v_cinta, (dx, dy) = self.cintas[ic].velocidad, self._dir_xy[ic]
+            fx = -K_ARRASTRE * masa * (vx - v_cinta * dx)
+            fy = -K_ARRASTRE * masa * (vy - v_cinta * dy)
+            limite = self._mu_c[ic] * normal_c
+            mod = math.sqrt(fx * fx + fy * fy)
+            if mod > limite:
+                escala = limite / max(mod, 1e-12)
+                fx, fy = fx * escala, fy * escala
+            # giro: el par lleva el giro relativo a cero, limitado por mu·N·r. La velocidad
+            # angular de una junta libre está en ejes del cuerpo: pasarla a z del mundo. El orden
+            # de la suma importa en el último bit: cambiarlo cambia los guiones
+            w = ax * wx + az * wz + ay * wy
+            tope = limite * RADIO_GIRO
+            tau = min(max(-K_ARRASTRE * inercia_z * w, -tope), tope)
+            s = suma.get(b)
+            if s is None:
+                suma[b] = [0.0 + fx, 0.0 + fy, 0.0 + tau]      # 0.0 + x: nunca queda un -0.0
+            else:
+                s[0], s[1], s[2] = s[0] + fx, s[1] + fy, s[2] + tau
+        tocados = np.array(list(suma), dtype=np.int64)
+        d.xfrc_applied[tocados[:, None], _FUERZAS] = list(suma.values())
+        self._tocados = tocados

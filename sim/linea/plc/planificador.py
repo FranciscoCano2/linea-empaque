@@ -125,7 +125,8 @@ class Planificador:
         self.formatos_kit = sorted(celda.kit)
         self.tray = Trayectoria(celda.reposo)
         self.libre = 0.0                                     # desde cuándo puede planear
-        self.vacio_eventos: list[tuple[float, bool]] = []
+        self.vacio_eventos: list[tuple[float, bool]] = []    # en orden de tiempo
+        self._k_vacio = 0                                    # cuántos de esos eventos ya pasaron
         self.pendientes: list[tuple[float, str, _Plan]] = []
         self.pulmon: list[str | None] = [None] * len(celda.lugares_pulmon)
         self.en_kit: set[str] = set()
@@ -161,12 +162,10 @@ class Planificador:
             self._planear(t, rastreo)
         p, v, psi = self.tray.estado(t)
         h = 1e-4
-        w = (self.tray.estado(t + h)[2] - self.tray.estado(t - h)[2]) / (2 * h)
-        vac = False
-        for tv, on in self.vacio_eventos:
-            if tv > t + 1e-12:
-                break
-            vac = on
+        w = (self.tray.giro(t + h) - self.tray.giro(t - h)) / (2 * h)
+        while self._k_vacio < len(self.vacio_eventos) and self.vacio_eventos[self._k_vacio][0] <= t + 1e-12:
+            self._k_vacio += 1
+        vac = self._k_vacio > 0 and self.vacio_eventos[self._k_vacio - 1][1]
         return OrdenDelta(p, v, psi, w, vac, kit_completo)
 
     def _cumplir(self, t: float, tipo: str, plan: _Plan, rastreo: Rastreo, vacio: bool) -> None:
@@ -203,22 +202,14 @@ class Planificador:
             # con el kit completo, sube antes que nada: C2 no indexa con la ventosa sobre el kit
             self._subir(t, pos, psi)
             return
-        cajas = []
-        for pi in rastreo.pistas:
-            s = c.c1.avance(pi.p)
-            if -pi.largo / 2 <= s <= c.tope:
-                cajas.append((pi.id, s - pi.largo / 2, s + pi.largo / 2))
-        self._prevision = self.acum.prever(t, cajas, HORIZONTE)
+        self._prevision = None                           # se calcula solo si algún origen la necesita
         lleno = all(self.acum.e.cuenta[k] > 0 for k in self.zonas_alcance)
         if lleno:
             self.contadores["alcance_lleno"] += 1
         faltan = [] if self.aviso else [f for f in self.formatos_kit if f not in self.en_kit]
-        origenes = self._origenes(t, rastreo)
 
         mejor, puntos = None, math.inf
-        for o in origenes:
-            if o.formato not in faltan:
-                continue
+        for o in self._del_pulmon(faltan) + self._de_c1(t, rastreo, faltan):
             plan = self._armar(t, pos, psi, o, "bandeja", -1)
             if plan is None:
                 continue
@@ -229,9 +220,7 @@ class Planificador:
         desviada = (mejor is None and lleno and self.retorno is not None
                     and self._desviar(t, rastreo, faltan))
         if mejor is None and libres and lleno and not desviada:
-            for o in origenes:
-                if o.tipo != "c1" or sum(f == o.formato for f in self.pulmon) >= TOPE_PULMON:
-                    continue
+            for o in self._de_c1(t, rastreo, [f for f in c.altos if self.pulmon.count(f) < TOPE_PULMON]):
                 lugar = min(libres, key=lambda k: float(np.linalg.norm(c.lugares_pulmon[k] - o.marco.en(t))))
                 plan = self._armar(t, pos, psi, o, "pulmon", lugar)
                 if plan is None:
@@ -273,27 +262,52 @@ class Planificador:
         self.tray.agregar(tr)
         self.libre = tr.t1
 
-    def _origenes(self, t: float, rastreo: Rastreo) -> list[_Origen]:
-        c = self.celda
-        out = []
+    def _prever(self, t: float, rastreo: Rastreo) -> dict:
+        """La previsión de las zonas para este instante; una sola vez por planificación."""
+        if self._prevision is None:
+            c, cajas = self.celda, []
+            for pi in rastreo.pistas:
+                s = c.c1.avance(pi.p)
+                if -pi.largo / 2 <= s <= c.tope:
+                    cajas.append((pi.id, s - pi.largo / 2, s + pi.largo / 2))
+            self._prevision = self.acum.prever(t, cajas, HORIZONTE)
+        return self._prevision
+
+    def _del_pulmon(self, formatos: list[str]) -> list[_Origen]:
+        c, out = self.celda, []
         for k, f in enumerate(self.pulmon):
-            if f is not None:
+            if f in formatos:
                 lp = c.lugares_pulmon[k]
                 out.append(_Origen("pulmon", f, Marco.quieto(float(lp[0]), float(lp[1])), c.z_cinta + c.altos[f],
                                    0.0, lugar=k))
+        return out
+
+    def _de_c1(self, t: float, rastreo: Rastreo, formatos: list[str]) -> list[_Origen]:
+        """Cajas de C1 de esos formatos que se podrían tomar. Descarta sin calcular el traslado
+        las que ya se sabe que no van a estar en la zona del delta."""
+        c, out = self.celda, []
         v = c.v_c1 * np.asarray(c.c1.direccion, dtype=float)
         for pi in rastreo.pistas:
-            if pi.aceptada is not True or not pi.vista_c1:
+            if pi.aceptada is not True or not pi.vista_c1 or pi.formato not in formatos:
                 continue
             s = c.c1.avance(pi.p)
             if not (0.0 <= s <= c.tope):
                 continue
-            modo, hasta = self._prevision.get(pi.id, ("rampa", t))
+            if pi.quieta:
+                if not self._en_zona(pi.p):
+                    continue                     # no se mueve: no va a llegar
+            else:
+                t_entra = self._entra_en_zona(t, pi.p)
+                if t_entra is None:
+                    continue                     # ya se está yendo de la zona
+            modo, hasta = self._prever(t, rastreo).get(pi.id, ("rampa", t))
             if modo == "rampa" or (modo == "quieta") != pi.quieta:
                 continue                         # cambiando de velocidad, o el rastreo no está de acuerdo
             if modo == "quieta" and not rastreo.medida_en_cola(pi):
                 continue                         # quieta, pero la cámara 3 todavía no la midió
             quieta = modo == "quieta"
+            if not quieta and t_entra > hasta + 1e-6:
+                continue                         # cambia de velocidad antes de entrar a la zona
             marco = Marco(pi.p.copy(), np.zeros(2) if quieta else v.copy(), t)
             out.append(_Origen("c1", pi.formato, marco, c.z_cinta + c.altos[pi.formato],
                                c.c1.angulo + pi.giro, pista=pi, quieta=quieta, hasta=hasta))
@@ -301,6 +315,19 @@ class Planificador:
 
     def _en_zona(self, p) -> bool:
         return float(np.linalg.norm(np.asarray(p) - self.celda.centro)) <= self.celda.radio - MARGEN_ZONA
+
+    def _entra_en_zona(self, t: float, p) -> float | None:
+        """Cuándo entra a la zona una caja que sigue a la velocidad de C1 (puede haber pasado
+        ya), o None si no entra más."""
+        r = self.celda.radio - MARGEN_ZONA
+        dx, dy = (np.asarray(p) - self.celda.centro).tolist()
+        ux, uy = np.asarray(self.celda.c1.direccion, dtype=float).tolist()
+        a = dx * ux + dy * uy
+        resto = r * r - (dx * dx + dy * dy - a * a)
+        if resto < -1e-9:
+            return None
+        medio = math.sqrt(max(resto, 0.0))
+        return None if a > medio + 1e-6 else t + (-medio - a) / self.celda.v_c1
 
     def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int) -> _Plan | None:
         c, lim = self.celda, self.lim
@@ -322,6 +349,8 @@ class Planificador:
         t0 = t
         for _ in range(4):
             toma = trasladar(t0, desde, z0, psi, o.marco, o.z, o.giro, lim, despegue=(sube, lim.despegue))
+            if llegar <= t and not self._en_zona(o.marco.en(toma.t1)):
+                return None                      # no hay nada que esperar: esta toma es la definitiva
             seguir = Seguimiento(toma.t1, toma.t1 + ESPERA_TOMA, o.marco, o.z, o.giro)
             llevar = trasladar(seguir.t1, o.marco, o.z, o.giro, hacia_m, z1, psi1, lim)
             if llevar.t1 >= llegar - 1e-9:

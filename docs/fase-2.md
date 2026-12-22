@@ -136,7 +136,7 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
      - El PLC sigue cada caja del retorno por encoder, con el formato que ya conocía; el retorno no tiene sensores.
    - **Reingreso:** el retorno frena la primera caja de modo que su frente en C1 quede 12 mm antes del sensor de la zona de reingreso. Así cae entera entre dos sensores; la F3, de 100 mm, también entra.
      - En una primera versión caía a 1,47 m y tapaba el sensor de la zona 1: la zona quedaba frenada y una cuenta, colgada.
-     - Con una caja esperando, la compuerta no libera. El reingreso tiene prioridad y el retorno nunca se traba.
+     - Con una caja esperando, la compuerta no libera. El reingreso tiene prioridad. Así el retorno no se traba por la compuerta, pero sí por formato (ver abajo).
      - Cuando las zonas 0 a 3 están vacías y no hay cajas en camino desde la compuerta, el PLC frena esas zonas. Con las zonas quietas sale el empujador, y las zonas vuelven a andar cuando la paleta volvió.
      - La pista nueva queda decidida. La cámara 2 la asocia solo por el avance, porque de costado la caja queda donde la frena la fricción, de 30 a 50 mm más allá del final de la paleta.
    - **Compuerta, cierre en el hueco:** después de retener un rato, la cola queda pegada contra la paleta y sa no se libera nunca. Así salían liberaciones dobles, y dos cajas pegadas en una zona pasaban por su sensor con un solo flanco.
@@ -153,6 +153,19 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
 
      Queda en 0,20 m/s. Con menos cajas en la cola, el delta tiene menos de dónde elegir y está más tiempo ocioso esperando el formato que falta. El límite es la mezcla de formatos, no el caudal.
    - **Con 0,20 m/s, 90 s:** 14 kits a 1,41 mm de su lugar como máximo; 51 tomas sin fallas; 8 desvíos y 6 reingresos; ninguna caja perdida, ninguna liberación doble y ninguna lectura de cámara 2 sin pista. El delta tarda unos 5,9 s por kit (capacidad medida: 3,8 s).
+   - **Corrida larga de `f2-suelto` (22/12/2026): se traba a los 267 s**, con 36 kits hechos. La corrida se cortó sola a los 368 s, así que el criterio de los 10 min no se cumple.
+     - Hasta la traba, el resto anda bien: 145 tomas sin fallas, los 36 kits con F1, F2 y F3 a 1,61 mm y 0,54° de su lugar como máximo, ninguna caja perdida y 4 cajas en el pulmón como mucho.
+     - Salen unos 8 kits por minuto y el delta está ocioso un tercio del tiempo (91,6 s de 267).
+     - Al kit le falta la F3 y no hay ninguna adentro: 9 cajas F1 y F2 en C1, 7 F2 en el retorno y 4 en el pulmón, unas 20 en total.
+     - Con el retorno lleno no se puede desviar, y con C1 llena no se puede reingresar ni abrir la compuerta. No se destraba sola.
+     - No es un caso raro. Con la mezcla al azar, el excedente de un formato crece sin límite: en 10 min y 420 cajas, el máximo tiene una mediana de 39 (percentil 95: 67), y pasa de 20 en el 98 % de 3.000 sorteos. Un retorno finito demora la traba, no la evita.
+     - Con las mismas proporciones pero en tandas balanceadas de 30 cajas (10 de cada formato, en orden al azar), el máximo tiene una mediana de 10 y un percentil 95 de 13.
+     - Queda a decidir por el autor: salida para el excedente, entrada balanceada por tandas, o las dos.
+17. **Precálculo más rápido, con el mismo resultado** (22/12/2026). Con la PC libre, en 20 s simulados, `f2-suelto` pasa de 2,02 a 0,72 s de reloj por segundo simulado (2,8 veces más rápido) y `f1-suelto`, de 1,11 a 0,86 (1,3 veces).
+   - **Qué cambió:** el estado de la trayectoria y las cuentas del delta con números simples en lugar de arreglos chicos; la búsqueda de duración descarta mirando primero los picos; la previsión de las zonas se corre solo si hay una caja útil; cada haz tira su rayo solo si algo móvil puede tocarlo; y el arrastre de las cintas agrupa los contactos sin ordenar.
+   - **Comprobación:** posiciones, velocidades, fuerzas y piezas del delta iguales bit a bit en cada paso, en 90 s de `f2-suelto` y 20 s de `f1-corto`. Además, 330 s de `f2-suelto` con el mismo estado cada 0,5 s, traba incluida.
+   - **Cuidado con el último bit:** en `Cintas.aplicar`, cambiar el orden de una suma ya cambia el guion.
+   - **Contra la meta:** las mediciones de 20 a 60 s dan entre 0,72 y 0,90 para `f2-suelto` y entre 0,86 y 1,00 para `f1-suelto`, según la carga de la PC. Son unos 7 a 9 min y 9 a 10 min para los 10 simulados, sin contar la exportación del guion: `f2-suelto` entra en los 15 y `f1-suelto` queda al límite de los 10. Se mide con las corridas enteras al cerrar la fase.
 
 ## Alcance
 

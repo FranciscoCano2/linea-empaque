@@ -72,6 +72,9 @@ class Rastreo:
         self.tramos = tramos
         self.recta = recta if recta is not None else tramos[-1]
         self.acumula = frozenset(acumula)
+        # (x, y del comienzo, dirección, largo, tramo): para buscar rápido el tramo de cada pista
+        self._tabla = [(*np.asarray(tr.desde, dtype=float).tolist(), *np.asarray(tr.direccion, dtype=float).tolist(),
+                        float(tr.largo), tr) for tr in tramos]
         self.tope = tope
         self.resolucion = resolucion
         self.pistas: list[Pista] = []           # las que se rastrean ahora
@@ -151,8 +154,9 @@ class Rastreo:
             self._cola()
 
     def _tramo_bajo(self, p: np.ndarray):
-        for tr in self.tramos:
-            if 0.0 <= tr.avance(p) < tr.largo:
+        x, y = p.tolist()
+        for x0, y0, dx, dy, largo, tr in self._tabla:
+            if 0.0 <= (x - x0) * dx + (y - y0) * dy < largo:
                 return tr
         return None
 

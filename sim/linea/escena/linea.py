@@ -31,7 +31,7 @@ from .balanza import Balanza
 from .cinta import Cintas
 from .generador import Caja, secuencia_linea
 from .indexada import PerfilIndexado
-from .sensores import Haz
+from .sensores import Cercania, Haz
 from .simulacion import CAIDA, V_MAX, Pieza
 from .universo import UniversoLinea
 from .ventosa import Ventosa, agregar_soldaduras
@@ -385,6 +385,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     ruido_pos, ruido_giro = disp.ruido_camaras
     camara2 = Haz("camara2", c1, disp.camara2, mod.z_cinta, b_emp) if disp.camara2 is not None else None
 
+    # la cámara 1, la cámara 2 y los haces, en el orden en que se leen
+    rayos = [camara, *([camara2] if camara2 is not None else []), *haces.values()]
+    cercania = Cercania(m, rayos)
+
     def pose_medida(b: int) -> tuple[np.ndarray, float]:
         """Pose en el plano de una caja como la informa una cámara: centro y giro respecto del
         avance (la caja es simétrica a 180°), con ruido."""
@@ -443,6 +447,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         ventosa = Ventosa(m, b_plat, dl.largo_ventosa,
                           {c.body: np.array(u.formatos[f].medias) for f in u.generador.grupo for c in mod.cuerpos[f]})
         activa_de_cuerpo: dict[int, Activa] = {}
+        pose_previa, piezas_delta = None, {}
 
     def alta_soporte(ind: dict, puesto: int, t: float) -> None:
         sop, tr = ind["sop"], ind["tramo"]
@@ -561,13 +566,18 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                                        _lugares_kit(u, ind_c2["sop"]), ind_c2["sop"]))
                 if not perfil_c2.arrancar(t):
                     raise RuntimeError(f"t = {t:.3f} s: aviso de kit completo con C2 sin terminar de indexar")
-            for n, (pos, q) in dl.poses(dl.ik(tcp), giro_tcp).items():
+            # con el delta quieto valen las piezas del paso anterior
+            pose = (*np.asarray(tcp, dtype=float).tolist(), float(giro_tcp))
+            movio = pose != pose_previa
+            if movio:
+                pose_previa, piezas_delta = pose, dl.poses(dl.ik(tcp), giro_tcp)
+            for n, (pos, q) in piezas_delta.items():
                 if n == "plataforma":
                     # pose y velocidad: la soldadura de la ventosa ve la velocidad real
                     d.qpos[q_plat:q_plat + 3], d.qpos[q_plat + 3:q_plat + 7] = pos, q
                     d.qvel[v_plat:v_plat + 3] = v_tcp
                     d.qvel[v_plat + 3:v_plat + 6] = (0.0, 0.0, v_giro)    # local; z local = z del mundo
-                else:
+                elif movio:
                     d.mocap_pos[mocap_delta[n]] = pos
                     d.mocap_quat[mocap_delta[n]] = q
             mujoco.mj_kinematics(m, d)
@@ -586,9 +596,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         en_tolva = [a for a in activas if a.estado == "caida" and a.destino == "rechazo"]
         vaciar = len(en_tolva) >= u.vaciar_tolva_con and all(t - a.desde >= ASIENTO_TOLVA for a in en_tolva)
         siguen = []
+        alturas = d.xpos[:, 2].tolist()
         for a in activas:
             b = a.cuerpo.body
-            if a.estado in ("linea", "suelta") and d.xpos[b][2] < mod.z_cinta - CAIDA:
+            if a.estado in ("linea", "suelta") and alturas[b] < mod.z_cinta - CAIDA:
                 x, y = d.xpos[b][:2]
                 a.estado, a.desde = "caida", t
                 a.destino = "rechazo" if (x0 <= x <= x1 and y0 <= y <= y1) else "perdida"
@@ -613,7 +624,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         activas = siguen
 
         # 3b. campo y PLC de la entrada
-        g_cam = camara.leer(m, d)
+        lecturas = [h.leer(m, d) if cerca else h.libre() for h, cerca in zip(rayos, cercania.leer(d))]
+        g_cam = lecturas[0]
         antes = camara.flanco_previo
         camara.flanco_previo = g_cam >= 0
         fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
@@ -626,12 +638,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             caja_id = next((a.pieza.caja.id for a in activas if a.cuerpo.body == b_cam), -1)
             rastreo.captura(t, fmt_cam, largo_formato[fmt_cam], *pose_medida(b_cam), caja_id)
         if camara2 is not None:
-            g2 = camara2.leer(m, d)
+            g2 = lecturas[1]
             if g2 >= 0 and not camara2.flanco_previo and g2 in formato_de_geom:
                 rastreo.recaptura(formato_de_geom[g2], *pose_medida(m.geom_bodyid[g2]), DISTANCIA_RECAPTURA)
             camara2.flanco_previo = g2 >= 0
-        for h in haces.values():
-            h.leer(m, d)
         if acum is not None:
             acum.scan(t, haces["s3"].estado, [haces[n].estado for n in acu.sensores])
         if ret is not None:

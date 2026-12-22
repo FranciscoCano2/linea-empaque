@@ -39,6 +39,7 @@ necesita las cajas que todavía no llegaron a C1.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 DESPEJE = 0.15           # s desde el aviso de toma hasta que la zona cuenta como vacía
@@ -76,6 +77,7 @@ class Acumulacion:
         self.v_marcha, self.rampa = v_marcha, rampa
         self.e = _Estado([0] * n, [False] * n, [v_marcha] * n, [True] * n, [-math.inf] * n, [False] * n)
         self.entrada_previa = False
+        self._cambio = True                     # cambió algo que mira la lógica desde el último scan
         self.reingreso_pendiente = False        # lo pone el PLC del retorno
         self.en_camino = 0                      # liberadas por la compuerta que no entraron a C1
         # (t, zona, 1 si arranca o 0 si para) de cada orden a un motor: lo que graba el guion
@@ -113,8 +115,12 @@ class Acumulacion:
             if self.e.cuenta[0] > 0:
                 self.contadores["entrada_con_zona_ocupada"] += 1
             self.e.cuenta[0] += 1
+            self._cambio = True
         self.entrada_previa = entrada
-        self._logica(t, self.e, sensores, self.contadores, self.movimientos)
+        # con los mismos sensores y las mismas cuentas, los motores siguen como estaban
+        if self._cambio or sensores != self.e.sensor or any(tb <= t + 1e-12 for tb, _ in self.e.bajas):
+            self._logica(t, self.e, sensores, self.contadores, self.movimientos)
+            self._cambio = False
 
     def avanzar(self, dt: float) -> list[float]:
         """Mueve los motores un paso con su rampa. Devuelve la velocidad media de cada zona en
@@ -161,6 +167,7 @@ class Acumulacion:
     def forzar(self, zonas, frenar: bool) -> None:
         for k in zonas:
             self.e.forzada[k] = frenar
+        self._cambio = True
 
     def libre_para_reingreso(self, zona: int) -> bool:
         """Las zonas hasta la siguiente a la de reingreso, vacías y con el sensor libre, y nada
@@ -174,6 +181,7 @@ class Acumulacion:
     def reingresar(self, zona: int) -> None:
         """Sale el empujador del reingreso: la caja cae en `zona`, tapando su sensor."""
         self.e.cuenta[zona] += 1
+        self._cambio = True
         self.contadores["reingresos"] += 1
 
     # --- lógica, compartida con la previsión ---------------------------------------------------
@@ -237,43 +245,53 @@ class Acumulacion:
         hasta cuándo sigue en ese modo, en tiempo absoluto (inf si no cambia en el horizonte).
         Supone que nadie saca cajas de C1 en el horizonte (salvo las tomas ya avisadas)."""
         e = self.e.copia()
-        L = self.largo_zona
-        n = self.n
+        L, n, pos, vm = self.largo_zona, self.n, self.pos, self.v_marcha
         cajas = [[c, a, b] for c, a, b in cajas if a >= -1e-9 or (a + b) / 2 >= 0.0]
+        vel, piso = e.vel, math.floor
 
-        def zonas_bajo(a: float, b: float) -> range:
-            k0 = min(max(int(math.floor(a / L)), 0), n - 1)
-            k1 = min(max(int(math.floor((b - 1e-9) / L)), 0), n - 1)
-            return range(k0, k1 + 1)
-
-        def modo(a: float, b: float, vel: list[float]) -> str:
-            vs = [vel[k] for k in zonas_bajo(a, b)]
-            if all(abs(v - self.v_marcha) <= TOLERANCIA_V for v in vs):
+        def modo(a: float, b: float) -> str:
+            k0 = min(max(piso(a / L), 0), n - 1)
+            k1 = min(max(piso((b - 1e-9) / L), 0), n - 1)
+            vs = vel[k0:k1 + 1]
+            if all([abs(v - vm) <= TOLERANCIA_V for v in vs]):
                 return "marcha"
-            if all(abs(v) <= TOLERANCIA_V for v in vs):
+            if all([abs(v) <= TOLERANCIA_V for v in vs]):
                 return "quieta"
             return "rampa"
 
         out = {}
         for c, a, b in cajas:
-            m = modo(a, b, e.vel)
+            m = modo(a, b)
             out[c] = (m, t if m == "rampa" else math.inf)
         abiertas = [x for x in cajas if out[x[0]][0] != "rampa"]
         tau, dt = t, PASO_PREVISION
+        primero, estable, medias = True, False, []
         while abiertas and tau < t + horizonte:
-            medias = self._avanzar(e, dt)
+            if not estable:
+                antes = list(vel)
+                medias = self._avanzar(e, dt)
+                estable = vel == antes          # sin rampas: así siguen hasta que cambie un motor
             for x in cajas:
-                k = min(max(int(math.floor((x[1] + x[2]) / 2 / L)), 0), n - 1)
-                x[1] += medias[k] * dt
-                x[2] += medias[k] * dt
+                k = piso((x[1] + x[2]) / 2 / L)
+                mv = medias[0 if k < 0 else k if k < n else n - 1]
+                if mv:
+                    x[1] += mv * dt
+                    x[2] += mv * dt
             tau += dt
-            sensores = [any(a <= p <= b for _, a, b in cajas) for p in self.pos]
-            self._logica(tau, e, sensores, None, None)
+            sensores = [False] * n
+            for _, a, b in cajas:
+                j = bisect_left(pos, a)
+                while j < n and pos[j] <= b:
+                    sensores[j] = True
+                    j += 1
+            if primero or sensores != e.sensor or (e.bajas and any(tb <= tau + 1e-12 for tb, _ in e.bajas)):
+                self._logica(tau, e, sensores, None, None)
+                primero = estable = False
             # el cambio se ve en el paso en que la velocidad de alguna zona bajo la caja deja
             # de ser la de su modo: la rampa empezó en el paso anterior
             sigue = []
             for x in abiertas:
-                if modo(x[1], x[2], e.vel) != out[x[0]][0]:
+                if modo(x[1], x[2]) != out[x[0]][0]:
                     out[x[0]] = (out[x[0]][0], tau - dt)
                 else:
                     sigue.append(x)
