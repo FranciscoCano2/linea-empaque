@@ -195,6 +195,31 @@ Criterio del anteproyecto: arma kits de 3 sin perder cajas a la velocidad de C1 
    - El HUD suma los kits completos y las cajas en el pulmón. El guion por defecto pasa a ser `f2-suelto`.
    - Visto en Chrome: toma, traslado, kit en la bandeja, desvío (73 s) y reingreso (82 s).
    - **Rendimiento:** entre 97 y 114 fps en Chrome de escritorio a 1600 × 900, con 445 llamadas de dibujo por cuadro. Falta el celular. Si no llega a 30 fps, lo primero es unir la geometría fija, que hoy va en una malla por pieza.
+21. **Criterio medido con `scripts/criterio_f2.py`** (22/12/2026), sobre los 10 min de `f2-suelto`. De 15 puntos cumplen 11, fallan 3 y queda 1 sin medir.
+
+   | Criterio | Medido | ¿Cumple? |
+   | --- | --- | --- |
+   | Kits completos y en su lugar | 113 kits, 0 incompletos, 1,43 mm y 0,56° como máximo | sí |
+   | Ninguna caja perdida | 321 en kits, 23 rechazadas, 32 en la línea, 1 en el pulmón | sí |
+   | El pulmón nunca se llena | 4 de 5 lugares | sí |
+   | La cola no pasa del borde de la zona del delta | hay una caja quieta más atrás el 37,2 % del tiempo | **no** |
+   | La compuerta no retiene más de 3 seguidas | 250 seguidas, 10 a la vez | **no** |
+   | IK y FK de ida y vuelta | 9e-13 mm | sí |
+   | Límites articulares | brazos de −1,5° a 67,9°, rótulas hasta 27,3° | sí |
+   | TCP hasta 3 m/s y 30 m/s² | 3,000 m/s y 30,014 m/s² | sí, con 0,1 % de tolerancia |
+   | La plataforma no atraviesa nada | 0,00 mm | sí |
+   | La caja pegada no atraviesa nada | 0,02 mm | sí |
+   | Solapes de F1 en la línea (≤ 1 mm) | 8,27 mm, la compuerta contra una F3 | **no** |
+   | Pose en la toma | 1,43 mm como máximo en 381 tomas, 0 fallidas | sí |
+   | Guion idéntico al repetir | mismo sha256 (`c61c0c46…`) | sí |
+   | Guion < 0,5 MB por minuto | 0,381 MB | sí |
+   | Precálculo < 15 min | falta medirlo con la PC libre | sin medir |
+
+   - Salen 11,3 kits por minuto y el delta está ocioso el 19,9 % del tiempo. Aparte van el criterio de F1 y los fps en el celular.
+   - **El detector de choques está probado:** con la ventosa hundida a propósito 2 y 10 mm en el pulmón y en una caja, midió 2,0 y 10,0 mm.
+   - **Error en la compuerta:** el cierre en el hueco (decisión 16) supone que la caja de atrás está a unos 17 mm de la cara. En los tres casos revisados estaba a 1 o 2 mm y avanzando a 0,20 m/s, y la paleta tarda 50 ms en bajar. Le cae encima y empuja la cola hacia atrás. Se ve en 107 de los 372 cierres, con retrocesos de hasta 62 mm (medido sobre el guion, con más de 1 mm).
+   - **Bajar la entrada no arregla la retención.** Con `c1_entrada` a 0,17 m/s, en 10 min: 107 kits, 79 cajas retenidas seguidas, 14,3 % del tiempo con la cola pasada y 25,4 % de ocio. Coincide con la decisión 16: el límite es la mezcla de formatos.
+   - **Los dos puntos de la cola se escribieron antes de la acumulación en zonas y el retorno.** Con ese diseño, que C1 acumule y la compuerta retenga es lo normal. Queda a decidir por el autor si se cambian.
 
 ## Alcance
 
@@ -272,7 +297,8 @@ Fuera de alcance:
 - [ ] Universos `f2-suelto` y `f2-corto` (agente: sonnet)
 - [x] Guion v3 y su lector en el reproductor: ángulos del delta, toma y suelta, compuerta (agente: sonnet). Ver la decisión 19
 - [x] Reproductor: FK del delta en TypeScript, escena del delta, pulmón y compuerta, y HUD con kits (agente: sonnet). Ver la decisión 20
-- [ ] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet)
+- [x] `scripts/criterio_f2.py` para medir el criterio de cierre (agente: sonnet). Ver la decisión 21: hoy no se cumplen tres puntos
+- [ ] Corregir el cierre en el hueco de la compuerta, que golpea la caja de atrás (decisión 21)
 
 ## Cierre de la fase (al final, todo junto)
 

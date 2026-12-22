@@ -42,6 +42,7 @@ class Penetracion:
         nombres = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or f"geom{g}" for g in range(m.ngeom)]
         self.nombres = nombres
         cintas = set(disp.cintas)
+        paletas = {"empujador", *(f"empujador_{n}" for n in disp.empujadores)}
         clase = np.zeros(m.ngeom, dtype=int)            # 0 fijo · 1 cinta · 2 caja · 3 soporte · 4 empujador
         for g, n in enumerate(nombres):
             if n in cintas:
@@ -50,7 +51,7 @@ class Penetracion:
                 clase[g] = 2
             elif n.startswith(("bandeja_", "caja_envio_")):
                 clase[g] = 3
-            elif n == "empujador":
+            elif n in paletas:
                 clase[g] = 4
         self.clase = clase
         self.piso_tolva = nombres.index("tolva_piso")
