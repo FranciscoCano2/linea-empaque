@@ -1,0 +1,148 @@
+"""Tabla de E/S: las señales del PLC, declaradas una sola vez.
+
+De acá salen `docs/tabla-es.md` (con `scripts/tabla_es.py`) y lo que graba el guion. Clases:
+  DI  entrada digital (un sensor)      DO  salida digital (una orden)
+  AI  entrada analógica                CNT contador de encoder
+  M   marca interna: la calcula una estación y la lee otra
+
+Las analógicas y los encoders no se graban muestra a muestra: el guion lleva los pesajes y el
+movimiento de cada cinta.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+ZONAS_C1 = 12
+GRABADAS = ("DI", "DO", "M")
+
+
+@dataclass(frozen=True)
+class Senal:
+    nombre: str
+    clase: str
+    estacion: str
+    descripcion: str
+
+
+# estaciones, en el orden en que las recorre una caja
+ESTACIONES: dict[str, str] = {
+    "entrada": "Entrada",
+    "c1": "C1 y retorno",
+    "delta": "Delta",
+    "c2": "C2 y elevadores",
+    "scara": "SCARA",
+    "formadora": "Formadora",
+    "c3": "C3",
+    "cerradora": "Cerradora",
+    "paletizador": "Paletizador",
+    "palets": "Cambio de palet",
+}
+
+
+def _s(estacion: str, *filas: tuple[str, str, str]) -> list[Senal]:
+    return [Senal(n, c, estacion, d) for n, c, d in filas]
+
+
+SENALES: tuple[Senal, ...] = tuple([
+    *_s("general",
+        ("emergencia", "DI", "Pulsador de emergencia apretado"),
+        ("rearme", "DI", "Pulsador de rearme"),
+        ("marcha", "DI", "Pulsador de marcha")),
+    *_s("entrada",
+        ("sa", "DI", "Haz antes de la compuerta: hay una caja contra la paleta o por llegar"),
+        ("compuerta_abrir", "DO", "Compuerta arriba"),
+        ("s0", "DI", "Haz después de la compuerta: pasa una caja liberada"),
+        ("camara1", "DI", "Haz de la cámara 1: en el flanco informa formato y pose"),
+        ("s1", "DI", "Haz a la entrada de la balanza"),
+        ("celda_carga", "AI", "Celda de carga de la balanza"),
+        ("encoder_balanza", "CNT", "Encoder de la balanza y la salida"),
+        ("s2", "DI", "Haz antes del empujador: confirma una caja rechazada"),
+        ("empujador", "DO", "Empujador de rechazo afuera")),
+    *_s("c1",
+        ("s3", "DI", "Haz al final de la salida: una caja entra a C1"),
+        ("camara2", "DI", "Haz de la cámara 2: en el flanco vuelve a medir la pose"),
+        *((f"zona_{k + 1:02d}", "DI", f"Haz al final de la zona {k + 1} de C1") for k in range(ZONAS_C1)),
+        *((f"motor_{k + 1:02d}", "DO", f"Motor de la zona {k + 1} de C1") for k in range(ZONAS_C1)),
+        ("encoders_c1", "CNT", "Encoder de cada zona de C1"),
+        ("motor_retorno", "DO", "Motor de la cinta de retorno"),
+        ("desvio", "DO", "Empujador que pasa una caja de C1 al retorno"),
+        ("reingreso", "DO", "Empujador que devuelve una caja del retorno a C1"),
+        ("permiso_c1", "M", "C1 tiene lugar para otra caja: la compuerta puede liberar")),
+    *_s("delta",
+        ("camara3", "DI", "Cámara 3: imagen de las cajas quietas en la zona del delta, 20 por segundo"),
+        ("delta_vacio", "DO", "Vacío de la ventosa del delta"),
+        ("delta_tomada", "DI", "Vacuostato del delta: hay una caja pegada"),
+        ("kit_completo", "M", "La bandeja tiene sus tres cajas y el delta está arriba")),
+    *_s("c2",
+        ("c2_quieta", "DI", "Fin de carrera del indexado de C2"),
+        ("c2_indexar", "DO", "C2 avanza un puesto"),
+        ("tope_baja", "DI", "Bandeja contra el tope del elevador que baja"),
+        ("tope_sube", "DI", "Bandeja contra el tope del elevador que sube"),
+        ("elevadores_arriba", "DO", "Elevadores arriba"),
+        ("elevadores_listos", "M", "Los dos elevadores están arriba y con su bandeja en posición")),
+    *_s("scara",
+        ("kit_en_descarga", "M", "Hay un kit en la última bandeja y C2 está quieta"),
+        ("scara_vacio", "DO", "Vacío de las tres ventosas del SCARA"),
+        ("scara_tomada", "DI", "Vacuostatos del SCARA: las tres ventosas tienen su caja"),
+        ("scara_sobre_c2", "M", "El SCARA está abajo, sobre la última bandeja")),
+    *_s("formadora",
+        ("plancha_vacio", "DO", "Vacío del carro de la formadora"),
+        ("plancha_tomada", "DI", "Vacuostato del carro: tiene una plancha"),
+        ("carro_al_tunel", "DO", "Carro de la formadora hacia el túnel"),
+        ("caja_armada", "M", "Hay una caja de envío armada en el primer puesto de C3")),
+    *_s("c3",
+        ("c3_quieta", "DI", "Fin de carrera del indexado de C3"),
+        ("caja_llena", "M", "La caja del puesto de carga tiene todos sus kits"),
+        ("c3_indexar", "DO", "C3 avanza un puesto")),
+    *_s("cerradora",
+        ("cerradora_marcha", "DO", "Ciclo de cierre en curso")),
+    *_s("paletizador",
+        ("caja_en_descarga", "M", "Hay una caja cerrada en el último puesto y C3 está quieta"),
+        ("paletizador_vacio", "DO", "Vacío de la herramienta del paletizador"),
+        ("paletizador_tomada", "DI", "Vacuostato del paletizador: tiene una caja"),
+        ("palet_completo", "M", "El palet tiene todas sus cajas")),
+    *_s("palets",
+        ("palets_avanzar", "DO", "El transportador lleva el palet lleno a la salida y trae uno vacío"),
+        ("salida_libre", "DI", "No hay un palet lleno en la salida"),
+        ("quedan_palets", "DI", "Hay palets vacíos en la pila")),
+])
+POR_NOMBRE = {s.nombre: s for s in SENALES}
+if len(POR_NOMBRE) != len(SENALES):
+    raise ValueError("hay señales repetidas en la tabla de E/S")
+
+
+class Registro:
+    """Lee las señales en cada scan y guarda sus flancos. `lectores`: señal -> función sin
+    argumentos. Cada universo conecta solo las de sus estaciones."""
+
+    def __init__(self, lectores: dict[str, object]):
+        for n in lectores:
+            if n not in POR_NOMBRE or POR_NOMBRE[n].clase not in GRABADAS:
+                raise ValueError(f"la señal {n!r} no está en la tabla de E/S o no se graba")
+        self.nombres = [s.nombre for s in SENALES if s.nombre in lectores]
+        self._leer = [lectores[n] for n in self.nombres]
+        self._previo = [False] * len(self.nombres)
+        self.flancos: dict[str, list[float]] = {n: [] for n in self.nombres}    # alternados, desde una subida
+
+    def scan(self, t: float) -> None:
+        ahora = [bool(f()) for f in self._leer]
+        if ahora != self._previo:
+            for n, a, b in zip(self.nombres, ahora, self._previo):
+                if a != b:
+                    self.flancos[n].append(t)
+            self._previo = ahora
+
+
+def tabla_md() -> str:
+    """`docs/tabla-es.md`."""
+    clases = {"DI": "entrada digital", "DO": "salida digital", "AI": "entrada analógica", "CNT": "encoder",
+              "M": "marca interna"}
+    out = ["# Tabla de E/S", "",
+           "Generada desde `sim/linea/plc/senales.py` con `scripts/tabla_es.py`. No editar a mano.", "",
+           "Clases: " + ", ".join(f"**{c}** {d}" for c, d in clases.items()) + ". "
+           "El guion graba los flancos de las digitales y las marcas."]
+    for est, titulo in {"general": "General", **ESTACIONES}.items():
+        out += ["", f"## {titulo}", "", "| Señal | Clase | Descripción |", "| --- | --- | --- |"]
+        out += [f"| `{s.nombre}` | {s.clase} | {s.descripcion} |" for s in SENALES if s.estacion == est]
+    return "\n".join(out) + "\n"

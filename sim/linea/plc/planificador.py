@@ -4,7 +4,7 @@ Ve lo mismo que el PLC, no el simulador:
   - el rastreo de las cajas, con la pose de las cámaras 1, 2 y 3 y los encoders;
   - el PLC de las zonas de C1 (cuentas, sensores y motores), para prever cómo se van a mover;
   - el sensor de vacío de la ventosa;
-  - si C2 está quieta y lista para indexar.
+  - si C2 arrancó con el kit. Cuándo arranca lo decide el PLC de C2 (`estaciones.IndexadoC2`).
 
 Cada vez que el delta queda libre elige un movimiento completo: tomar una caja y dejarla.
 Toma de C1 o del pulmón; deja en la bandeja o en el pulmón. En orden:
@@ -84,7 +84,6 @@ class OrdenDelta:
     giro: float
     v_giro: float
     vacio: bool
-    kit_completo: bool
 
 
 @dataclass
@@ -128,11 +127,13 @@ class Planificador:
         self.libre = 0.0                                     # desde cuándo puede planear
         self.vacio_eventos: list[tuple[float, bool]] = []    # en orden de tiempo
         self._k_vacio = 0                                    # cuántos de esos eventos ya pasaron
+        self.vacio = False                                   # orden de vacío de este scan
         self.pendientes: list[tuple[float, str, _Plan]] = []
         self.pulmon: list[str | None] = [None] * len(celda.lugares_pulmon)
         self.en_kit: set[str] = set()
         self.bandeja_lista = 0.0                             # cuándo hay bandeja vacía quieta
-        self.aviso = False                                   # kit completo, falta avisar a C2
+        self.aviso = False                                   # kit completo, falta que C2 se lo lleve
+        self._tarea = (0.0, 0.0, "")                         # (desde, hasta, qué) del movimiento en curso
         self.z_libre = celda.z_bandeja + max(celda.altos.values()) + 0.02
         c = celda
         lat = np.array([-c.c1.direccion[1], c.c1.direccion[0]])
@@ -149,13 +150,26 @@ class Planificador:
 
     # --- scan --------------------------------------------------------------------------------
 
-    def __call__(self, t: float, rastreo: Rastreo, vacio: bool, c2_lista: bool) -> OrdenDelta:
+    def kit_listo(self, t: float) -> bool:
+        """Señal para C2: la bandeja tiene el kit completo y la ventosa ya está por arriba."""
+        return self.aviso and self.tray.estado(t)[0][2] >= self.z_libre
+
+    def tarea_en(self, t: float) -> str | None:
+        """Qué está haciendo, si se está moviendo o tomando."""
+        desde, hasta, que = self._tarea
+        return que if desde - 1e-12 <= t < hasta else None
+
+    def con_plan(self, t: float) -> bool:
+        """Ya eligió una caja y espera para salir."""
+        return t < self._tarea[0]
+
+    def __call__(self, t: float, rastreo: Rastreo, vacio: bool, c2_arranco: bool) -> OrdenDelta:
+        """`c2_arranco`: C2 empezó a llevarse el kit en este scan."""
         while self.pendientes and self.pendientes[0][0] <= t + 1e-12:
             _, tipo, plan = self.pendientes.pop(0)
             self._cumplir(t, tipo, plan, rastreo, vacio)
-        kit_completo = False
-        if self.aviso and c2_lista and self.tray.estado(t)[0][2] >= self.z_libre:
-            kit_completo, self.aviso = True, False
+        if c2_arranco:
+            self.aviso = False
             self.en_kit = set()
             self.bandeja_lista = t + self.celda.duracion_indexado + 0.05
             self.contadores["kits"] += 1
@@ -166,8 +180,8 @@ class Planificador:
         w = (self.tray.giro(t + h) - self.tray.giro(t - h)) / (2 * h)
         while self._k_vacio < len(self.vacio_eventos) and self.vacio_eventos[self._k_vacio][0] <= t + 1e-12:
             self._k_vacio += 1
-        vac = self._k_vacio > 0 and self.vacio_eventos[self._k_vacio - 1][1]
-        return OrdenDelta(p, v, psi, w, vac, kit_completo)
+        vac = self.vacio = self._k_vacio > 0 and self.vacio_eventos[self._k_vacio - 1][1]
+        return OrdenDelta(p, v, psi, w, vac)
 
     def _cumplir(self, t: float, tipo: str, plan: _Plan, rastreo: Rastreo, vacio: bool) -> None:
         o = plan.origen
@@ -253,8 +267,9 @@ class Planificador:
             return False
         if ult.formato in faltan or not rastreo.medida_en_cola(ult) or acum.e.cuenta[acum.n - 1] != 1:
             return False
+        # va con la decisión de la balanza: una rechazada que el empujador no sacó no puede volver como buena
         self.retorno.pedir_desvio(CajaRetorno(ult.formato, ult.largo, c.anchos[ult.formato], ult.caja_id,
-                                              self.retorno.s_de(ult.p)))
+                                              self.retorno.s_de(ult.p), ult.aceptada is True))
         rastreo.quitar(ult)
         self.contadores["al_retorno"] += 1
         return True
@@ -265,6 +280,7 @@ class Planificador:
         tr = trasladar(t, m, float(pos[2]), psi, m, Z_ESPERA, psi, self.lim, despegue=(sube, 0.0))
         self.tray.agregar(tr)
         self.libre = tr.t1
+        self._tarea = (tr.t0, tr.t1, "sube a esperar")
 
     def _prever(self, t: float, rastreo: Rastreo) -> dict:
         """La previsión de las zonas para este instante; una sola vez por planificación."""
@@ -382,6 +398,8 @@ class Planificador:
         self.pendientes += [(plan.seguir.t1 - 0.0015, "toma", plan), (plan.llevar.t1, "suelta", plan)]
         self.pendientes.sort(key=lambda x: x[0])
         self.libre = plan.fin
+        self._tarea = (plan.toma.t0, plan.fin, f"guarda {o.formato} en el pulmón" if plan.destino == "pulmon" else
+                       f"lleva {o.formato} {'del pulmón ' if o.tipo == 'pulmon' else ''}al kit")
         if o.tipo == "pulmon":
             self.contadores["del_pulmon"] += 1
         elif o.quieta:

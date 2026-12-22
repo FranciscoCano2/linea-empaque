@@ -40,6 +40,7 @@ class CajaRetorno:
     ancho: float                 # m
     caja_id: int                 # caja real (solo para medir)
     s: float                     # m, avance del centro en el retorno
+    aceptada: bool = True        # lo que decidió la balanza
 
 
 class Retorno:
@@ -98,7 +99,7 @@ class Retorno:
     def mirar(self, urgentes: set[str], quiere_desviar: bool) -> None:
         """Lo que ve el planificador: `urgentes`, los formatos que faltan y no hay en la línea ni en
         el pulmón; `quiere_desviar`, si el delta está parado esperando que se corra la cola."""
-        self.devolver = any(c.formato in urgentes for c in self.cajas) or (quiere_desviar and self.lleno())
+        self.devolver = any(c.aceptada and c.formato in urgentes for c in self.cajas) or (quiere_desviar and self.lleno())
 
     def pedir_desvio(self, caja: CajaRetorno) -> None:
         """El planificador manda al retorno la caja quieta de la última zona de C1."""

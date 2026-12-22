@@ -10,6 +10,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..plc.emergencia import Parada, TiempoMaquina
+
 RAIZ = Path(__file__).resolve().parents[3]
 
 
@@ -186,6 +188,7 @@ class UniversoLinea:
     vaciar_tolva_con: int                # la tolva de rechazo se vacía entera al juntar tantas cajas
     soportes: dict[str, Soporte]
     encajonado: Encajonado | None         # SCARA, cerradora y paletizador; None: la línea termina en C2
+    paradas: tuple[Parada, ...]          # paradas de emergencia, en instantes fijos
     tol_posicion: float
     tol_giro: float
     config: dict
@@ -265,7 +268,11 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         raise ValueError("con el delta al final de C1, C2 indexa a demanda (\"a_demanda\": true)")
     if fc1.get("estacion") == "delta" and not cfg["cintas"]["c1"].get("acumulacion", False):
         raise ValueError("con el delta al final de C1, C1 acumula sin presión (\"acumulacion\": true)")
+    paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
+                    for p in cfg.get("paradas", ()))
+    TiempoMaquina(paradas)                               # valida el orden de los pasos
     return UniversoLinea(
+        paradas=paradas,
         nombre=cfg["nombre"],
         disposicion=_ruta(cfg["disposicion"]),
         duracion=float(cfg["duracion_s"]),

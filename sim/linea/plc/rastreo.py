@@ -96,24 +96,22 @@ class Rastreo:
         return pista
 
     def reingreso(self, t: float, formato: str, largo: float, p: np.ndarray, giro: float,
-                  caja_id: int = -1) -> Pista:
-        """Una caja aceptada vuelve a C1 desde el retorno: pista nueva, ya decidida."""
+                  caja_id: int = -1, aceptada: bool = True) -> Pista:
+        """Una caja vuelve a C1 desde el retorno: pista nueva, con lo que ya decidió la balanza."""
         pista = self.captura(t, formato, largo, p, giro, caja_id)
-        pista.aceptada, pista.empuje_resuelto, pista.reingresada = True, True, True
+        pista.aceptada, pista.empuje_resuelto, pista.reingresada = aceptada, True, True
         return pista
 
     def recaptura(self, formato: str, p: np.ndarray, giro: float, distancia_max: float) -> Pista | None:
-        """Lectura de la cámara 2: corrige la pose de la pista más adelantada que todavía no pasó
-        por ella, si está a menos de `distancia_max` de lo medido (a lo largo de la cinta, si
-        volvió por el retorno: de costado no se sabe dónde quedó)."""
+        """Lectura de la cámara 2: corrige la pose de la pista más cercana a lo medido entre las que
+        todavía no pasaron por ella, si está a menos de `distancia_max` (a lo largo de la cinta,
+        si volvió por el retorno: de costado no se sabe dónde quedó). Una pista que la cámara no
+        reconoció queda sin ver y no tapa a las que vienen atrás: el delta no la toma y, cuando
+        llega al final de C1, sale por el retorno."""
         p = np.asarray(p, dtype=float)
-        pend = [pi for pi in self.pistas if not pi.vista_c1]
-        if not pend:
-            self.sin_pista += 1
-            return None
-        pista = max(pend, key=lambda pi: self.recta.avance(pi.p))
-        error = (abs(self.recta.avance(pista.p) - self.recta.avance(p)) if pista.reingresada
-                 else np.linalg.norm(pista.p - p))
+        error, pista = min(((abs(self.recta.avance(pi.p) - self.recta.avance(p)) if pi.reingresada
+                             else float(np.linalg.norm(pi.p - p)), pi) for pi in self.pistas if not pi.vista_c1),
+                           key=lambda x: x[0], default=(math.inf, None))
         if error > distancia_max:
             self.sin_pista += 1
             return None

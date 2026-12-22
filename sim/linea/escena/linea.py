@@ -8,6 +8,10 @@ El bucle hace, en cada paso y en este orden:
   4. muestreo de las piezas activas;
   5. arrastre de las cintas y mj_step.
 
+Hay dos tiempos: `t`, el real, con el que corren la física, el muestreo y los registros; y `tm`,
+el de máquina, con el que corren el PLC y los perfiles. Son el mismo salvo que haya una parada de
+emergencia (`plc/emergencia.py`). `ritmo` es cuánto avanza uno por cada segundo del otro.
+
 Las cajas son cuerpos que se reciclan, un grupo por formato. Fuera de la línea quedan
 estacionadas sin colisiones y con compensación de gravedad, así no cuestan contactos.
 """
@@ -24,10 +28,13 @@ import numpy as np
 
 from ..plc.acumulacion import Acumulacion
 from ..plc.compuerta import Compuerta
+from ..plc.emergencia import TiempoMaquina
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from ..plc.planificador import Z_ESPERA, Celda, Planificador
 from ..plc.rastreo import Rastreo
 from ..plc.retorno import Retorno
+from ..plc import estaciones as est
+from ..plc.senales import Registro
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
@@ -115,6 +122,10 @@ class ResultadoLinea:
     delta_q: np.ndarray | None = None
     # SCARA, cerradora, paletizador y palet (si el universo encajona)
     final: final_mod.ResultadoFinal | None = None
+    # estados de cada estación, flancos de las señales y paradas de emergencia
+    estaciones: list[est.Estacion] = field(default_factory=list)
+    senales: Registro | None = None
+    reloj: TiempoMaquina = field(default_factory=TiempoMaquina)
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -264,11 +275,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     """`observador(t, m, d, activas)`, si se pasa, se llama en cada paso después de mj_step
     (para experimentos y mediciones; no cambia la simulación).
 
-    `mando_delta(t, rastreo, vacio, c2_lista)` manda el delta en cada paso: recibe lo que ve el
-    PLC (el rastreo de las cajas, el sensor de vacío y si C2 está quieta y lista) y devuelve un
-    `OrdenDelta` (TCP, su velocidad, giro, velocidad del giro, vacío y aviso de kit completo).
-    Si el universo tiene el delta al final de C1 y no se pasa un mando, lo manda el
-    planificador."""
+    `mando_delta(t, rastreo, vacio, c2_arranco)` manda el delta en cada paso: recibe lo que ve el
+    PLC (el rastreo de las cajas, el sensor de vacío y si C2 arrancó) y devuelve un `OrdenDelta`
+    (TCP, su velocidad, giro, velocidad del giro y vacío). Si el universo tiene el delta al final
+    de C1 y no se pasa un mando, lo manda el planificador."""
+    reloj = TiempoMaquina(u.paradas)
     mod = armar_modelo(u)
     m, disp = mod.m, mod.disposicion
     d = mujoco.MjData(m)
@@ -381,7 +392,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if "s3" not in disp.sensores or puerta is None:
             raise ValueError("para acumular en C1 hacen falta el sensor s3 a la entrada de C1 y la compuerta")
         acum = Acumulacion(c1.largo / len(acu.zonas), acu.pos_sensores, u.cintas[acu.zonas[0]].velocidad, acu.rampa,
-                           zona_reingreso=disp.retorno.zona_reingreso if disp.retorno is not None else None)
+                           zona_reingreso=disp.retorno.zona_reingreso if disp.retorno is not None else None,
+                           t_transito=_transito(linea_tramos, u, disp.sensores["s0"], disp.sensores["s3"]))
     rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
                       resolucion=disp.resolucion_encoder, recta=c1, acumula=acu.zonas if acum is not None else ())
     encoders = {tr.nombre: 0.0 for tr in linea_tramos}
@@ -495,6 +507,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         lugares = _lugares_kit(u, ind_c2["sop"])
         encaj = final_mod.FinalDeLinea(u, mod, m, grupo, ind_c2, indexadas["c3"], perfiles[nombre_c2], perfiles["c3"],
                                      perfiles["vuelta"], soportes, lugares, lambda p_, cu_, t_: Activa(p_, cu_, desde=t_))
+    # C2 a demanda: avanza con el kit completo, si se cumplen sus condiciones
+    plc_c2 = None
+    if ind_c2 is not None and planificador is not None:
+        plc_c2 = est.IndexadoC2(perfiles[ind_c2["tramo"].nombre], encaj.condiciones_c2 if encaj is not None else [])
 
     def kits_iniciales(t: float) -> None:
         """La línea arranca en marcha: con un kit en cada bandeja que ya pasó por el delta."""
@@ -521,12 +537,27 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     if cada < 1 or not math.isclose(cada * u.paso * u.muestreo_hz, 1.0, rel_tol=1e-9):
         raise ValueError("el muestreo tiene que ser un divisor entero de la frecuencia de paso")
 
+    tablero, senales = _tablero(u, plc, puerta, acum, ret, rastreo, planificador, plc_c2, encaj, perfiles, haces, camara,
+                                camara2, acu, ventosa, reloj, lambda tm_: tm_ - disparo < ciclo_emp,
+                                lambda n_, tm_: tm_ - disparos_ret[n_] < 2 * paletas[n_][2].t_salida + paletas[n_][2].t_espera,
+                                lambda: tm, lambda: t)
+    v_continua = {c.nombre: c.velocidad for c in cintas.cintas}
+    ritmo_previo = 1.0
+
     for k in range(pasos + 1):
         t = k * u.paso
+        tm = reloj.de(t)
+        dtm, ritmo = u.paso, 1.0
+        if u.paradas:
+            dtm = reloj.de(t + u.paso) - tm
+            ritmo = dtm / u.paso
+            if abs(ritmo - 1.0) < 1e-9:
+                dtm, ritmo = u.paso, 1.0
+            plc.en_parada = reloj.irregular(t)
         mujoco.mj_kinematics(m, d)
 
         # 1. altas
-        while espera_alta is not None and espera_alta.t + retraso_alta <= t + 1e-12:
+        while espera_alta is not None and espera_alta.t + retraso_alta <= tm + 1e-12:
             c = espera_alta
             f = u.formatos[c.formato]
             hx, _, hz = f.medias
@@ -538,14 +569,14 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 if ultima_demorada != proxima:
                     cont["altas_demoradas"] += 1
                     ultima_demorada = proxima
-                retraso_alta = t + u.paso - c.t
-                demora_alta += u.paso
+                retraso_alta = tm + dtm - c.t
+                demora_alta += dtm
                 break
             proxima += 1
             espera_alta = next(flujo, None)
             plano = entrada.desde + entrada.direccion * (u.generador.borde_trasero + hx) + lateral * c.y
             pos = np.array([*plano, mod.z_cinta + hz + 1e-4])
-            cu = grupo.alta(d, c, pos, entrada.angulo + c.giro, v_entrada * entrada.direccion)
+            cu = grupo.alta(d, c, pos, entrada.angulo + c.giro, v_entrada * ritmo * entrada.direccion)
             mujoco.mj_kinematics(m, d)
             p = Pieza(c, c.formato, t)
             p.muestrear(t, d, cu.body)
@@ -565,7 +596,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     alta_soporte(ind, puesto, t)
                 if encaj is not None and nombre_c == "c3":
                     encaj.cargar(t, d)
-            k_ix, tau = perfil.indice(t)
+            k_ix, tau = perfil.indice(tm)
             if k_ix > ind["k"]:
                 # empieza un indexado: medir dónde quedó cada soporte (está quieto desde el anterior)
                 tr = ind["tramo"]
@@ -605,42 +636,38 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             if k == 0 and u.encajonado.kits_iniciales:
                 kits_iniciales(t)
             # 1c. encajonado y paletizado: PLC y poses de las herramientas
-            encaj.mover(k, t, d, activas, k % cada == 0)
+            encaj.mover(k, t, tm, ritmo, d, activas, k % cada == 0)
             if any(a.estado == "encajada" for a in activas):
                 activas = [a for a in activas if a.estado != "encajada"]
 
         # 2. retiro desde arriba al final de C1: la primera de la cola, si la cola llegó al objetivo
-        if u.final_c1 == "retiro" and t >= proximo_retiro:
+        if u.final_c1 == "retiro" and tm >= proximo_retiro:
             cola = [a for a in activas if a.estado == "linea" and _en_cola(a, d, c1, mod.z_cinta)]
             if len(cola) > u.cola_objetivo:     # retira una y quedan cola_objetivo contra el tope
                 a = max(cola, key=lambda a: c1.avance(d.xpos[a.cuerpo.body]))
-                a.estado, a.desde = "alzada", t
+                a.estado, a.desde = "alzada", tm
                 if (pi := rastreo.primera()) is not None:
                     rastreo.quitar(pi)
                 a.origen = d.qpos[a.cuerpo.qpos:a.cuerpo.qpos + 7].copy()
                 grupo.suspender(a.cuerpo)
-                proximo_retiro = t + u.periodo_retiro
+                proximo_retiro = tm + u.periodo_retiro
         for a in activas:
             if a.estado == "alzada":
-                s = min((t - a.desde) / T_ALZADA, 1.0)
+                s = min((tm - a.desde) / T_ALZADA, 1.0)
                 q = a.cuerpo.qpos
                 d.qpos[q:q + 7] = a.origen
                 d.qpos[q + 2] += ALZADA * s * s * (3 - 2 * s)
                 d.qvel[a.cuerpo.dof:a.cuerpo.dof + 6] = 0.0
         # 2b. delta: ubicar las piezas con la IK de lo que pide el mando, y la ventosa
         if ventosa is not None:
-            perfil_c2 = perfiles[ind_c2["tramo"].nombre] if ind_c2 is not None else None
-            c2_lista = perfil_c2 is not None and perfil_c2.inicios is not None and perfil_c2.lista(t)
-            if encaj is not None:
-                c2_lista = c2_lista and encaj.libera_c2
-            orden = mando_delta(t, rastreo, ventosa.vacio, c2_lista)
-            tcp, v_tcp, giro_tcp, v_giro, pedir_vacio = orden.tcp, orden.v_tcp, orden.giro, orden.v_giro, orden.vacio
-            if orden.kit_completo:
+            c2_arranca = plc_c2 is not None and plc_c2.scan(tm, planificador.kit_listo(tm))
+            orden = mando_delta(tm, rastreo, ventosa.vacio, c2_arranca)
+            tcp, giro_tcp, pedir_vacio = orden.tcp, orden.giro, orden.vacio
+            v_tcp, v_giro = orden.v_tcp * ritmo, orden.v_giro * ritmo
+            if c2_arranca:
                 bandeja = next(a for a, puesto in ind_c2["vivos"] if puesto == ind_c2["puesto_delta"])
                 kits.append(_medir_kit(t, d, bandeja, [a for a in activas if a.estado == "suelta"],
                                        _lugares_kit(u, ind_c2["sop"]), ind_c2["sop"]))
-                if not perfil_c2.arrancar(t):
-                    raise RuntimeError(f"t = {t:.3f} s: aviso de kit completo con C2 sin terminar de indexar")
                 if encaj is not None:
                     encaj.kit_completo()
             # con el delta quieto valen las piezas del paso anterior
@@ -693,7 +720,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 cont["rechazo" if a.destino == "rechazo" else "perdidas"] += 1
             # la tolva de rechazo se vacía entera cuando junta `vaciar_tolva_con` cajas
             # quietas; las perdidas se retiran solas después de `retiro_rechazo`
-            fin = (a.estado == "alzada" and t - a.desde >= T_ALZADA) or \
+            fin = (a.estado == "alzada" and tm - a.desde >= T_ALZADA) or \
                   (a.estado == "caida" and a.destino == "perdida" and t - a.desde >= u.retiro_rechazo) or \
                   (a.estado == "caida" and a.destino == "rechazo" and vaciar)
             if fin:
@@ -716,9 +743,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         antes = camara.flanco_previo
         camara.flanco_previo = g_cam >= 0
         fmt_cam = formato_de_geom.get(g_cam) if (g_cam >= 0 and not antes) else None
-        rastreo.scan(encoders, t)
+        rastreo.scan(encoders, tm)
         if disp.camara3 is not None and k % cada_camara3 == 0:
-            rastreo.medir_cola(t, vistas_camara3(), DISTANCIA_RECAPTURA, disp.camara3)
+            rastreo.medir_cola(tm, vistas_camara3(), DISTANCIA_RECAPTURA, disp.camara3)
         if fmt_cam is not None:
             # la cámara informa la pose de la caja que cortó el haz, con ruido
             b_cam = m.geom_bodyid[g_cam]
@@ -730,27 +757,29 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 rastreo.recaptura(formato_de_geom[g2], *pose_medida(m.geom_bodyid[g2]), DISTANCIA_RECAPTURA)
             camara2.flanco_previo = g2 >= 0
         if acum is not None:
-            acum.scan(t, haces["s3"].estado, [haces[n].estado for n in acu.sensores])
+            acum.scan(tm, haces["s3"].estado, [haces[n].estado for n in acu.sensores])
         if ret is not None:
-            ev_r = ret.scan(t)
+            ev_r = ret.scan(tm)
             if ev_r is not None:
                 tipo_r, caja_r = ev_r
-                disparos_ret[tipo_r] = t
+                disparos_ret[tipo_r] = tm
                 if tipo_r == "reingreso":
                     # la caja cae en C1 contra la cara de la paleta al final de su carrera
                     p_r = tr_ret.desde + tr_ret.direccion * caja_r.s
                     p_r = p_r + e_r.hacia * (float(np.dot(cara_reingreso - p_r, e_r.hacia)) + caja_r.ancho / 2)
-                    rastreo.reingreso(t, caja_r.formato, caja_r.largo, p_r, 0.0, caja_r.caja_id)
+                    rastreo.reingreso(t, caja_r.formato, caja_r.largo, p_r, 0.0, caja_r.caja_id, caja_r.aceptada)
         for n_e, (q_e, v_e_, e_e) in paletas.items():
-            d.qpos[q_e], d.qvel[v_e_] = _perfil_empujador(t - disparos_ret[n_e], e_e)
+            x_e, v_e = _perfil_empujador(tm - disparos_ret[n_e], e_e)
+            d.qpos[q_e], d.qvel[v_e_] = x_e, v_e * ritmo
         n_ev = len(plc.eventos)
-        if plc.scan(t, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * t):
-            if t - disparo >= ciclo_emp:
-                disparo = t
-                disparos.append(t)
+        if plc.scan(tm, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * tm):
+            if tm - disparo >= ciclo_emp:
+                disparo = tm
+                disparos.append(tm)
             else:
                 cont["disparos_perdidos"] += 1     # el empujador todavía no volvió
         for ev in plc.eventos[n_ev:]:
+            ev["t"] = t
             if ev["tipo"] == "pesaje":
                 rastreo.decidir(ev["aceptada"])
                 sobre = [a for a in activas if a.estado == "linea"
@@ -764,13 +793,20 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     reponer[pista_e.formato] = reponer.get(pista_e.formato, 0) + 1
                 if acum is not None and ev["tipo"] == "empujador":
                     acum.empujada()
-        x_emp, v_e = _perfil_empujador(t - disparo, emp)
-        d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e
+        x_emp, v_e = _perfil_empujador(tm - disparo, emp)
+        d.qpos[q_emp], d.qvel[v_emp] = x_emp, v_e * ritmo
         if puerta is not None:
-            if puerta.scan(t, haces["sa"].estado, haces["s0"].estado,
+            if puerta.scan(tm, haces["sa"].estado, haces["s0"].estado,
                            permiso=acum.permiso() if acum is not None else True) and acum is not None:
                 acum.liberada()
-            d.qpos[q_cp], d.qvel[v_cp] = puerta.carrera(t, cp.carrera)
+            x_cp, vel_cp = puerta.carrera(tm, cp.carrera)
+            d.qpos[q_cp], d.qvel[v_cp] = x_cp, vel_cp * ritmo
+
+        # 3c. estados y señales, con todo el PLC ya resuelto
+        senales.scan(t)
+        detenida = u.paradas and reloj.detenida(t)
+        for e_ in tablero:
+            e_.scan(t, tm, detenida)
 
         # 4. muestreo
         if k % cada == 0:
@@ -783,16 +819,20 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if k == pasos:
             break
         # 5. física
+        if ritmo != ritmo_previo:
+            for n_c, v_c in v_continua.items():
+                por_nombre[n_c].velocidad = v_c * ritmo
+            ritmo_previo = ritmo
         for nombre_c, perfil in perfiles.items():
-            por_nombre[nombre_c].velocidad = perfil.velocidad(t + 0.5 * u.paso)
+            por_nombre[nombre_c].velocidad = perfil.velocidad(tm + 0.5 * dtm) * ritmo
         if acum is not None:
-            for nz, v in zip(acu.zonas, acum.avanzar(u.paso)):
-                por_nombre[nz].velocidad = v
+            for nz, v in zip(acu.zonas, acum.avanzar(dtm)):
+                por_nombre[nz].velocidad = v * ritmo
         if ret is not None:
-            por_nombre[disp.retorno.cinta].velocidad = ret.avanzar(u.paso)
+            por_nombre[disp.retorno.cinta].velocidad = ret.avanzar(dtm) * ritmo
         if encaj is not None:
-            por_nombre["elevador_baja"].velocidad, por_nombre["elevador_sube"].velocidad = \
-                encaj.circuito.plc.velocidades(t + 0.5 * u.paso)
+            v_baja, v_sube = encaj.circuito.plc.velocidades(tm + 0.5 * dtm)
+            por_nombre["elevador_baja"].velocidad, por_nombre["elevador_sube"].velocidad = v_baja * ritmo, v_sube * ritmo
         cintas.aplicar(d)
         for tr in linea_tramos:
             encoders[tr.nombre] += por_nombre[tr.nombre].velocidad * u.paso
@@ -815,7 +855,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         for p in soportes:
             if math.isnan(p.desaparece):         # pilas de planchas y palets
                 p.desaparece = u.duracion
-        cont.update({f"final_{k_}": v_ for k_, v_ in encaj.resultado().contadores.items()})
+        cont.update({f"final_{k_}": v_ for k_, v_ in encaj.resultado(reloj.real).contadores.items()})
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
@@ -846,7 +886,60 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
                           puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret,
                           np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4),
-                          encaj.resultado() if encaj is not None else None)
+                          encaj.resultado(reloj.real) if encaj is not None else None, tablero, senales, reloj)
+
+
+def _transito(tramos: list, u: UniversoLinea, desde, hasta) -> float:
+    """s que puede tardar como mucho una caja entre dos sensores de la línea, con 1 s de margen."""
+    total, dentro = 1.0, False
+    for tr in tramos:
+        a = tr.avance(desde.pos) if tr.nombre == desde.cinta else 0.0
+        b = tr.avance(hasta.pos) if tr.nombre == hasta.cinta else tr.largo
+        dentro = dentro or tr.nombre == desde.cinta
+        if dentro:
+            total += max(b - a, 0.0) / u.cintas[tr.nombre].velocidad
+        if tr.nombre == hasta.cinta:
+            break
+    return total
+
+
+def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, haces, camara, camara2, acu, ventosa, reloj,
+             empujando, en_ciclo, tm, t) -> tuple[list[est.Estacion], Registro]:
+    """Las estaciones y las señales que tiene este universo. `tm` y `t` dan los tiempos del scan."""
+    de_entrada = [camara, *(haces[n] for n in ("sa", "s0", "s1", "s2") if n in haces)]
+    miran = {"entrada": est.entrada(plc, de_entrada, haces.get("sa"), empujando, puerta, acum)}
+    lee = {n: (lambda h=h: h.estado) for n, h in haces.items() if n in ("sa", "s0", "s1", "s2", "s3")}
+    lee |= {"camara1": lambda: camara.flanco_previo, "empujador": lambda: empujando(tm())}
+    if u.paradas:
+        pasos = {"emergencia": ("frenando", "parada"), "rearme": ("rearmada",), "marcha": ("arrancando",)}
+        lee |= {n: (lambda p=p: reloj.paso(t()) in p) for n, p in pasos.items()}
+    if puerta is not None:
+        lee["compuerta_abrir"] = lambda: puerta.abierta
+    if camara2 is not None:
+        lee["camara2"] = lambda: camara2.flanco_previo
+    if acum is not None:
+        miran["c1"] = est.c1(acum, rastreo, ret)
+        for k, n in enumerate(acu.sensores):
+            lee[f"zona_{k + 1:02d}"] = lambda h=haces[n]: h.estado
+            lee[f"motor_{k + 1:02d}"] = lambda k=k: acum.e.marcha[k]
+        lee["permiso_c1"] = acum.permiso
+    if ret is not None:
+        lee |= {"motor_retorno": lambda: ret.marcha, "desvio": lambda: en_ciclo("desvio", tm()),
+                "reingreso": lambda: en_ciclo("reingreso", tm())}
+    if plan is not None:
+        miran["delta"] = est.delta(plan)
+        lee |= {"delta_vacio": lambda: plan.vacio, "delta_tomada": lambda: ventosa.vacio, "kit_completo": lambda: plc_c2.kit}
+    if encaj is None:
+        c2 = perfiles["c2"]
+        miran["c2"] = est.c2(plc_c2) if plc_c2 is not None else est.por_reloj(c2)
+        miran["c3"] = est.por_reloj(perfiles["c3"])
+    else:
+        miran |= encaj.estaciones(plc_c2)
+        lee |= encaj.senales()
+    for n in ("c2", "c3"):
+        p = perfiles[n]
+        lee |= {f"{n}_quieta": lambda p=p: not p.en_movimiento(tm()), f"{n}_indexar": lambda p=p: p.en_movimiento(tm())}
+    return [est.Estacion(n, miran[n]) for n in est.ESTACIONES if n in miran], Registro(lee)
 
 
 def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:

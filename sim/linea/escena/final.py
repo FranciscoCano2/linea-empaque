@@ -22,6 +22,7 @@ import mujoco
 import numpy as np
 
 from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
+from ..plc import estaciones as est
 from ..plc.encajonado import SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
 from . import abastecimiento as ab
 from . import disposicion as dm
@@ -171,13 +172,15 @@ class _Herramienta:
         self.pasos, self.angulos = array("q"), array("d")
         self.previa = None
 
-    def mover(self, k: int, t: float, d: mujoco.MjData) -> None:
-        pos, giro, vel, w = self.plc.rec.herramienta(t)
+    def mover(self, k: int, tm: float, ritmo: float, d: mujoco.MjData) -> None:
+        pos, giro, vel, w = self.plc.rec.herramienta(tm)
+        if ritmo != 1.0:
+            vel, w = tuple(v * ritmo for v in vel), w * ritmo
         d.qpos[self.q:self.q + 3] = pos
         d.qpos[self.q + 3:self.q + 7] = (math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2))
         d.qvel[self.v:self.v + 3] = vel
         d.qvel[self.v + 3:self.v + 6] = (0.0, 0.0, w)
-        punto = tuple(self.plc.rec.estado(t)[0])
+        punto = tuple(self.plc.rec.estado(tm)[0])
         if punto != self.previa:
             if self.pasos and self.pasos[-1] < k - 1:
                 self.pasos.append(k - 1)                     # hasta acá estuvo quieto
@@ -312,6 +315,7 @@ class FinalDeLinea:
         self.formadora = ab.FormadoraDeCajas(u, disp, m, mod, grupo, self._alta, nueva)
         self.transportador = ab.TransportadorDePalets(u, disp, m, nueva)
         self.cierres: list[tuple[float, int, int]] = []
+        self._llena = False
         self.palets: list[float] = []
         self.incompletas = 0
         self.inclinacion_max = 0.0
@@ -319,8 +323,43 @@ class FinalDeLinea:
     # --- permisos ---------------------------------------------------------------------------
 
     @property
-    def libera_c2(self) -> bool:
-        return not self.reg.c2[-1] and not self.scara.sobre_c2 and self.circuito.plc.lista
+    def condiciones_c2(self) -> list[tuple[str, object]]:
+        """Lo que tiene que cumplirse, además del kit completo, para que C2 avance."""
+        return [("queda un kit sin tomar al final", lambda: not self.reg.c2[-1]),
+                ("el SCARA está sobre C2", lambda: not self.scara.sobre_c2),
+                ("los elevadores no terminaron", lambda: self.circuito.plc.lista)]
+
+    def estaciones(self, plc_c2) -> dict[str, object]:
+        """Cómo se mira cada estación del final de la línea (ver `plc/estaciones.py`)."""
+        return {
+            "c2": est.c2(plc_c2, self.circuito.plc),
+            "scara": est.secuencia(self.scara, est.PASOS_SCARA),
+            "formadora": est.secuencia(self.formadora.plc, est.PASOS_FORMADORA),
+            "c3": est.c3(self.reg, self.perfil_c3, self.scara),
+            "cerradora": est.cerradora(self.reg),
+            "paletizador": est.secuencia(self.pale, est.PASOS_PALETIZADOR),
+            "palets": est.palets(self.transportador, self.pale),
+        }
+
+    def senales(self) -> dict[str, object]:
+        """Señal de la tabla de E/S -> cómo se lee."""
+        sc, pa, el, fo, reg, tr = self.scara, self.pale, self.circuito.plc, self.formadora, self.reg, self.transportador
+        return {
+            "tope_baja": lambda: el.tope_baja, "tope_sube": lambda: el.tope_sube,
+            "elevadores_arriba": lambda: not el.movimientos or el.movimientos[-1][1] == 1,
+            "elevadores_listos": lambda: el.lista,
+            "kit_en_descarga": lambda: sc.e.kit, "scara_vacio": lambda: sc.vacio,
+            "scara_tomada": lambda: sc.e.tomadas == sc.ventosas, "scara_sobre_c2": lambda: sc.sobre_c2,
+            "plancha_vacio": lambda: fo.plc.vacio, "plancha_tomada": lambda: fo.ventosa.vacio,
+            "carro_al_tunel": lambda: bool(fo.plc.carro) and fo.plc.carro[-1][1] == 1,
+            "caja_armada": lambda: reg.c3[0] == "abierta", "caja_llena": lambda: self._llena,
+            "cerradora_marcha": lambda: reg.cierre_desde is not None,
+            "caja_en_descarga": lambda: pa.e.caja, "paletizador_vacio": lambda: pa.vacio,
+            "paletizador_tomada": lambda: self.ventosa_p.vacio,
+            "palet_completo": lambda: pa.en_palet == len(pa.lugares),
+            "palets_avanzar": lambda: tr.en_marcha, "salida_libre": lambda: tr.salida_libre,
+            "quedan_palets": lambda: tr.quedan > 0,
+        }
 
     def kit_completo(self) -> None:
         self.reg.kit_completo()
@@ -348,27 +387,28 @@ class FinalDeLinea:
 
     # --- un paso ----------------------------------------------------------------------------
 
-    def mover(self, k: int, t: float, d: mujoco.MjData, activas: list, muestrear: bool) -> None:
-        """PLC de las estaciones y las poses de las herramientas y los mecanismos."""
-        c3_quieta = self.perfil_c3.lista(t) and not self.ind_c3["entra"] and self.ind_c3["k"] == len(self.perfil_c3.inicios)
+    def mover(self, k: int, t: float, tm: float, ritmo: float, d: mujoco.MjData, activas: list, muestrear: bool) -> None:
+        """PLC de las estaciones y las poses de las herramientas y los mecanismos. `tm` es el
+        tiempo de máquina y `ritmo`, lo que avanza por segundo real."""
+        c3_quieta = self.perfil_c3.lista(tm) and not self.ind_c3["entra"] and self.ind_c3["k"] == len(self.perfil_c3.inicios)
         sc, pa, reg = self.scara, self.pale, self.reg
         # con el kit ya soldado y el robot arriba, la bandeja quedó vacía
         arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c3
-        sc.e.kit = reg.c2[-1] and self.perfil_c2.lista(t) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
+        sc.e.kit = reg.c2[-1] and self.perfil_c2.lista(tm) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
         sc.e.caja = c3_quieta and reg.c3[reg.puesto_carga] == "abierta"
         sc.e.tomadas = sum(v.vacio for v in self.ventosas_s.values())
-        sc.scan(t)
+        sc.scan(tm)
         if arriba_antes and not sc.sobre_c2:
             reg.c2[-1] = False
         pa.e.caja = reg.c3[-1] == "cerrada" and c3_quieta
         pa.e.tomada = self.ventosa_p.vacio
         pa.e.salida_libre, pa.e.quedan_palets = self.transportador.salida_libre, self.transportador.quedan > 0
-        pa.scan(t)
+        pa.scan(tm)
         if sobre_antes and not pa.sobre_c3:
             reg.c3[-1] = ""
         if pa.avanzar:
             pa.avanzar = False
-            self.transportador.avanzar(t)
+            self.transportador.avanzar(t, tm)
         if pa.llego:
             # el palet lleno queda en la salida, a la vista. Nada más lo toca: sus cajas dejan de
             # simularse y quedan donde están
@@ -381,23 +421,24 @@ class FinalDeLinea:
                 self.dejados.append(a.pieza)
                 self.grupo.baja(d, a.cuerpo)
             self.en_palet = []
-        if reg.cerrar(t, c3_quieta):
+        if reg.cerrar(tm, c3_quieta):
             self._cerrar(t, d, activas)
-        if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(t):
+        self._llena = sc.llena               # antes de que C3 se la lleve: si nada la frena, dura un scan
+        if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(tm):
             c3_quieta = False                # arranca en este mismo paso
             reg.c3_indexa()
             sc.c3_indexo()
 
         for h in self.herr:
-            h.mover(k, t, d)
-        self.circuito.mover(t, d)
-        armada = self.formadora.mover(t, d, reg.c3[0] == "" and c3_quieta, muestrear)
+            h.mover(k, tm, ritmo, d)
+        self.circuito.mover(tm, ritmo, d)
+        armada = self.formadora.mover(t, tm, ritmo, d, reg.c3[0] == "" and c3_quieta, muestrear)
         if armada is not None:
             (x, y, _), giro = armada
             z = self.disp.z_cinta + self.envio.medidas[2] / 2 + 1e-4
             self.ind_c3["vivos"].append([self._alta("caja_envio", (x, y, z), giro, t), 0])
             reg.c3[0] = "abierta"
-        self.transportador.mover(t, d, muestrear)
+        self.transportador.mover(t, tm, ritmo, d, muestrear)
 
     def _cerrar(self, t: float, d: mujoco.MjData, activas: list) -> None:
         """La caja abierta y las que lleva pasan a ser un cuerpo rígido con la misma pose."""
@@ -465,9 +506,10 @@ class FinalDeLinea:
         if a.pieza.t[-1] != t:                               # el guion cambia de marco justo acá
             a.pieza.muestrear(t, d, a.cuerpo.body)
 
-    def resultado(self) -> ResultadoFinal:
+    def resultado(self, real) -> ResultadoFinal:
+        """`real`: del tiempo de máquina al real. Los movimientos de los mecanismos van en el de máquina."""
         piezas = [piezas_scara(self.disp.scara, self.puntas), piezas_paletizador(self.disp.paletizador)]
-        robots = [RobotGrabado(n, h.brazo, pz, *h.claves(), h.plc.estados, ev)
+        robots = [RobotGrabado(n, h.brazo, pz, *h.claves(), [(real(t), e) for t, e in h.plc.estados], ev)
                   for n, h, pz, ev in zip(("scara", "paletizador"), self.herr, piezas, self.eventos)]
         cont = {"kits": self.scara.kits, "tomas_fallidas": self.scara.tomas_fallidas, "cajas_cerradas": len(self.cierres),
                 "cajas_incompletas": self.incompletas, "paletizadas": self.pale.cajas,
@@ -479,5 +521,6 @@ class FinalDeLinea:
         ci, fo = self.circuito, self.formadora
         mec = [*(((n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, 1, ci.plc.movimientos)) for n in ("elevador_baja", "elevador_sube")),
                ("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, 0, fo.plc.carro)]
-        return ResultadoFinal(robots, mec, self.scara.dejadas, self.cierres, self.pale.dejadas,
+        dejadas, paletizadas = ([(real(t), n) for t, n in x.dejadas] for x in (self.scara, self.pale))
+        return ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas,
                               self.palets, cont)

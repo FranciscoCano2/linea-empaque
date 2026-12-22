@@ -74,7 +74,8 @@ class _Estado:
 
 class Acumulacion:
     def __init__(self, largo_zona: float, pos_sensores: tuple[float, ...], v_marcha: float, rampa: float,
-                 zona_reingreso: int | None = None):
+                 zona_reingreso: int | None = None, t_transito: float = math.inf):
+        """`t_transito`: lo que puede tardar como mucho una caja desde la compuerta hasta C1."""
         n = len(pos_sensores)
         # el reingreso pide vacías las zonas 0 a zona_reingreso + 1 (`libre_para_reingreso`)
         self.reserva = RESERVA if zona_reingreso is None else max(RESERVA, zona_reingreso + 3)
@@ -86,11 +87,14 @@ class Acumulacion:
         self._cambio = True                     # cambió algo que mira la lógica desde el último scan
         self.reingreso_pendiente = False        # lo pone el PLC del retorno
         self.en_camino = 0                      # liberadas por la compuerta que no entraron a C1
+        self.t_transito = t_transito
+        self._paso_algo = True                  # desde el último scan se liberó o se empujó una caja
+        self._t_paso = 0.0                      # último movimiento de la cuenta de cajas en camino
         # (t, zona, 1 si arranca o 0 si para) de cada orden a un motor: lo que graba el guion
         self.movimientos: list[tuple[float, int, int]] = []
         self.contadores = {"entradas": 0, "pases": 0, "tomas": 0, "flancos_ignorados": 0, "flancos_en_reingreso": 0,
                            "cuenta_negativa": 0, "salida_por_el_final": 0, "entrada_con_zona_ocupada": 0,
-                           "desvios": 0, "reingresos": 0}
+                           "desvios": 0, "reingresos": 0, "en_camino_corregido": 0}
 
     @property
     def n(self) -> int:
@@ -101,10 +105,12 @@ class Acumulacion:
     def liberada(self) -> None:
         """La compuerta liberó una caja (su frente cortó s0)."""
         self.en_camino += 1
+        self._paso_algo = True
 
     def empujada(self) -> None:
         """El empujador sacó una rechazada: ya no llega a C1."""
         self.en_camino -= 1
+        self._paso_algo = True
 
     def permiso(self) -> bool:
         e = self.e
@@ -115,6 +121,12 @@ class Acumulacion:
         return not any(e.cuenta[k] > 0 and not e.marcha[k] for k in range(ENTRADA))
 
     def scan(self, t: float, entrada: bool, sensores: list[bool]) -> None:
+        if self._paso_algo or entrada:
+            self._paso_algo, self._t_paso = False, t
+        elif self.en_camino != 0 and t - self._t_paso > self.t_transito:
+            # nada entró ni salió en más de lo que tarda el recorrido: un sensor contó de más o de menos
+            self.en_camino = 0
+            self.contadores["en_camino_corregido"] += 1
         if self.entrada_previa and not entrada:
             self.en_camino -= 1
             self.contadores["entradas"] += 1

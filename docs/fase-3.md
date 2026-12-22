@@ -92,18 +92,18 @@ Criterio del anteproyecto: C2 indexa solo con el kit completo y la HMI refleja c
 
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
-- [ ] Guardar la referencia de movimientos de los seis universos, para comparar (agente: haiku)
-- [ ] Clase común de estación y declaración de señales (agente: opus)
+- [x] Guardar la referencia de movimientos de los seis universos, para comparar (agente: haiku)
+- [x] Clase común de estación y declaración de señales (agente: opus)
 - [ ] Estados de las diez estaciones, con las claves idénticas a la referencia (agente: opus)
-- [ ] C2 por señales del PLC (agente: sonnet)
-- [ ] Pendientes de la auditoría de F2 que son del PLC (agente: opus)
+- [x] C2 por señales del PLC (agente: sonnet)
+- [x] Pendientes de la auditoría de F2 que son del PLC (agente: opus)
 - [ ] Tiempo de máquina, parada y reinicio; universo `linea-emergencia` (agente: opus)
 - [ ] Sección `plc` y catálogo de universos en el precálculo (agente: sonnet)
 - [ ] Lector de `plc` en el reproductor, con el mismo tiempo de máquina que Python (agente: sonnet)
 - [ ] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera
 - [ ] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
 - [ ] Versión para el celular en vertical (agente: sonnet)
-- [ ] `docs/tabla-es.md` generada desde el código (agente: haiku)
+- [x] `docs/tabla-es.md` generada desde el código (agente: haiku)
 - [ ] `scripts/criterio_f3.py` (agente: sonnet)
 
 ## Cierre de la fase (al final, todo junto)
@@ -119,9 +119,9 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 2. **Auditoría** por un subagente que no escribió el código (opus). Cubre también el PLC del final de la línea, que todavía no se auditó.
 3. **Criterio de cierre**, sobre `linea-suelto` y `linea-emergencia`:
    - Cada indexado de C2 tiene antes su aviso de kit completo, con las tres cajas en la bandeja.
-   - Ninguna estación se mueve sin estar en "trabajando", salvo durante el frenado y el arranque de una parada.
+   - Ninguna estación se mueve sin estar en "trabajando", salvo durante el frenado de una parada. No cuentan las cintas de marcha continua (balanza, salida, zonas de C1), que giran siempre: en la entrada y en C1 lo que cuenta es si avanzan cajas.
    - En 200 instantes repartidos, lo que muestra la HMI coincide con el estado, los contadores y los pesos del guion.
-   - **Parada:** a los 0,5 s no se mueve ninguna máquina y, 1 s después, ninguna caja (menos de 1 mm/s). No se cae ni se pierde ninguna caja, y después del reinicio salen kits completos y en su lugar (menos de 2 mm y 1°).
+   - **Parada:** a los 0,5 s no se mueve ninguna máquina (menos de 0,01 mm: con cajas colgando, la unión de la ventosa cede unos micrones) y, 1 s después, ninguna caja (menos de 1 mm/s). No se cae ni se pierde ninguna caja, y después del reinicio salen kits completos y en su lugar (menos de 2 mm y 1°).
    - En los seis universos actuales, las claves salen idénticas a la referencia y se siguen cumpliendo los criterios de F1 y F2.
    - Ninguna falla registrada en los universos sin fallas y ninguna caja mal clasificada.
    - El guion se repite byte a byte y pesa menos de 0,5 MB por minuto.

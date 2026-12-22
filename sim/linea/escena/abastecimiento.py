@@ -215,21 +215,21 @@ class CircuitoBandejas:
         entra, self.sube, self.baja = self.sube, None, sale
         return entra
 
-    def mover(self, t: float, d: mujoco.MjData) -> None:
+    def mover(self, tm: float, ritmo: float, d: mujoco.MjData) -> None:
         p = self.plc
         p.tope_baja = self.baja is not None and \
             d.xpos[self.baja.cuerpo.body][0] <= self.e.x_baja + SENSOR_TOPE
         p.tope_sube = self.sube is not None and \
             d.xpos[self.sube.cuerpo.body][0] >= self.e.x_sube - SENSOR_TOPE
         antes = p.estado
-        p.scan(t)
+        p.scan(tm)
         if p.estado != antes and p.estado == "cambiando_en_la_vuelta":
             self.sube = self.vuelta.pop(0)
             self.vuelta.append(self.baja)
             self.baja = None
-        z, v = perfil_tramos(t, p.movimientos, self.bajada, p.t_mov, 1)
+        z, v = perfil_tramos(tm, p.movimientos, self.bajada, p.t_mov, 1)
         for j in self.juntas:
-            j.poner(d, z - self.bajada, v)
+            j.poner(d, z - self.bajada, v * ritmo)
 
 
 class FormadoraDeCajas:
@@ -249,33 +249,33 @@ class FormadoraDeCajas:
         self.cargador = anotar_pieza(CARGADOR, 0.0)
         self.plancha = None                          # la que lleva el carro o espera en el túnel
         self._quieta = False
-        self._anotar(0.0)
+        self._anotar(0.0, 0.0)
 
-    def _anotar(self, t: float) -> None:
-        z, e = self.plc.altura(t), self.medidas[2]
+    def _anotar(self, t: float, tm: float) -> None:
+        z, e = self.plc.altura(tm), self.medidas[2]
         x, y = self.f.cargador
         for p, pos in ((self.cargador, (x, y, z)), *((p, (x, y, z + (k + 0.5) * e)) for k, p in enumerate(self.pila))):
             if not p.t or p.t[-1] != t:
                 p.anotar(t, pos)
 
-    def mover(self, t: float, d: mujoco.MjData, puesto_libre: bool, muestrear: bool):
+    def mover(self, t: float, tm: float, ritmo: float, d: mujoco.MjData, puesto_libre: bool, muestrear: bool):
         """Devuelve la pose (posición, giro) de la plancha en el paso en que queda armada la caja."""
         p = self.plc
         p.puesto_libre, p.tomada = puesto_libre, self.ventosa.vacio
         n_mov = len(p.pila)
-        p.scan(t)
+        p.scan(tm)
         if len(p.pila) != n_mov:
-            self._anotar(t)                          # hasta acá estuvo quieta
-        en_marcha = bool(p.pila) and t < p.pila[-1][0] + p.t_cargador + 1e-9
+            self._anotar(t, tm)                      # hasta acá estuvo quieta
+        en_marcha = bool(p.pila) and tm < p.pila[-1][0] + p.t_cargador + 1e-9
         if en_marcha and muestrear or self._quieta != (not en_marcha):
-            self._anotar(t)
+            self._anotar(t, tm)
         self._quieta = not en_marcha
         if p.tomar:
             p.tomar = False
-            z = p.altura(t) + (len(self.pila) - 0.5) * self.medidas[2]
+            z = p.altura(tm) + (len(self.pila) - 0.5) * self.medidas[2]
             self.plancha = self.alta(PLANCHA, (*self.f.cargador, z), 0.0, t, self.pila.pop())
-        y, v = perfil_tramos(t, p.carro, 1.0, p.t_carro, 0)
-        self.junta.poner(d, y * self.recorrido, v * self.recorrido)
+        y, v = perfil_tramos(tm, p.carro, 1.0, p.t_carro, 0)
+        self.junta.poner(d, y * self.recorrido, v * self.recorrido * ritmo)
         if p.formada:
             p.formada = False
             a, self.plancha = self.plancha, None
@@ -314,10 +314,14 @@ class TransportadorDePalets:
     def quedan(self) -> int:
         return len(self.piezas) - 1 - self.estacion
 
-    def avanzar(self, t: float) -> None:
+    @property
+    def en_marcha(self) -> bool:
+        return self.desde is not None
+
+    def avanzar(self, t: float, tm: float) -> None:
         if not self.salida_libre or self.quedan == 0 or self.desde is not None:
             raise RuntimeError(f"t = {t:.3f} s: el transportador de palets no puede avanzar")
-        self.desde, self.salida_libre = t, False
+        self.desde, self.salida_libre = tm, False
         self._anotar(t, [np.append(b, (0.0, 0.0)) for b in self.base])
 
     def _anotar(self, t: float, xs) -> None:
@@ -329,7 +333,7 @@ class TransportadorDePalets:
     def _tramo(self, t: float, t0: float, dur: float, carrera: float) -> tuple[float, float]:
         return perfil_tramos(t, [(t0, 1)], carrera, dur, 0)
 
-    def mover(self, t: float, d: mujoco.MjData, muestrear: bool) -> None:
+    def mover(self, t: float, tm: float, ritmo: float, d: mujoco.MjData, muestrear: bool) -> None:
         if self.desde is None:                       # frenados: las cajas no los corren
             d.qpos[self._q], d.qvel[self._v] = np.concatenate(self.base), 0.0
             return
@@ -338,15 +342,15 @@ class TransportadorDePalets:
         for k, b in enumerate(self.base):
             x = vx = z = vz = 0.0
             if k in (e, e + 1):                      # el lleno sale y el de abajo de la pila entra
-                x, vx = self._tramo(t, self.desde, tp.t_paso, tp.paso)
+                x, vx = self._tramo(tm, self.desde, tp.t_paso, tp.paso)
             elif k > e + 1:                          # la pila baja un lugar cuando el de abajo ya salió
-                z, vz = self._tramo(t, self.desde + tp.t_paso, tp.t_baja, self.disp.alto_palet)
+                z, vz = self._tramo(tm, self.desde + tp.t_paso, tp.t_baja, self.disp.alto_palet)
             xs.append(np.array([b[0] + x, b[1] - z, vx, -vz]))
-        if muestrear or t >= fin:
+        if muestrear or tm >= fin:
             self._anotar(t, xs)
         todo = np.array(xs)
-        d.qpos[self._q], d.qvel[self._v] = todo[:, :2].ravel(), todo[:, 2:].ravel()
-        if t >= fin:
+        d.qpos[self._q], d.qvel[self._v] = todo[:, :2].ravel(), todo[:, 2:].ravel() * ritmo
+        if tm >= fin:
             self.base, self.desde, self.estacion = [x[:2].copy() for x in xs], None, e + 1
 
 

@@ -1,0 +1,132 @@
+# Tabla de E/S
+
+Generada desde `sim/linea/plc/senales.py` con `scripts/tabla_es.py`. No editar a mano.
+
+Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica, **CNT** encoder, **M** marca interna. El guion graba los flancos de las digitales y las marcas.
+
+## General
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `emergencia` | DI | Pulsador de emergencia apretado |
+| `rearme` | DI | Pulsador de rearme |
+| `marcha` | DI | Pulsador de marcha |
+
+## Entrada
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `sa` | DI | Haz antes de la compuerta: hay una caja contra la paleta o por llegar |
+| `compuerta_abrir` | DO | Compuerta arriba |
+| `s0` | DI | Haz después de la compuerta: pasa una caja liberada |
+| `camara1` | DI | Haz de la cámara 1: en el flanco informa formato y pose |
+| `s1` | DI | Haz a la entrada de la balanza |
+| `celda_carga` | AI | Celda de carga de la balanza |
+| `encoder_balanza` | CNT | Encoder de la balanza y la salida |
+| `s2` | DI | Haz antes del empujador: confirma una caja rechazada |
+| `empujador` | DO | Empujador de rechazo afuera |
+
+## C1 y retorno
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `s3` | DI | Haz al final de la salida: una caja entra a C1 |
+| `camara2` | DI | Haz de la cámara 2: en el flanco vuelve a medir la pose |
+| `zona_01` | DI | Haz al final de la zona 1 de C1 |
+| `zona_02` | DI | Haz al final de la zona 2 de C1 |
+| `zona_03` | DI | Haz al final de la zona 3 de C1 |
+| `zona_04` | DI | Haz al final de la zona 4 de C1 |
+| `zona_05` | DI | Haz al final de la zona 5 de C1 |
+| `zona_06` | DI | Haz al final de la zona 6 de C1 |
+| `zona_07` | DI | Haz al final de la zona 7 de C1 |
+| `zona_08` | DI | Haz al final de la zona 8 de C1 |
+| `zona_09` | DI | Haz al final de la zona 9 de C1 |
+| `zona_10` | DI | Haz al final de la zona 10 de C1 |
+| `zona_11` | DI | Haz al final de la zona 11 de C1 |
+| `zona_12` | DI | Haz al final de la zona 12 de C1 |
+| `motor_01` | DO | Motor de la zona 1 de C1 |
+| `motor_02` | DO | Motor de la zona 2 de C1 |
+| `motor_03` | DO | Motor de la zona 3 de C1 |
+| `motor_04` | DO | Motor de la zona 4 de C1 |
+| `motor_05` | DO | Motor de la zona 5 de C1 |
+| `motor_06` | DO | Motor de la zona 6 de C1 |
+| `motor_07` | DO | Motor de la zona 7 de C1 |
+| `motor_08` | DO | Motor de la zona 8 de C1 |
+| `motor_09` | DO | Motor de la zona 9 de C1 |
+| `motor_10` | DO | Motor de la zona 10 de C1 |
+| `motor_11` | DO | Motor de la zona 11 de C1 |
+| `motor_12` | DO | Motor de la zona 12 de C1 |
+| `encoders_c1` | CNT | Encoder de cada zona de C1 |
+| `motor_retorno` | DO | Motor de la cinta de retorno |
+| `desvio` | DO | Empujador que pasa una caja de C1 al retorno |
+| `reingreso` | DO | Empujador que devuelve una caja del retorno a C1 |
+| `permiso_c1` | M | C1 tiene lugar para otra caja: la compuerta puede liberar |
+
+## Delta
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `camara3` | DI | Cámara 3: imagen de las cajas quietas en la zona del delta, 20 por segundo |
+| `delta_vacio` | DO | Vacío de la ventosa del delta |
+| `delta_tomada` | DI | Vacuostato del delta: hay una caja pegada |
+| `kit_completo` | M | La bandeja tiene sus tres cajas y el delta está arriba |
+
+## C2 y elevadores
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `c2_quieta` | DI | Fin de carrera del indexado de C2 |
+| `c2_indexar` | DO | C2 avanza un puesto |
+| `tope_baja` | DI | Bandeja contra el tope del elevador que baja |
+| `tope_sube` | DI | Bandeja contra el tope del elevador que sube |
+| `elevadores_arriba` | DO | Elevadores arriba |
+| `elevadores_listos` | M | Los dos elevadores están arriba y con su bandeja en posición |
+
+## SCARA
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `kit_en_descarga` | M | Hay un kit en la última bandeja y C2 está quieta |
+| `scara_vacio` | DO | Vacío de las tres ventosas del SCARA |
+| `scara_tomada` | DI | Vacuostatos del SCARA: las tres ventosas tienen su caja |
+| `scara_sobre_c2` | M | El SCARA está abajo, sobre la última bandeja |
+
+## Formadora
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `plancha_vacio` | DO | Vacío del carro de la formadora |
+| `plancha_tomada` | DI | Vacuostato del carro: tiene una plancha |
+| `carro_al_tunel` | DO | Carro de la formadora hacia el túnel |
+| `caja_armada` | M | Hay una caja de envío armada en el primer puesto de C3 |
+
+## C3
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `c3_quieta` | DI | Fin de carrera del indexado de C3 |
+| `caja_llena` | M | La caja del puesto de carga tiene todos sus kits |
+| `c3_indexar` | DO | C3 avanza un puesto |
+
+## Cerradora
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `cerradora_marcha` | DO | Ciclo de cierre en curso |
+
+## Paletizador
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `caja_en_descarga` | M | Hay una caja cerrada en el último puesto y C3 está quieta |
+| `paletizador_vacio` | DO | Vacío de la herramienta del paletizador |
+| `paletizador_tomada` | DI | Vacuostato del paletizador: tiene una caja |
+| `palet_completo` | M | El palet tiene todas sus cajas |
+
+## Cambio de palet
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `palets_avanzar` | DO | El transportador lleva el palet lleno a la salida y trae uno vacío |
+| `salida_libre` | DI | No hay un palet lleno en la salida |
+| `quedan_palets` | DI | Hay palets vacíos en la pila |

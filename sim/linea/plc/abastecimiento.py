@@ -26,6 +26,8 @@ class Secuencia:
         self.t = 0.0
         self.estado = ""
         self.estados: list[tuple[float, str]] = []
+        self.motivo_falla = ""                           # con la estación en falla, por qué
+        self.rearme = False                              # señal: alguien la revisó y puede seguir
         self._ciclo = None
 
     def _pasar(self, estado: str) -> None:
@@ -37,6 +39,16 @@ class Secuencia:
         fin = self.t + dt
         while self.t < fin:
             yield
+
+    def _fallar(self, motivo: str):
+        """Queda detenida donde está hasta que la rearman."""
+        antes, self.rearme = self.estado, False
+        self._pasar("falla")
+        self.motivo_falla = motivo
+        while not self.rearme:
+            yield
+        self.rearme, self.motivo_falla = False, ""
+        self._pasar(antes)
 
     def ciclo(self):
         raise NotImplementedError
@@ -81,7 +93,9 @@ class Elevadores(Secuencia):
         self._modo = f"arrimo_{cual}"
         while not getattr(self, f"tope_{cual}"):
             if self.t > fin:
-                raise RuntimeError(f"t = {self.t:.3f} s: la bandeja no llegó al tope del elevador ({cual})")
+                self._modo = ""
+                yield from self._fallar(f"la bandeja no llegó al tope del elevador que {cual}")
+                self._modo, fin = f"arrimo_{cual}", self.t + T_ARRIMO_MAX
             yield
         self._modo = ""
 
@@ -158,8 +172,9 @@ class Formadora(Secuencia):
             yield from self._mover_pila(self.z_pila(self.planchas))
             self.tomar = self.vacio = True
             yield from self._esperar(T_VACIO)
-            if not self.tomada:
+            while not self.tomada:
                 self.tomas_fallidas += 1
+                yield from self._fallar("el carro no tomó la plancha")
             self.planchas -= 1
             yield from self._mover_pila(self.z_pila(self.planchas) - self.despegue)
             self._pasar("llevando")

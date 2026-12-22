@@ -192,8 +192,8 @@ def clasificacion(u, r) -> dict:
     malas = []
     for p in r.piezas:
         e = pes.get(p.caja.id)
-        if e is None:
-            continue
+        if e is None or e.get("interrumpida"):
+            continue                                # la que se pesaba en una parada se rechaza siempre
         res["pesadas"] += 1
         f = u.formatos[p.caja.formato]
         margen = abs(p.caja.peso - f.peso) - u.tolerancia_sigma * f.sigma

@@ -374,9 +374,9 @@ class PlantaDeJuguete:
             self.enc[z.nombre] += v * self.DT
         self.rastreo.scan(self.enc, t)
         self.rastreo.medir_cola(t, [(pi.formato, c1.desde + c1.direccion * s, 0.0) for pi, s in self.cajas], 0.035)
-        orden = self.plan(t, self.rastreo, self.vacio, True)
-        self.vacio = orden.vacio
-        if orden.kit_completo:
+        listo = self.plan.kit_listo(t)
+        self.vacio = self.plan(t, self.rastreo, self.vacio, listo).vacio
+        if listo:
             self.kits.append(t)
         self.cajas = [x for x in self.cajas if x[0] in self.rastreo.pistas]
         self.k += 1

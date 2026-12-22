@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -319,7 +320,12 @@ def armar_linea(r) -> Guion:
     - con el final de la línea, `robots` (SCARA y paletizador: medidas, piezas, estados y claves; las cajas que llevan
       usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets);
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
-      métricas de la corrida.
+      métricas de la corrida;
+    - `plc`: por estación, sus cambios de estado (t, estado, motivo); por señal de la tabla de
+      E/S, sus flancos; las paradas de emergencia y los pesajes que interrumpieron.
+
+    Con una parada, los perfiles (cintas, mecanismos) van en tiempo de máquina y todo lo demás en
+    tiempo real: ver `plc/emergencia.py`.
     """
     from ..escena.indexada import PerfilIndexado
     from ..escena.linea import ResultadoLinea
@@ -526,6 +532,8 @@ def armar_linea(r) -> Guion:
         }
 
     res = {"t_s": u.paso, "pos_m": RES_POS, "eje": RES_EJE}
+    if r.senales is not None:
+        extra["plc"] = _plc_js(r)
     enc = {
         **extra,
         "version": VERSION_LINEA,
@@ -551,6 +559,23 @@ def armar_linea(r) -> Guion:
                  *(lambda d, *rs: (d, list(rs)))(*(_ejes_de(_enteros_ejes(c, res), res) for c in (claves_delta, *claves_robots))))
 
 
+def _plc_js(r) -> dict:
+    from ..plc.senales import POR_NOMBRE
+    senales = []
+    for n, flancos in r.senales.flancos.items():
+        s = POR_NOMBRE[n]
+        senales.append({"nombre": n, "clase": s.clase, "estacion": s.estacion, "descripcion": s.descripcion,
+                        "flancos": [_r(t) for t in flancos]})
+    return {
+        "estaciones": [{"nombre": e.nombre, "titulo": e.titulo, "cambios": [[_r(t), est, m] for t, est, m in e.cambios]}
+                       for e in r.estaciones],
+        "senales": senales,
+        "paradas": [[p.t, p.suelta, p.rearme, p.marcha] for p in r.reloj.paradas],
+        "rampa_s": r.reloj.rampa,
+        "pesajes_interrumpidos": [ev.get("id", -1) for ev in r.eventos if ev.get("interrumpida")],
+    }
+
+
 def _cintas(r: Resultado):
     from ..escena.cinta import Cintas
     return Cintas(r.modelo, r.universo.cintas).cintas
@@ -560,5 +585,8 @@ def escribir(r, ruta: str | Path) -> Path:
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     g = armar(r) if isinstance(r, Resultado) else armar_linea(r)
-    ruta.write_bytes(g.a_bytes())
+    # de una vez: otro precálculo puede estar leyendo la carpeta para armar el catálogo
+    nuevo = ruta.with_name(ruta.name + ".nuevo")
+    nuevo.write_bytes(g.a_bytes())
+    os.replace(nuevo, ruta)
     return ruta

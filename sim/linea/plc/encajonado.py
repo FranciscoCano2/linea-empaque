@@ -86,8 +86,9 @@ class Encajonador(_Robot):
             yield from self._mover(z=self.toma.z)
             self.vacio = True
             yield from self._esperar(T_VACIO)
-            if self.e.tomadas < self.ventosas:
+            while self.e.tomadas < self.ventosas:
                 self.tomas_fallidas += 1
+                yield from self._fallar("una ventosa no tomó su caja")
             yield from self._mover(z=self.z_alto)
             self.sobre_c2 = False
             if self.llena or not self.e.caja:
@@ -146,8 +147,9 @@ class Paletizado(_Robot):
             yield from self._mover(z=self.toma.z)
             self.vacio = True
             yield from self._esperar(T_VACIO)
-            if not self.e.tomada:
+            while not self.e.tomada:
                 self.tomas_fallidas += 1
+                yield from self._fallar("la ventosa no tomó la caja")
             yield from self._mover(z=self.z_alto)
             self.sobre_c3 = False
             self._pasar("paletizando")

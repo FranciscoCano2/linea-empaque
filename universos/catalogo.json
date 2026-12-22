@@ -1,0 +1,18 @@
+[
+  {
+    "nombre": "linea-suelto",
+    "titulo": "Línea completa"
+  },
+  {
+    "nombre": "linea-emergencia",
+    "titulo": "Parada de emergencia"
+  },
+  {
+    "nombre": "f2-suelto",
+    "titulo": "Hasta el delta"
+  },
+  {
+    "nombre": "f1-suelto",
+    "titulo": "Pesaje y rechazo"
+  }
+]
