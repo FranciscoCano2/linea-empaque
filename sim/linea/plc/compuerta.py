@@ -1,4 +1,4 @@
-"""Lógica de la compuerta al final de c1_entrada.
+"""Lógica de la compuerta, 30 mm después del final de c1_entrada.
 
 La compuerta deja pasar las cajas con un período mínimo entre una y la siguiente, medido
 frente a frente en el sensor s0 (después de la paleta). Así limita el caudal a lo que puede
@@ -11,9 +11,11 @@ tomar el robot de más adelante.
   más que estuviera debajo de la paleta cortaría alguno de los dos.
 - **Cierre en el hueco:** si la cola quedó pegada contra la paleta (después de retener un
   rato), sa nunca se libera. Pero la espaciadora corre más rápido que c1_entrada y abre un
-  hueco entre la caja liberada y la de atrás: cuando la liberada deja libre s0, la de atrás
-  está por lo menos ~17 mm antes de la cara (F1 pegada, el peor caso) y tarda más que
-  `t_mov` en llegar. Por eso, durante `VENTANA_HUECO` desde que s0 se libera, la compuerta
+  hueco entre la caja liberada y la de atrás. La cara está 30 mm (media F1) después del final
+  de c1_entrada para que la liberada salga enseguida a la velocidad de la espaciadora mientras
+  la de atrás sigue a la de la entrada: cuando la liberada deja libre s0, la de atrás está por
+  lo menos ~17 mm antes de la cara (medido) y en `t_mov` avanza 10 mm. Con la cara justo al
+  final de c1_entrada quedaba a ~1 mm y la paleta le bajaba encima. Por eso, durante `VENTANA_HUECO` desde que s0 se libera, la compuerta
   cierra aunque sa esté tapado.
 - **Cerrada y quieta:** abre `adelanto` segundos antes de que se cumpla el período. Es lo
   que tarda una caja retenida contra la cara en cortar s0 desde que la compuerta empieza a

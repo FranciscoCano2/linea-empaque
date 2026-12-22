@@ -2,7 +2,8 @@
 // igual que la reducción de sim/linea/guion/reduccion.py.
 
 import { deVentosaAMundo } from './delta';
-import { VENTOSA, type Guion, type Pieza } from './guion';
+import { deHerramientaAMundo } from './brazos';
+import { ROBOTS, VENTOSA, type Guion, type Pieza } from './guion';
 
 /** Índice de la última clave con t <= instante, entre `claves` claves desde `primera` (acotado). */
 export function claveAnterior(g: Guion, p: { primera: number; claves: number }, instante: number): number {
@@ -19,7 +20,7 @@ export function claveAnterior(g: Guion, p: { primera: number; claves: number }, 
 }
 
 /** Escribe la pose en el mundo en `pos` (x, y, z) y `quat` (x, y, z, w). Mientras la caja va
- * pegada al delta, sale de los ángulos de los brazos. */
+ * pegada a un robot, sale de los ángulos de sus brazos. */
 export function poseEn(g: Guion, p: Pieza, instante: number, pos: Float32Array | number[], quat: Float32Array | number[]): void {
   if (!p.tramos) return entreClaves(g, p, instante, pos, quat);
   // el último tramo que ya empezó
@@ -29,6 +30,7 @@ export function poseEn(g: Guion, p: Pieza, instante: number, pos: Float32Array |
   const [marco, , claves] = p.tramos[k];
   entreClaves(g, { primera, claves }, instante, pos, quat);
   if (marco === VENTOSA) deVentosaAMundo(g, instante, pos, quat);
+  else if (marco >= ROBOTS) deHerramientaAMundo(g, marco - ROBOTS, instante, pos, quat);
 }
 
 function entreClaves(g: Guion, p: { primera: number; claves: number }, instante: number, pos: Float32Array | number[], quat: Float32Array | number[]): void {

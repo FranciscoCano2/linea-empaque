@@ -1,11 +1,13 @@
-// Lectura del guion, versiones 1 (F0), 2 (F1) y 3 (desde F2). El formato está descripto en
-// sim/linea/guion/formato.py; v2 suma datos al encabezado y v3, el delta y sus claves.
+// Lectura del guion, versiones 1 (F0), 2 (F1), 3 (con el delta) y 4 (línea completa). El formato está descripto en
+// sim/linea/guion/formato.py; v2 suma datos al encabezado; v3, el
+// delta y sus claves, y v4, el SCARA y el paletizador.
 //
 //   bytes 0-7    "GUION\0" + versión (u16)
 //   bytes 8-11   largo L del encabezado JSON (u32)
 //   12 .. 12+L   encabezado JSON
 //   después      claves de 24 bytes: t (f32) · x, y, z (f32) · qw, qx, qy, qz (i16 / 32767)
 //   al final     v3: claves del delta de 20 bytes: paso (u32) · θ0, θ1, θ2, giro (f32)
+//                v4: y las de cada robot, iguales: paso (u32) · sus cuatro ejes (f32)
 //
 // Las claves se pasan a arreglos separados (t, posiciones, giros) para interpolar rápido.
 
@@ -41,7 +43,7 @@ export interface CintaGuion {
 }
 
 export interface Forma {
-  tipo: 'caja' | 'caja_abierta';
+  tipo: 'caja' | 'caja_abierta' | 'caja_cerrada';
   medias: [number, number, number];
   pared?: number; // caja_abierta: espesor de fondo y paredes
   color: [number, number, number, number];
@@ -107,12 +109,33 @@ export interface DeltaGuion {
   eventos: EventoDelta[];
 }
 
+/** SCARA o paletizador. `medidas`: las de cinematica/brazos.py. */
+export interface RobotGuion {
+  nombre: string;
+  tipo: 'scara' | 'paletizador';
+  medidas: { base: [number, number, number]; l1: number; l2: number; z_brazos?: number; muneca?: number };
+  paso_s: number;
+  claves: number;
+  piezas: Record<string, GeomDelta[]>;
+  estados: [number, string][]; // [t, estado al que pasa el PLC]
+}
+
+/** Hitos del final de la línea. */
+export interface FinalGuion {
+  kits_por_caja: number;
+  encajonados_s: number[];
+  cierres_s: number[];
+  paletizadas: [number, number][]; // [t, cuántas van en el palet]
+  palets_s: number[];
+}
+
 export const MUNDO = 0;
 export const VENTOSA = 1;
+export const ROBOTS = 2; // marco del primer robot de `robots`; los demás siguen
 
 export interface PiezaGuion {
-  // v3, solo las que tomó el delta: [marco, comienzo en s, claves]; con marco VENTOSA la pose
-  // es relativa a la plataforma del delta
+  // solo las que tomó un robot: [marco, comienzo en s, claves]; con marco VENTOSA la pose es
+  // relativa a la plataforma del delta, y desde ROBOTS, a la herramienta de ese robot
   tramos?: [number, number, number][];
   id: number;
   forma: string;
@@ -142,10 +165,19 @@ export interface Encabezado {
   // desde v3, si la línea tiene el delta
   delta?: DeltaGuion;
   kits?: [number, number, number[]][]; // [t, bandeja, cajas]
+  // desde v4
+  robots?: RobotGuion[];
+  final?: FinalGuion;
 }
 
 export interface Pieza extends PiezaGuion {
   primera: number; // índice de su primera clave
+}
+
+/** Claves de un robot: s, y 4 ejes por clave. */
+export interface Ejes {
+  t: Float64Array;
+  q: Float32Array;
 }
 
 export interface Guion {
@@ -155,13 +187,14 @@ export interface Guion {
   pos: Float32Array; // 3 por clave
   quat: Float32Array; // 4 por clave, en orden x, y, z, w (el de three.js)
   bytes: number;
-  delta?: { t: Float64Array; q: Float32Array }; // s, y 4 por clave: tres brazos y giro
+  delta?: Ejes; // tres brazos y giro
+  robots: Ejes[]; // en el orden de encabezado.robots
   vidaMaxima: number; // s, la vida más larga de una pieza: acota la búsqueda de activas
 }
 
 const FIRMA = 'GUION\0';
 export const VERSION = 1;
-export const VERSION_LINEA = 3;
+export const VERSION_LINEA = 4;
 const CLAVE = 24;
 const CLAVE_DELTA = 20;
 
@@ -176,7 +209,8 @@ export function leerGuion(buf: ArrayBuffer): Guion {
 
   const inicio = 12 + largo;
   const nd = encabezado.delta?.claves ?? 0;
-  const n = (buf.byteLength - inicio - nd * CLAVE_DELTA) / CLAVE;
+  const nr = (encabezado.robots ?? []).reduce((s, r) => s + r.claves, 0);
+  const n = (buf.byteLength - inicio - (nd + nr) * CLAVE_DELTA) / CLAVE;
   if (!Number.isInteger(n)) throw new Error('el bloque de claves está cortado');
   const total = encabezado.piezas.reduce((s, p) => s + p.claves, 0);
   if (total !== n) throw new Error(`el encabezado dice ${total} claves y hay ${n}`);
@@ -200,24 +234,27 @@ export function leerGuion(buf: ArrayBuffer): Guion {
     quat[4 * k + 3] = w / norma;
   }
 
-  let delta: Guion['delta'];
-  if (nd > 0) {
-    delta = { t: new Float64Array(nd), q: new Float32Array(4 * nd) };
-    for (let k = 0, o = inicio + n * CLAVE; k < nd; k++, o += CLAVE_DELTA) {
-      delta.t[k] = dv.getUint32(o, true) * encabezado.delta!.paso_s;
-      for (let c = 0; c < 4; c++) delta.q[4 * k + c] = dv.getFloat32(o + 4 + 4 * c, true);
+  let o = inicio + n * CLAVE;
+  const leerEjes = (claves: number, paso: number): Ejes => {
+    const e: Ejes = { t: new Float64Array(claves), q: new Float32Array(4 * claves) };
+    for (let k = 0; k < claves; k++, o += CLAVE_DELTA) {
+      e.t[k] = dv.getUint32(o, true) * paso;
+      for (let c = 0; c < 4; c++) e.q[4 * k + c] = dv.getFloat32(o + 4 + 4 * c, true);
     }
-  }
+    return e;
+  };
+  const delta = nd > 0 ? leerEjes(nd, encabezado.delta!.paso_s) : undefined;
+  const robots = (encabezado.robots ?? []).map((r) => leerEjes(r.claves, r.paso_s));
 
   let primera = 0;
   const piezas: Pieza[] = encabezado.piezas.map((p) => {
     if (p.tramos && p.tramos.reduce((s, x) => s + x[2], 0) !== p.claves) throw new Error(`pieza ${p.id}: los tramos no cierran`);
-    if (p.tramos && !delta) throw new Error(`pieza ${p.id}: va pegada al delta y el guion no lo trae`);
+    if (p.tramos?.some(([m]) => (m === VENTOSA && !delta) || m >= ROBOTS + robots.length)) throw new Error(`pieza ${p.id}: va pegada a un robot que el guion no trae`);
     const pieza = { ...p, primera };
     primera += p.claves;
     return pieza;
   });
   piezas.sort((a, b) => a.aparece_s - b.aparece_s || a.id - b.id);
   const vidaMaxima = piezas.reduce((m, p) => Math.max(m, p.desaparece_s - p.aparece_s), 0);
-  return { encabezado, piezas, t, pos, quat, delta, bytes: buf.byteLength, vidaMaxima };
+  return { encabezado, piezas, t, pos, quat, delta, robots, bytes: buf.byteLength, vidaMaxima };
 }

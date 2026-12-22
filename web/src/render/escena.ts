@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
 import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
 import type { CintaGuion, Forma, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
@@ -30,6 +31,8 @@ export class Escena {
   private readonly cintas: CintaDibujada[] = [];
   private readonly mecanismos: MecanismoDibujado[] = [];
   private readonly delta: THREE.Group[] = []; // en el orden de PIEZAS_DELTA
+  private readonly robots: THREE.Group[][] = []; // por robot, en el orden de PIEZAS_ROBOT
+  private readonly posesRobot = new Float64Array(7 * 8);
   private readonly angulos = new Float64Array(4);
   private readonly posesDelta = new Float64Array(7 * PIEZAS_DELTA.length);
   private readonly pos = new Float32Array(3);
@@ -59,11 +62,16 @@ export class Escena {
     this.camara.position.set(centro.x - 0.25 * tam, centro.y - 1.15 * tam, 0.8 + 0.95 * tam);
     this.controles = new OrbitControls(this.camara, this.renderer.domElement);
     this.controles.target.set(centro.x, centro.y, 0.7);
+    if (guion.encabezado.robots?.length) {
+      // línea completa: desde el lado del palet se ven las tres cintas y los tres robots
+      this.camara.position.set(centro.x - 0.72 * tam, centro.y + 1.3 * tam, 0.6 + 0.95 * tam);
+      this.controles.target.set(centro.x + 0.17 * tam, centro.y + 0.12 * tam, 0.55);
+    }
     this.controles.update();
 
     this.escena.add(new THREE.HemisphereLight(0xdfe6ee, 0x2a2d31, 1.6));
     const sol = new THREE.DirectionalLight(0xffffff, 2.0);
-    sol.position.set(centro.x + 0.4, centro.y - 1.4, 3.5);
+    sol.position.set(centro.x + 0.4, centro.y + (guion.encabezado.robots?.length ? 1.4 : -1.4), 3.5);
     sol.target.position.set(centro.x, centro.y, 0.6);
     sol.castShadow = true;
     sol.shadow.mapSize.set(2048, 2048);
@@ -73,6 +81,7 @@ export class Escena {
 
     this.armarFijos();
     this.armarDelta();
+    this.armarRobots();
     this.armarPiezas();
     this.redimensionar();
     window.addEventListener('resize', () => this.redimensionar());
@@ -132,9 +141,18 @@ export class Escena {
   /** Brazos, barras y plataforma: un grupo por pieza, que `dibujar` ubica con la FK. */
   private armarDelta(): void {
     const d = this.guion.encabezado.delta;
-    if (!d) return;
+    if (d) this.delta.push(...this.armarMoviles('delta', d.piezas, PIEZAS_DELTA));
+  }
+
+  private armarRobots(): void {
+    for (const r of this.guion.encabezado.robots ?? []) {
+      this.robots.push(this.armarMoviles(r.nombre, r.piezas, PIEZAS_ROBOT[r.tipo]));
+    }
+  }
+
+  private armarMoviles(robot: string, piezas: Record<string, GeomDelta[]>, orden: readonly string[]): THREE.Group[] {
     const mallas = new Map<string, () => THREE.Mesh[]>();
-    for (const [pieza, geoms] of Object.entries(d.piezas)) {
+    for (const [pieza, geoms] of Object.entries(piezas)) {
       // las piezas repetidas comparten geometría y material
       const partes = geoms.map((g) => ({
         g,
@@ -152,20 +170,21 @@ export class Escena {
         }),
       );
     }
-    for (const pieza of PIEZAS_DELTA) {
+    return orden.map((pieza) => {
       const grupo = new THREE.Group();
-      grupo.name = `delta_${pieza}`;
+      grupo.name = `${robot}_${pieza}`;
       grupo.add(...mallas.get(pieza)!());
       this.escena.add(grupo);
-      this.delta.push(grupo);
-    }
+      return grupo;
+    });
   }
 
   private armarPiezas(): void {
     const { formas, max_en_escena } = this.guion.encabezado;
     for (const [nombre, f] of Object.entries(formas)) {
       const geo = geometriaForma(f);
-      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6 });
+      // la cinta de la caja cerrada va en el color de los vértices
+      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6, vertexColors: f.tipo === 'caja_cerrada' });
       const im = new THREE.InstancedMesh(geo, mat, max_en_escena + 4);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.castShadow = true;
@@ -208,6 +227,14 @@ export class Escena {
         grupo.quaternion.fromArray(this.posesDelta, 7 * k + 3);
       });
     }
+    this.robots.forEach((grupos, k) => {
+      ejesEn(this.guion, k, t, this.angulos);
+      posesRobot(this.guion.encabezado.robots![k], this.angulos, this.posesRobot);
+      grupos.forEach((grupo, i) => {
+        grupo.position.fromArray(this.posesRobot, 7 * i);
+        grupo.quaternion.fromArray(this.posesRobot, 7 * i + 3);
+      });
+    });
     this.visibles = visibles;
     this.renderer.render(this.escena, this.camara);
   }
@@ -232,6 +259,11 @@ function geometriaRedonda(g: GeomFijo | GeomDelta): THREE.BufferGeometry {
 /** Caja maciza, o abierta arriba (fondo y cuatro paredes) como las cajas de envío. */
 function geometriaForma(f: Forma): THREE.BufferGeometry {
   const [lx, ly, lz] = f.medias;
+  if (f.tipo === 'caja_cerrada') {
+    // la cinta de embalar, a lo largo de la tapa y doblada sobre los extremos
+    const cinta = new THREE.BoxGeometry(2 * lx + 0.001, 0.048, 0.03).translate(0, 0, lz - 0.0145);
+    return mergeGeometries([tenir(new THREE.BoxGeometry(2 * lx, 2 * ly, 2 * lz), 1), tenir(cinta, 0.72)])!;
+  }
   if (f.tipo !== 'caja_abierta') return new THREE.BoxGeometry(2 * lx, 2 * ly, 2 * lz);
   const e = (f.pared ?? 0.004) / 2;
   const partes: [number, number, number, number, number, number][] = [
@@ -243,6 +275,12 @@ function geometriaForma(f: Forma): THREE.BufferGeometry {
   ];
   const geos = partes.map(([x, y, z, hx, hy, hz]) => new THREE.BoxGeometry(2 * hx, 2 * hy, 2 * hz).translate(x, y, z));
   return mergeGeometries(geos)!;
+}
+
+/** Color de vértices parejo, que multiplica al del material. */
+function tenir(geo: THREE.BufferGeometry, k: number): THREE.BufferGeometry {
+  const n = geo.getAttribute('position').count;
+  return geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(3 * n).fill(k), 3));
 }
 
 function texturaCinta(): THREE.Texture {

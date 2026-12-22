@@ -75,14 +75,18 @@ def reducir(t: np.ndarray, pos: np.ndarray, quat: np.ndarray, tol_pos: float, to
 
 
 def reducir_articular(t: np.ndarray, q: np.ndarray, fk: Callable[[np.ndarray], np.ndarray], tol_pos: float,
-                      tol_giro: float) -> np.ndarray:
+                      tol_giro: float, giro: Callable[[np.ndarray], np.ndarray] | None = None) -> np.ndarray:
     """Como `reducir`, para un robot: `q` son los ángulos de los brazos y, al final, el giro. El
     reproductor interpola lineal en los ángulos y aplica la FK, así que el error se mide donde
-    importa: en la posición que da `fk` y en el giro."""
+    importa: en la posición que da `fk` y en el giro. Con `giro`, las dos funciones reciben las filas enteras
+    de `q` y el giro es el que da esa función."""
+    if giro is None:
+        fk_brazos, giro = fk, lambda filas: filas[:, -1]
+        fk = lambda filas: fk_brazos(filas[:, :-1])
     n = len(t)
     if n <= 2:
         return np.arange(n)
-    pos = fk(q[:, :-1])
+    pos, psi = fk(q), giro(q)
     guardar = np.zeros(n, dtype=bool)
     guardar[0] = guardar[-1] = True
     # un robot quieto no deja muestras: los bordes de cada hueco son claves seguras
@@ -97,8 +101,8 @@ def reducir_articular(t: np.ndarray, q: np.ndarray, fk: Callable[[np.ndarray], n
         k = np.arange(i + 1, j)
         a = ((t[k] - t[i]) / (t[j] - t[i]))[:, None]
         qi = q[i] + a * (q[j] - q[i])
-        e = np.maximum(np.linalg.norm(fk(qi[:, :-1]) - pos[k], axis=1) / tol_pos,
-                       np.abs(qi[:, -1] - q[k, -1]) / tol_giro)
+        e = np.maximum(np.linalg.norm(fk(qi) - pos[k], axis=1) / tol_pos,
+                       np.abs(giro(qi) - psi[k]) / tol_giro)
         peor = int(np.argmax(e))
         if e[peor] > 1.0:
             m = int(k[peor])

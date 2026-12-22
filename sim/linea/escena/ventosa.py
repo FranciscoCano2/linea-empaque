@@ -27,13 +27,14 @@ HUNDIDA = 0.002      # m: más abajo la punta estaría metida en la caja (error 
 SOLREF_SOLDADURA = [0.002, 1.0]
 
 
-def nombre_soldadura(cuerpo: str) -> str:
-    return f"ventosa_{cuerpo}"
+def nombre_soldadura(cuerpo: str, prefijo: str = "ventosa") -> str:
+    return f"{prefijo}_{cuerpo}"
 
 
-def agregar_soldaduras(spec: mujoco.MjSpec, plataforma: str, cuerpos: list[str]) -> None:
+def agregar_soldaduras(spec: mujoco.MjSpec, plataforma: str, cuerpos: list[str],
+                       prefijo: str = "ventosa") -> None:
     for c in cuerpos:
-        spec.add_equality(name=nombre_soldadura(c), type=mujoco.mjtEq.mjEQ_WELD,
+        spec.add_equality(name=nombre_soldadura(c, prefijo), type=mujoco.mjtEq.mjEQ_WELD,
                           objtype=mujoco.mjtObj.mjOBJ_BODY, name1=plataforma, name2=c,
                           active=False, solref=SOLREF_SOLDADURA)
 
@@ -47,16 +48,19 @@ class Toma:
 
 
 class Ventosa:
-    def __init__(self, m: mujoco.MjModel, plataforma: int, largo: float, cuerpos: dict[int, np.ndarray]):
+    def __init__(self, m: mujoco.MjModel, plataforma: int, largo: float, cuerpos: dict[int, np.ndarray],
+                 prefijo: str = "ventosa", punta: np.ndarray | None = None):
         """`cuerpos`: cuerpo de caja -> medias (m) de la caja. La punta está `largo` debajo
-        del centro de la plataforma."""
+        del centro de la plataforma, o en `punta` (en el marco de la herramienta) si se da.
+        `prefijo`: el de las soldaduras de este robot."""
+        self.punta = punta
         self.m = m
         self.plataforma = plataforma
         self.largo = largo
         self.cuerpos = np.array(sorted(cuerpos), dtype=np.int64)
         self.medias = np.array([cuerpos[b] for b in self.cuerpos])
         self.eq = {b: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY,
-                                        nombre_soldadura(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b)))
+                                        nombre_soldadura(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b), prefijo))
                    for b in self.cuerpos.tolist()}
         if min(self.eq.values()) < 0:
             raise ValueError("falta la soldadura de la ventosa de algún cuerpo de caja")
@@ -68,6 +72,8 @@ class Ventosa:
         return self.pegada is not None
 
     def tcp(self, d: mujoco.MjData) -> np.ndarray:
+        if self.punta is not None:
+            return d.xpos[self.plataforma] + d.xmat[self.plataforma].reshape(3, 3) @ self.punta
         return d.xpos[self.plataforma] - d.xmat[self.plataforma].reshape(3, 3)[:, 2] * self.largo
 
     def bajo_la_punta(self, d: mujoco.MjData, habilitados=None) -> int:

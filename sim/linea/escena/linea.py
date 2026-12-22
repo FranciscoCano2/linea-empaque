@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from array import array
+import dataclasses
 from dataclasses import dataclass, field
 
 import mujoco
@@ -30,18 +31,22 @@ from ..plc.retorno import Retorno
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
-from .generador import Caja, secuencia_linea
+from .generador import Caja, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
 from .simulacion import CAIDA, V_MAX, Pieza
 from .universo import UniversoLinea
 from .ventosa import Ventosa, agregar_soldaduras
+from . import final as final_mod
 
 COLOR_FORMATO = {
     "F1": [0.85, 0.87, 0.90, 1.0],
     "F2": [0.62, 0.74, 0.92, 1.0],
     "F3": [0.93, 0.80, 0.55, 1.0],
 }
+BANDEJA = [0.30, 0.34, 0.40, 1.0]
+CARTON = final_mod.CARTON
+ID_INICIALES = 900_000    # ids de las cajas que ya están sobre C2 al arrancar
 MU_CAJA = 0.6
 ALZADA = 0.12            # m que sube la caja en el retiro desde arriba
 T_ALZADA = 0.25          # s que tarda
@@ -108,6 +113,8 @@ class ResultadoLinea:
     # giro. Entre dos pasos que no son seguidos estuvo quieto
     delta_pasos: np.ndarray | None = None
     delta_q: np.ndarray | None = None
+    # SCARA, cerradora, paletizador y palet (si el universo encajona)
+    final: final_mod.ResultadoFinal | None = None
 
 
 def armar_modelo(u: UniversoLinea) -> Modelo:
@@ -137,20 +144,26 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
             nombres[f].append(nombre)
             estaciones[f].append(pos)
         fila += (n + 9) // 10
-    for nombre_s, sop in u.soportes.items():
+    grupos_soporte = dict(u.soportes)
+    if u.encajonado is not None:
+        grupos_soporte[final_mod.CERRADA] = dataclasses.replace(u.soportes["caja_envio"], pared=0.0,
+                                                               grupo=u.encajonado.cajas_cerradas)
+    for nombre_s, sop in grupos_soporte.items():
         nombres[nombre_s], estaciones[nombre_s] = [], []
         for i in range(sop.grupo):
             nombre = f"{nombre_s}_{i:02d}"
             pos = np.array([-1.0 - 0.5 * (i % 4), -0.5 - 0.25 * fila - 0.5 * (i // 4), 0.3])
             b = spec.worldbody.add_body(name=nombre, pos=pos.tolist(), gravcomp=1.0)
             b.add_freejoint()
-            _geoms_soporte(b, nombre, sop)
+            _geoms_soporte(b, nombre, sop, CARTON if nombre_s != "bandeja" else BANDEJA)
             nombres[nombre_s].append(nombre)
             estaciones[nombre_s].append(pos)
         fila += 2 * ((sop.grupo + 3) // 4)
 
     if disp.delta is not None:
         agregar_soldaduras(spec, "delta_plataforma", [n for f in u.generador.grupo for n in nombres[f]])
+    if u.encajonado is not None:
+        final_mod.agregar(spec, u, disp, nombres, _lugares_kit(u, u.soportes["bandeja"]))
     for g in spec.geoms:
         g.solref = [SOLREF_CONTACTO, 1.0]
     m = spec.compile()
@@ -205,10 +218,9 @@ class Grupo:
         self.libres[c.formato].append(idx)
 
 
-def _geoms_soporte(b, nombre: str, sop) -> None:
+def _geoms_soporte(b, nombre: str, sop, color: list[float]) -> None:
     """Bandeja: una placa. Caja de envío: fondo y cuatro paredes, abierta arriba."""
     lx, ly, lz = (v / 2 for v in sop.medidas)
-    color = [0.30, 0.34, 0.40, 1.0] if sop.pared == 0 else [0.72, 0.58, 0.40, 1.0]
     kw = dict(type=mujoco.mjtGeom.mjGEOM_BOX, friction=[MU_CAJA, 0.005, 0.0001], rgba=color,
               contype=0, conaffinity=0)
     if sop.pared == 0:
@@ -263,7 +275,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
 
     entrada = disp.cintas[u.generador.cinta]
     v_entrada = u.cintas[u.generador.cinta].velocidad
-    cajas = secuencia_linea(u.generador, u.formatos, v_entrada, u.duracion)
+    # la secuencia sale de a una caja: el formato puede depender de lo que rechazó la balanza
+    reponer: dict[str, int] | None = {} if u.generador.repone else None
+    flujo = flujo_linea(u.generador, u.formatos, v_entrada, u.duracion, reponer)
+    espera_alta = next(flujo, None)
     lateral = np.array([-entrada.direccion[1], entrada.direccion[0]])
 
     c1 = disp.recta("c1")            # C1 entera, aunque esté partida en zonas
@@ -359,7 +374,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     if acu is not None and u.cintas[acu.zonas[0]].acumula:
         if "s3" not in disp.sensores or puerta is None:
             raise ValueError("para acumular en C1 hacen falta el sensor s3 a la entrada de C1 y la compuerta")
-        acum = Acumulacion(c1.largo / len(acu.zonas), acu.pos_sensores, u.cintas[acu.zonas[0]].velocidad, acu.rampa)
+        acum = Acumulacion(c1.largo / len(acu.zonas), acu.pos_sensores, u.cintas[acu.zonas[0]].velocidad, acu.rampa,
+                           zona_reingreso=disp.retorno.zona_reingreso if disp.retorno is not None else None)
     rastreo = Rastreo(linea_tramos, tope=c1.largo if "c1" in disp.topes else None,
                       resolucion=disp.resolucion_encoder, recta=c1, acumula=acu.zonas if acum is not None else ())
     encoders = {tr.nombre: 0.0 for tr in linea_tramos}
@@ -466,6 +482,34 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         soportes.append(p)
         ind["vivos"].append([Activa(p, cu, desde=t), puesto])
 
+    encaj = None
+    if u.encajonado is not None:
+        if ventosa is None or planificador is None:
+            raise ValueError("el encajonado necesita el delta al final de C1")
+        lugares = _lugares_kit(u, ind_c2["sop"])
+        encaj = final_mod.FinalDeLinea(u, mod, m, grupo, ind_c2, indexadas["c3"], perfiles[nombre_c2], perfiles["c3"],
+                                     soportes, lugares, lambda p_, cu_, t_: Activa(p_, cu_, desde=t_))
+
+    def kits_iniciales(t: float) -> None:
+        """La línea arranca en marcha: con un kit en cada bandeja que ya pasó por el delta."""
+        for a, puesto in ind_c2["vivos"]:
+            if puesto <= ind_c2["puesto_delta"]:
+                continue
+            tr, centro = ind_c2["tramo"], d.xpos[a.cuerpo.body]
+            for f, s_ in lugares.items():
+                fm = u.formatos[f]
+                caja = Caja(ID_INICIALES + len(activas), t, 0.0, 0.0, fm.peso, f)
+                plano = centro[:2] + tr.direccion * s_
+                z_ = mod.z_cinta + ind_c2["sop"].medidas[2] + fm.medias[2] + 2e-4
+                cu = grupo.alta(d, caja, np.array([*plano, z_]), tr.angulo, np.zeros(2))
+                mujoco.mj_kinematics(m, d)
+                p = Pieza(caja, f, t)
+                p.muestrear(t, d, cu.body)
+                activas.append(Activa(p, cu, "suelta", t))
+                activa_de_cuerpo[cu.body] = activas[-1]
+                piezas.append(p)
+            encaj.reg.c2[puesto] = True
+
     pasos = int(round(u.duracion / u.paso))
     cada = int(round(1.0 / (u.muestreo_hz * u.paso)))
     if cada < 1 or not math.isclose(cada * u.paso * u.muestreo_hz, 1.0, rel_tol=1e-9):
@@ -476,8 +520,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         mujoco.mj_kinematics(m, d)
 
         # 1. altas
-        while proxima < len(cajas) and cajas[proxima].t + retraso_alta <= t + 1e-12:
-            c = cajas[proxima]
+        while espera_alta is not None and espera_alta.t + retraso_alta <= t + 1e-12:
+            c = espera_alta
             f = u.formatos[c.formato]
             hx, _, hz = f.medias
             hasta_alta = u.generador.borde_trasero + 2 * hx + HUECO_ALTA
@@ -492,6 +536,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 demora_alta += u.paso
                 break
             proxima += 1
+            espera_alta = next(flujo, None)
             plano = entrada.desde + entrada.direccion * (u.generador.borde_trasero + hx) + lateral * c.y
             pos = np.array([*plano, mod.z_cinta + hz + 1e-4])
             cu = grupo.alta(d, c, pos, entrada.angulo + c.giro, v_entrada * entrada.direccion)
@@ -509,7 +554,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         for nombre_c, ind in indexadas.items():
             perfil = perfiles[nombre_c]
             if k == 0:
-                for puesto in range(ind["puestos"]):
+                # con encajonado, C3 arranca con una sola caja: la que se está por llenar
+                for puesto in range(1 if encaj is not None and nombre_c == "c3" else ind["puestos"]):
                     alta_soporte(ind, puesto, t)
             k_ix, tau = perfil.indice(t)
             if k_ix > ind["k"]:
@@ -542,6 +588,14 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 alta_soporte(ind, 0, t)
                 ind["entra"] = False
 
+        if encaj is not None:
+            if k == 0 and u.encajonado.kits_iniciales:
+                kits_iniciales(t)
+            # 1c. encajonado y paletizado: PLC y poses de las herramientas
+            encaj.mover(k, t, d, activas)
+            if any(a.estado == "encajada" for a in activas):
+                activas = [a for a in activas if a.estado != "encajada"]
+
         # 2. retiro desde arriba al final de C1: la primera de la cola, si la cola llegó al objetivo
         if u.final_c1 == "retiro" and t >= proximo_retiro:
             cola = [a for a in activas if a.estado == "linea" and _en_cola(a, d, c1, mod.z_cinta)]
@@ -564,6 +618,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if ventosa is not None:
             perfil_c2 = perfiles[ind_c2["tramo"].nombre] if ind_c2 is not None else None
             c2_lista = perfil_c2 is not None and perfil_c2.inicios is not None and perfil_c2.lista(t)
+            if encaj is not None:
+                c2_lista = c2_lista and encaj.libera_c2
             orden = mando_delta(t, rastreo, ventosa.vacio, c2_lista)
             tcp, v_tcp, giro_tcp, v_giro, pedir_vacio = orden.tcp, orden.v_tcp, orden.giro, orden.v_giro, orden.vacio
             if orden.kit_completo:
@@ -572,6 +628,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                                        _lugares_kit(u, ind_c2["sop"]), ind_c2["sop"]))
                 if not perfil_c2.arrancar(t):
                     raise RuntimeError(f"t = {t:.3f} s: aviso de kit completo con C2 sin terminar de indexar")
+                if encaj is not None:
+                    encaj.kit_completo()
             # con el delta quieto valen las piezas del paso anterior
             pose = (*np.asarray(tcp, dtype=float).tolist(), float(giro_tcp))
             movio = pose != pose_previa
@@ -605,6 +663,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 if a.pieza.t[-1] != t:                     # el guion cambia de marco justo acá
                     a.pieza.muestrear(t, d, a.cuerpo.body)
         mujoco.mj_kinematics(m, d)
+        if encaj is not None:
+            encaj.ventosas(t, d, activas)
 
         # 3. bajas: alzadas que terminaron y caídas que ya pasaron su tiempo en el piso
         en_tolva = [a for a in activas if a.estado == "caida" and a.destino == "rechazo"]
@@ -686,7 +746,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     ev["id"] = sobre[0].pieza.caja.id
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
             elif ev["tipo"] in ("empujador", "sin_confirmar"):
-                rastreo.empuje(ev["tipo"] == "empujador")
+                pista_e = rastreo.empuje(ev["tipo"] == "empujador")
+                if reponer is not None and ev["tipo"] == "empujador" and pista_e is not None:
+                    reponer[pista_e.formato] = reponer.get(pista_e.formato, 0) + 1
                 if acum is not None and ev["tipo"] == "empujador":
                     acum.empujada()
         x_emp, v_e = _perfil_empujador(t - disparo, emp)
@@ -700,7 +762,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         # 4. muestreo
         if k % cada == 0:
             rastreo.registrar(t)
-            for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"])]:
+            for a in [*activas, *(v[0] for ind in indexadas.values() for v in ind["vivos"]),
+                      *(encaj.en_palet if encaj is not None else ())]:
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, a.cuerpo.body)
 
@@ -730,6 +793,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     for ind in indexadas.values():
         for a, _ in ind["vivos"]:
             a.pieza.desaparece = u.duracion
+    if encaj is not None:
+        for a in encaj.en_palet:
+            a.pieza.desaparece = u.duracion
+        cont.update({f"final_{k_}": v_ for k_, v_ in encaj.resultado().contadores.items()})
     cont["en_linea"] = sum(a.estado != "caida" for a in activas)
     cont["en_tolva"] = sum(a.estado == "caida" and a.destino == "rechazo" for a in activas)
     cont.update({f"plc_{k_}": v_ for k_, v_ in plc.contadores.items()})
@@ -759,7 +826,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
                           puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret,
-                          np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4))
+                          np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4),
+                          encaj.resultado() if encaj is not None else None)
 
 
 def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
@@ -768,6 +836,13 @@ def _lugares_kit(u: UniversoLinea, sop) -> dict[str, float]:
     cajas y hasta los bordes."""
     fmts = sorted(f for f, p in u.generador.mezcla.items() if p > 0)
     largos = [2 * u.formatos[f].medias[0] for f in fmts]
+    if u.encajonado is not None:
+        # lugares iguales y centrados: un kit girado 180° cae sobre el de abajo caja con caja (la
+        # más alta sobre la más baja), y cada par de capas de la caja de envío queda parejo
+        luz = (sop.medidas[0] - len(fmts) * max(largos)) / (len(fmts) + 1)
+        if luz <= 0:
+            raise ValueError("el kit no entra en la bandeja con lugares iguales")
+        return {f: ((len(fmts) - 1) / 2 - k) * (max(largos) + luz) for k, f in enumerate(fmts)}
     hueco = (sop.medidas[0] - sum(largos)) / (len(fmts) + 1)
     if hueco <= 0:
         raise ValueError("el kit no entra en la bandeja")

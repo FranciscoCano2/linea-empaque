@@ -5,12 +5,16 @@ Tiene dos empujadores y un motor:
   - **Desvío:** el planificador pide sacar la caja quieta de la última zona de C1. El retorno
     frena (la caja cae sobre la cinta quieta y no se corre) y el empujador la pasa al retorno.
     Desde ahí el PLC la sigue por el encoder del retorno, con el formato que ya conocía.
-  - **Motor:** un solo tramo con rampa. Anda salvo mientras un empujador trabaja o cuando la
-    primera caja llega frente a la zona de reingreso, con su frente en C1 (el borde +x, el de
-    atrás en el retorno) en `s_trasero`: ahí espera el reingreso, y cae entera entre dos
-    sensores de C1. Como todas las cajas frenan juntas, conservan los huecos y no se empujan.
-  - **Reingreso:** con la primera caja esperando, la compuerta deja de liberar (el reingreso
-    tiene prioridad, así el retorno nunca se traba). Cuando las zonas de C1 hasta la siguiente
+  - **Motor:** un solo tramo con rampa, que guarda las cajas lo más juntas posible. Sin un
+    reingreso pedido, avanza solo lo justo para que donde cae la próxima quede libre. Con un
+    reingreso pedido, anda hasta que la primera llega frente a la zona de reingreso, con su
+    frente en C1 (el borde +x, el de atrás en el retorno) en `s_trasero`: cae entera entre dos
+    sensores de C1. Nunca pasa de ahí ni se mueve mientras un empujador trabaja. Como todas
+    las cajas frenan juntas, conservan los huecos y no se empujan.
+  - **Cuándo devuelve:** lo decide el planificador del delta en cada mirada (`mirar`): si el
+    retorno tiene un formato que falta y no hay ninguno en la línea ni en el pulmón, o si hace
+    falta desviar y el retorno está lleno (así el circuito siempre puede girar).
+  - **Reingreso:** con la primera caja esperando, la compuerta deja de liberar. Cuando las zonas de C1 hasta la siguiente
     a la de reingreso están vacías, el PLC las frena, y con las zonas quietas el empujador pasa
     la caja a C1. Las zonas vuelven a su lógica cuando la paleta está de vuelta.
 
@@ -57,6 +61,7 @@ class Retorno:
         self.vel = 0.0
         self.marcha = False
         self.pedido: CajaRetorno | None = None       # desvío pedido, esperando que el retorno frene
+        self.devolver = False                        # el planificador pide un reingreso
         self.t_desvio = -math.inf                    # último disparo de cada empujador
         self.t_reingreso = -math.inf
         self.zonas_frenadas = False                  # el PLC frenó las zonas del reingreso
@@ -75,8 +80,25 @@ class Retorno:
     def puede_desviar(self, t: float) -> bool:
         if self.pedido is not None or t < self.t_desvio + self.ciclo_desvio:
             return False
+        return self.hay_lugar()
+
+    def hay_lugar(self) -> bool:
+        """Donde cae una caja desviada no hay ninguna."""
         lejos = self.s_desvio + self.largo_max / 2 + HUECO_ATERRIZAJE
         return all(c.s - c.largo / 2 >= lejos for c in self.cajas)
+
+    def lleno(self) -> bool:
+        """No hay lugar para otra y la primera ya no puede avanzar más."""
+        return not self.hay_lugar() and self._llego()
+
+    def _llego(self) -> bool:
+        primera = self.cajas[0] if self.cajas else None
+        return primera is not None and primera.s - primera.largo / 2 + self.frenado >= self.s_trasero - 1e-6
+
+    def mirar(self, urgentes: set[str], quiere_desviar: bool) -> None:
+        """Lo que ve el planificador: `urgentes`, los formatos que faltan y no hay en la línea ni en
+        el pulmón; `quiere_desviar`, si el delta está parado esperando que se corra la cola."""
+        self.devolver = any(c.formato in urgentes for c in self.cajas) or (quiere_desviar and self.lleno())
 
     def pedir_desvio(self, caja: CajaRetorno) -> None:
         """El planificador manda al retorno la caja quieta de la última zona de C1."""
@@ -105,7 +127,7 @@ class Retorno:
             acum.forzar(range(self.zona + 2), False)
             self.zonas_frenadas = self.disparado = False
         primera = self.cajas[0] if self.cajas else None
-        esperando = (primera is not None and quieto and not self.disparado
+        esperando = (self.devolver and primera is not None and quieto and not self.disparado
                      and primera.s - primera.largo / 2 >= self.s_trasero - self.frenado - 1e-6)
         if esperando:
             if not self.zonas_frenadas and acum.libre_para_reingreso(self.zona):
@@ -125,9 +147,7 @@ class Retorno:
         # motor
         trabajando = (self.pedido is not None or t < self.t_desvio + self.ciclo_desvio
                       or self.zonas_frenadas)
-        primera = self.cajas[0] if self.cajas else None
-        llego = primera is not None and primera.s - primera.largo / 2 + self.frenado >= self.s_trasero - 1e-6
-        anda = not trabajando and not llego
+        anda = not trabajando and not self._llego() and bool(self.cajas) and (self.devolver or not self.hay_lugar())
         if anda != self.marcha:
             self.marcha = anda
             self.movimientos.append((t, int(anda)))

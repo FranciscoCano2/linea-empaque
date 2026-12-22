@@ -121,6 +121,10 @@ export interface Contadores {
   // solo con el delta
   kits?: number;
   enPulmon?: number;
+  // solo con el final de la línea
+  cajasEnvio?: number; // cerradas
+  enPalet?: number;
+  palets?: number;
 }
 
 /** Prepara los contadores de la entrada y del delta; la función que devuelve da los de un
@@ -138,6 +142,14 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
   const pulmonHasta: number[] = [];
   let hay = 0;
   for (const e of delPulmon) pulmonHasta.push((hay += e[1] === 'suelta' ? 1 : -1));
+  const fin = enc.final;
+  const tPalet = (fin?.paletizadas ?? []).map((p) => p[0]);
+  // cajas sobre el palet: la cuenta de la última que dejó, o cero si el palet ya salió
+  const enPalet = (t: number): number => {
+    const k = ultimoHasta(tPalet, t);
+    const salio = ultimoHasta(fin!.palets_s, t);
+    return k < 0 || (salio >= 0 && fin!.palets_s[salio] > tPalet[k]) ? 0 : fin!.paletizadas[k][1];
+  };
   return (t) => {
     const k = ultimoHasta(tiempos, t);
     const aceptadas = k >= 0 ? aceptadasHasta[k] : 0;
@@ -148,6 +160,11 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
       rechazadas: k + 1 - aceptadas,
       ultimoPeso: u ? { formato: u[1], gramos: u[2], aceptada: u[3] === 1 } : null,
       ...(enc.delta && { kits: ultimoHasta(tKits, t) + 1, enPulmon: pulmonHasta[ultimoHasta(tPulmon, t)] ?? 0 }),
+      ...(fin && {
+        cajasEnvio: ultimoHasta(fin.cierres_s, t) + 1,
+        enPalet: enPalet(t),
+        palets: ultimoHasta(fin.palets_s, t) + 1,
+      }),
     };
   };
 }

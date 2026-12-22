@@ -1,0 +1,447 @@
+"""Final de la línea: SCARA que encajona, cerradora, paletizador y palet.
+
+`agregar` suma los cuerpos y soldaduras a la escena y `FinalDeLinea` los mueve en cada paso con
+lo que decide el PLC (`plc/encajonado.py`). Está solo si el universo trae la sección
+"encajonado".
+
+Como en el delta, los robots son cinemáticos y las cajas no: las ventosas las sueldan a la
+herramienta y siguen teniendo peso y choques. De cada robot, en MuJoCo está solo la
+herramienta (lo único que toca cajas); los eslabones se dibujan con la FK.
+
+La cerradora pliega y encinta la caja de envío. Al salir, la caja y lo que lleva adentro pasan
+a ser un solo cuerpo rígido con el peso de todo, como el pack que sale del túnel.
+"""
+
+from __future__ import annotations
+
+import math
+from array import array
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
+from ..plc.compuerta import perfil_tramos
+from ..plc.encajonado import SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
+from . import disposicion as dm
+from .generador import Caja
+from .simulacion import Pieza
+from .ventosa import Ventosa, agregar_soldaduras
+
+CERRADA = "caja_cerrada"
+CARTON = [0.72, 0.58, 0.40, 1.0]
+MADERA = [0.66, 0.52, 0.36, 1.0]
+ROBOT = [0.90, 0.52, 0.16, 1.0]
+MASA_HERRAMIENTA = 50.0      # kg: como la plataforma del delta, para que lo que lleva no la mueva
+Z_PLACA_SCARA = 0.10         # m del TCP a la placa de las ventosas: queda arriba del borde de la caja
+LUZ_KITS = 0.012             # m entre los dos kits de una capa
+LUZ_PALET = 0.006            # m entre cajas en el palet
+
+
+# --- escena -----------------------------------------------------------------------------------
+
+
+def _geom(tipo, medias, pos=(0, 0, 0), color=ROBOT, quat=(1, 0, 0, 0), nombre=""):
+    return {"nombre": nombre, "tipo": tipo, "medias": list(map(float, medias)), "pos": list(map(float, pos)),
+            "quat": list(map(float, quat)), "color": list(color)}
+
+
+_ACOSTADO = (math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0)       # eje z local a lo largo de x
+_TRANSVERSAL = (math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0)    # eje z local a lo largo de y
+
+
+def ventosas_scara(u, lugares: dict[str, float]) -> dict[str, tuple[float, float]]:
+    """formato -> (x en la herramienta, altura de la punta sobre el TCP): la ventosa de la caja
+    más baja es la más larga y define el TCP."""
+    altos = {f: 2 * u.formatos[f].medias[2] for f in lugares}
+    return {f: (x, altos[f] - min(altos.values())) for f, x in lugares.items()}
+
+
+def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]]) -> dict[str, list[dict]]:
+    """Formas de cada pieza móvil, en el marco de `Scara.poses`."""
+    xs = [x for x, _ in puntas.values()]
+    herr = [_geom("cilindro", (0.012, 0.24, 0), (0, 0, Z_PLACA_SCARA + 0.24), dm.ACERO),
+            _geom("caja", ((max(xs) - min(xs)) / 2 + 0.025, 0.022, 0.006), ((max(xs) + min(xs)) / 2, 0, Z_PLACA_SCARA),
+                  dm.GRIS_BRAZO)]
+    for x, dz in puntas.values():
+        largo = Z_PLACA_SCARA - dz - 0.018
+        herr += [_geom("cilindro", (0.007, largo / 2, 0), (x, 0, dz + 0.012 + largo / 2), dm.ACERO),
+                 _geom("cilindro", (0.018, 0.006, 0), (x, 0, dz + 0.006), dm.GOMA)]
+    return {
+        "brazo": [_geom("caja", (b.l1 / 2, 0.045, 0.03), (b.l1 / 2, 0, -0.035)),
+                  _geom("cilindro", (0.06, 0.035, 0), (0, 0, -0.035)),
+                  _geom("cilindro", (0.05, 0.035, 0), (b.l1, 0, -0.035))],
+        "antebrazo": [_geom("caja", (b.l2 / 2, 0.04, 0.03), (b.l2 / 2, 0, 0.035), dm.GRIS_BRAZO),
+                      _geom("cilindro", (0.05, 0.035, 0), (0, 0, 0.035), dm.GRIS_BRAZO),
+                      _geom("cilindro", (0.042, 0.05, 0), (b.l2, 0, 0.05), dm.GRIS_BRAZO)],
+        "herramienta": herr,
+    }
+
+
+def piezas_paletizador(b: Paletizador) -> dict[str, list[dict]]:
+    (ux, uz), (wx, wz) = BIELA_1, BIELA_2
+    alto = b.muneca
+    herr = [_geom("cilindro", (0.03, (alto - 0.07) / 2, 0), (0, 0, 0.05 + (alto - 0.07) / 2), dm.ACERO),
+            _geom("caja", (0.11, 0.09, 0.008), (0, 0, 0.045), dm.GRIS_BRAZO)]
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            herr.append(_geom("cilindro", (0.022, 0.019, 0), (sx * 0.08, sy * 0.06, 0.019), dm.GOMA))
+    return {
+        "torreta": [_geom("cilindro", (0.16, 0.05, 0), (0, 0, -0.13), dm.GRIS_MOTOR),
+                    _geom("caja", (0.05, 0.10, 0.10), (ux / 2, 0, -0.02)),
+                    _geom("cilindro", (0.075, 0.13, 0), (0, 0, 0), dm.GRIS_MOTOR, _TRANSVERSAL)],
+        "brazo": [_geom("caja", (b.l1 / 2, 0.04, 0.055), (b.l1 / 2, 0, 0))],
+        "antebrazo": [_geom("caja", (b.l2 / 2, 0.035, 0.04), (b.l2 / 2, 0, 0)),
+                      _geom("cilindro", (0.06, 0.09, 0), (0, 0, 0), dm.GRIS_MOTOR, _TRANSVERSAL)],
+        "biela_1": [_geom("cilindro", (0.014, b.l1 / 2, 0), (b.l1 / 2, 0.075, 0), dm.CARBONO, _ACOSTADO)],
+        "biela_2": [_geom("cilindro", (0.014, b.l2 / 2, 0), (b.l2 / 2, 0.075, 0), dm.CARBONO, _ACOSTADO)],
+        # une las dos bielas en el codo: no gira con el brazo
+        "triangulo": [_geom("caja", (abs(ux) / 2 + 0.02, 0.008, 0.02), (ux / 2, 0.095, 0), dm.GRIS_BRAZO),
+                      _geom("caja", (0.02, 0.008, wz / 2 + 0.02), (wx, 0.095, wz / 2), dm.GRIS_BRAZO)],
+        "muneca": [_geom("caja", (0.045, 0.06, wz / 2 + 0.02), (0, 0, wz / 2), dm.GRIS_BRAZO),
+                   _geom("cilindro", (0.045, 0.03, 0), (0, 0, -0.02), dm.GRIS_MOTOR)],
+        "herramienta": herr,
+    }
+
+
+_TIPOS = {"caja": mujoco.mjtGeom.mjGEOM_BOX, "cilindro": mujoco.mjtGeom.mjGEOM_CYLINDER}
+
+
+def _herramienta(w, nombre: str, piezas: list[dict]) -> None:
+    b = w.add_body(name=nombre, pos=[0, 0, 3.0], gravcomp=1.0)
+    b.add_freejoint(name=nombre)
+    for k, g in enumerate(piezas):
+        b.add_geom(name=f"{nombre}_{k}", type=_TIPOS[g["tipo"]], size=g["medias"], pos=g["pos"], quat=g["quat"],
+                   rgba=g["color"], mass=MASA_HERRAMIENTA if k == 0 else 0.0, contype=0, conaffinity=0)
+
+
+def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares: dict[str, float]) -> None:
+    """Columnas, cerradora y palet, las dos herramientas y sus soldaduras."""
+    w = spec.worldbody
+    if disp.scara is None or disp.paletizador is None or disp.cerradora is None:
+        raise ValueError(f"disposición {disp.nombre}: el encajonado necesita scara, paletizador y cerradora")
+    fijo = dict(contype=0, conaffinity=0)
+    caja, cil = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
+
+    s = disp.scara
+    alto = s.base[2] + s.z_brazos - 0.07
+    w.add_geom(name="scara_base", type=caja, pos=[s.base[0], s.base[1], 0.01], size=[0.12, 0.12, 0.01],
+               rgba=dm.GRIS_MOTOR, **fijo)
+    w.add_geom(name="scara_columna", type=cil, pos=[s.base[0], s.base[1], alto / 2], size=[0.06, alto / 2, 0],
+               rgba=dm.GRIS_ESTRUCTURA, **fijo)
+    p = disp.paletizador
+    alto = p.base[2] - 0.18
+    w.add_geom(name="paletizador_base", type=caja, pos=[p.base[0], p.base[1], 0.015], size=[0.24, 0.24, 0.015],
+               rgba=dm.GRIS_MOTOR, **fijo)
+    w.add_geom(name="paletizador_columna", type=cil, pos=[p.base[0], p.base[1], alto / 2], size=[0.13, alto / 2, 0],
+               rgba=dm.GRIS_ESTRUCTURA, **fijo)
+
+    # cerradora: túnel sobre C3, en el puesto de cierre
+    c3 = disp.cintas["c3"]
+    ancho = c3.ancho / 2 + 0.03
+    ix = u.cintas["c3"].indexado
+    sop = u.soportes["caja_envio"]
+    x = c3.desde + c3.direccion * (sop.medidas[0] / 2 + 0.01 + u.encajonado.puesto_cierre * ix.paso)
+    z0, z1 = disp.z_cinta + sop.medidas[2] + 0.04, disp.z_cinta + sop.medidas[2] + disp.cerradora[1]
+    medio = disp.cerradora[0] / 2
+    w.add_geom(name="cerradora_techo", type=caja, pos=[x[0], x[1], (z0 + z1) / 2],
+               size=[medio, ancho + 0.012, (z1 - z0) / 2], rgba=dm.VERDE_ESTACION, **fijo)
+    for k, lado in enumerate((-1, 1)):
+        w.add_geom(name=f"cerradora_lado_{k}", type=caja, pos=[x[0], x[1] + lado * ancho, z0 / 2],
+                   size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
+
+    # palet: tablero que sostiene las cajas y tres tirantes, sobre una junta que lo saca
+    x0, x1, y0, y1 = disp.palet
+    h, carrera, _ = disp.palet_movil
+    b = w.add_body(name="palet", pos=[(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
+    b.add_joint(name="palet", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0, 1, 0], range=[0.0, carrera],
+                limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+    hx, hy = (x1 - x0) / 2, (y1 - y0) / 2
+    b.add_geom(name="palet", type=caja, pos=[0, 0, h - 0.011], size=[hx, hy, 0.011], mass=20.0, rgba=MADERA,
+               contype=dm.PALETA, conaffinity=dm.PALETA, friction=[0.6, 0.005, 0.0001])
+    for k in range(3):
+        b.add_geom(name=f"palet_tirante_{k}", type=caja, pos=[0, (k - 1) * (hy - 0.05), (h - 0.022) / 2],
+                   size=[hx, 0.05, (h - 0.022) / 2], mass=1.0, rgba=[c * 0.85 for c in MADERA[:3]] + [1.0], **fijo)
+
+    _herramienta(w, "scara_herramienta", piezas_scara(s, ventosas_scara(u, lugares))["herramienta"])
+    _herramienta(w, "paletizador_herramienta", piezas_paletizador(p)["herramienta"])
+    agregar_soldaduras(spec, "scara_herramienta", [n for f in lugares for n in nombres[f]], "scara")
+    agregar_soldaduras(spec, "paletizador_herramienta", nombres[CERRADA], "paletizador")
+
+
+# --- simulación -------------------------------------------------------------------------------
+
+
+class _Herramienta:
+    """Pone la herramienta en la pose que pide el PLC y graba los ángulos del robot."""
+
+    def __init__(self, m: mujoco.MjModel, nombre: str, brazo, plc):
+        self.body = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, nombre)
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, nombre)
+        self.q, self.v = m.jnt_qposadr[j], m.jnt_dofadr[j]
+        self.brazo, self.plc = brazo, plc
+        self.pasos, self.angulos = array("q"), array("d")
+        self.previa = None
+
+    def mover(self, k: int, t: float, d: mujoco.MjData) -> None:
+        pos, giro, vel, w = self.plc.rec.herramienta(t)
+        d.qpos[self.q:self.q + 3] = pos
+        d.qpos[self.q + 3:self.q + 7] = (math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2))
+        d.qvel[self.v:self.v + 3] = vel
+        d.qvel[self.v + 3:self.v + 6] = (0.0, 0.0, w)
+        punto = tuple(self.plc.rec.estado(t)[0])
+        if punto != self.previa:
+            if self.pasos and self.pasos[-1] < k - 1:
+                self.pasos.append(k - 1)                     # hasta acá estuvo quieto
+                self.angulos.extend(self.angulos[-4:])
+            self.pasos.append(k)
+            self.angulos.extend(self.brazo.ik(*punto))
+            self.previa = punto
+
+    def claves(self) -> tuple[np.ndarray, np.ndarray]:
+        return np.array(self.pasos, dtype=np.int64), np.array(self.angulos).reshape(-1, 4)
+
+
+@dataclass
+class RobotGrabado:
+    nombre: str
+    brazo: object
+    piezas: dict[str, list[dict]]
+    pasos: np.ndarray
+    q: np.ndarray
+    estados: list[tuple[float, str]]
+    eventos: list[tuple[float, str, int]]        # t, toma o suelta, id de la pieza (soportes aparte)
+
+
+@dataclass
+class ResultadoFinal:
+    robots: list[RobotGrabado]
+    palet: list[tuple[float, int]]               # movimientos del palet
+    encajonados: list[tuple[float, int]]         # kit dejado: t, cuántos van en la caja
+    cierres: list[tuple[float, int, int]]        # t, id de la caja abierta y de la cerrada
+    paletizadas: list[tuple[float, int]]         # t, cuántas van en el palet
+    palets: list[float]                          # cuándo salió cada palet completo
+    contadores: dict[str, float]
+
+
+class FinalDeLinea:
+    def __init__(self, u, mod, m: mujoco.MjModel, grupo, ind_c2: dict, ind_c3: dict, perfil_c2, perfil_c3,
+                 soportes: list, lugares: dict[str, float], nueva_activa):
+        disp = mod.disposicion
+        self.u, self.m, self.grupo, self.disp = u, m, grupo, disp
+        self.ind_c2, self.ind_c3, self.perfil_c2, self.perfil_c3 = ind_c2, ind_c3, perfil_c2, perfil_c3
+        self.soportes, self.nueva_activa = soportes, nueva_activa
+        self.lugares_kit = lugares
+        cfg = u.encajonado
+        if not perfil_c3.ix.a_demanda:
+            raise ValueError("con el encajonado, C3 indexa a demanda")
+        if not 0 < cfg.puesto_cierre < ind_c3["puestos"] - 1:
+            raise ValueError("la cerradora va entre el puesto de carga y el de descarga de C3")
+        self.reg = Final(ind_c2["puestos"], ind_c2["puesto_delta"], ind_c3["puestos"], cfg.puesto_cierre, cfg.t_cierre)
+
+        def polar(base, p, cerca=None):
+            dx, dy = p[0] - base[0], p[1] - base[1]
+            phi = math.atan2(dy, dx)
+            if cerca is not None:                            # la vuelta más cercana a `cerca`
+                phi += 2 * math.pi * round((cerca - phi) / (2 * math.pi))
+            return math.hypot(dx, dy), phi
+
+        def puesto(ind, k):
+            return ind["tramo"].desde + ind["tramo"].direccion * (ind["s0"] + k * ind["paso"])
+
+        # SCARA. Va de C2 a C3 por el lado de afuera (φ = 180°), lejos de la cerradora
+        s, zc = disp.scara, disp.z_cinta
+        envio, bandeja = u.soportes["caja_envio"], u.soportes["bandeja"]
+        self.envio = envio
+        altos = {f: 2 * u.formatos[f].medias[2] for f in lugares}
+        bajo = min(altos.values())
+        r, phi = polar(s.base, puesto(ind_c2, ind_c2["puestos"] - 1), -math.pi / 2)
+        giro = ind_c2["tramo"].angulo
+        toma = Lugar(r, phi, zc + bandeja.medidas[2] + bajo + 0.0005, giro)
+        ancho_kit = 2 * max(u.formatos[f].medias[1] for f in lugares)
+        if 2 * ancho_kit + LUZ_KITS > envio.medidas[1] - 2 * envio.pared:
+            raise ValueError("no entran dos kits a lo ancho de la caja de envío")
+        centro, dir_c3 = puesto(ind_c3, 0), ind_c3["tramo"].direccion
+        lat = np.array([-dir_c3[1], dir_c3[0]])
+        # dos capas seguidas, una girada 180°: el alto del par es parejo si los lugares lo permiten
+        par = max(altos[f] + altos[g] for f in lugares for g in lugares
+                  if abs(lugares[f] + lugares[g]) < u.formatos[f].medias[0] + u.formatos[g].medias[0])
+        dejar = []
+        for n in range(cfg.kits_por_caja):
+            capa, lado = divmod(n, 2)
+            p = centro + lat * (ancho_kit + LUZ_KITS) / 2 * (1 if lado == 0 else -1)
+            rk, pk = polar(s.base, p, -math.pi * 3 / 2)
+            z_apoyo = zc + envio.pared + (capa // 2) * par
+            if capa % 2:                                     # la primera que toca abajo manda la altura
+                z_apoyo += max(altos.values())
+            dejar.append(Lugar(rk, pk, z_apoyo + bajo + SUELTA_SOBRE, giro - math.pi * (capa % 2)))
+        capas = (cfg.kits_por_caja + 1) // 2
+        if (capas + 1) // 2 * par > envio.medidas[2] - envio.pared:
+            raise ValueError(f"{cfg.kits_por_caja} kits no entran en el alto de la caja de envío")
+        self.puntas = ventosas_scara(u, lugares)
+        z_alto = zc + max(envio.medidas[2], bandeja.medidas[2] + max(altos.values())) + bajo + 0.04
+        self.scara = Encajonador(s, toma, dejar, z_alto, len(lugares))
+
+        # paletizador
+        p, (h_palet, self.carrera_palet, self.t_palet) = disp.paletizador, disp.palet_movil
+        r, phi = polar(p.base, puesto(ind_c3, ind_c3["puestos"] - 1))
+        alto = envio.medidas[2]
+        toma_p = Lugar(r, phi % (2 * math.pi), zc + alto + 0.0005, 0.0)
+        capa = lugares_en_grilla(disp.palet[:2], disp.palet[2:], envio.medidas[0], envio.medidas[1], LUZ_PALET)
+        dejar_p = []
+        for n in range(cfg.capas_palet):
+            for c in capa:
+                rk, pk = polar(p.base, c, toma_p.phi)
+                dejar_p.append(Lugar(rk, pk, h_palet + (n + 1) * alto + SUELTA_SOBRE, 0.0))
+        z_p = max(zc, h_palet + cfg.capas_palet * alto) + alto + 0.10
+        self.pale = Paletizado(p, toma_p, dejar_p, z_p, self.t_palet)
+        if cfg.cajas_cerradas < len(dejar_p) + ind_c3["puestos"]:
+            raise ValueError("faltan cuerpos de caja cerrada para un palet entero y C3")
+        # que alcancen todos los puntos, antes de simular
+        for rob, b in ((self.scara, s), (self.pale, p)):
+            for l in (rob.toma, *rob.lugares):
+                for z in (l.z, rob.z_alto):
+                    b.ik(l.r, l.phi, z, l.giro)
+
+        self.herr = [_Herramienta(m, "scara_herramienta", s, self.scara),
+                     _Herramienta(m, "paletizador_herramienta", p, self.pale)]
+        self.ventosas_s = {f: Ventosa(m, self.herr[0].body, 0.0,
+                                      {c.body: np.array(u.formatos[f].medias) for c in mod.cuerpos[f]},
+                                      prefijo="scara", punta=np.array([x, 0.0, dz]))
+                           for f, (x, dz) in self.puntas.items()}
+        self.ventosa_p = Ventosa(m, self.herr[1].body, 0.0,
+                                 {c.body: np.array([v / 2 for v in envio.medidas]) for c in mod.cuerpos[CERRADA]},
+                                 prefijo="paletizador", punta=np.zeros(3))
+        self.eventos: list[list] = [[], []]
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "palet")
+        self.q_palet, self.v_palet = m.jnt_qposadr[j], m.jnt_dofadr[j]
+        self.en_palet: list = []                             # cajas cerradas fuera de C3
+        self.cierres: list[tuple[float, int, int]] = []
+        self.palets: list[float] = []
+        self.incompletas = 0
+        self.inclinacion_max = 0.0
+
+    # --- permisos ---------------------------------------------------------------------------
+
+    @property
+    def libera_c2(self) -> bool:
+        return not self.reg.c2[-1] and not self.scara.sobre_c2
+
+    def kit_completo(self) -> None:
+        self.reg.kit_completo()
+
+    # --- un paso ----------------------------------------------------------------------------
+
+    def mover(self, k: int, t: float, d: mujoco.MjData, activas: list) -> None:
+        """PLC de las dos estaciones, cerradora y C3, y las poses de las herramientas y el palet."""
+        c3_quieta = self.perfil_c3.lista(t) and not self.ind_c3["entra"] and self.ind_c3["k"] == len(self.perfil_c3.inicios)
+        sc, pa, reg = self.scara, self.pale, self.reg
+        # con el kit ya soldado y el robot arriba, la bandeja quedó vacía
+        arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c3
+        sc.e.kit = reg.c2[-1] and self.perfil_c2.lista(t) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
+        sc.e.caja = c3_quieta
+        sc.e.tomadas = sum(v.vacio for v in self.ventosas_s.values())
+        sc.scan(t)
+        if arriba_antes and not sc.sobre_c2:
+            reg.c2[-1] = False
+        pa.e.caja = reg.c3[-1] == "cerrada" and c3_quieta
+        pa.e.tomada = self.ventosa_p.vacio
+        pa.scan(t)
+        if sobre_antes and not pa.sobre_c3:
+            reg.c3[-1] = ""
+        if pa.retirar:
+            pa.retirar = False
+            self.palets.append(t)
+            for a in self.en_palet:
+                if a.pieza.t[-1] != t:
+                    a.pieza.muestrear(t, d, a.cuerpo.body)
+                a.pieza.desaparece, a.pieza.destino = t, "palet"
+                self.grupo.baja(d, a.cuerpo)
+            self.en_palet = []
+        if reg.cerrar(t, c3_quieta):
+            self._cerrar(t, d, activas)
+        if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(t):
+            reg.c3_indexa()
+            sc.c3_indexo()
+
+        for h in self.herr:
+            h.mover(k, t, d)
+        d.qpos[self.q_palet], d.qvel[self.v_palet] = perfil_tramos(t, pa.movimientos, self.carrera_palet,
+                                                                  self.t_palet, 0)
+
+    def _cerrar(self, t: float, d: mujoco.MjData, activas: list) -> None:
+        """La caja abierta y las que lleva pasan a ser un cuerpo rígido con la misma pose."""
+        ab = next(v for v in self.ind_c3["vivos"] if v[1] == self.reg.puesto_cierre)
+        a = ab[0]
+        b = a.cuerpo.body
+        R, c = d.xmat[b].reshape(3, 3), d.xpos[b].copy()
+        hx, hy, hz = (v / 2 for v in self.envio.medidas)
+        peso = self.envio.peso
+        n = 0
+        for x in activas:
+            if x.estado != "suelta":
+                continue
+            q = R.T @ (d.xpos[x.cuerpo.body] - c)
+            if abs(q[0]) < hx and abs(q[1]) < hy and abs(q[2]) < hz:
+                n += 1
+                peso += x.pieza.caja.peso
+                self.inclinacion_max = max(self.inclinacion_max,
+                                           math.acos(min(abs(float(d.xmat[x.cuerpo.body][8])), 1.0)))
+                if x.pieza.t[-1] != t:
+                    x.pieza.muestrear(t, d, x.cuerpo.body)
+                x.pieza.desaparece, x.pieza.destino, x.estado = t, "caja_envio", "encajada"
+                self.grupo.baja(d, x.cuerpo)
+        self.incompletas += n != self.u.encajonado.kits_por_caja * len(self.lugares_kit)
+        if a.pieza.t[-1] != t:
+            a.pieza.muestrear(t, d, b)
+        a.pieza.desaparece, a.pieza.destino = t, "cerrada"
+        giro = math.atan2(R[1, 0], R[0, 0])
+        self.grupo.baja(d, a.cuerpo)
+        caja = Caja(len(self.soportes), t, 0.0, 0.0, peso, CERRADA)
+        cu = self.grupo.alta(d, caja, c, giro, np.zeros(2))
+        mujoco.mj_kinematics(self.m, d)
+        p = Pieza(caja, CERRADA, t)
+        p.muestrear(t, d, cu.body)
+        self.soportes.append(p)
+        ab[0] = self.nueva_activa(p, cu, t)
+        self.cierres.append((t, a.pieza.caja.id, caja.id))
+
+    def ventosas(self, t: float, d: mujoco.MjData, activas: list) -> None:
+        """Después de la cinemática del paso: tomar y soltar."""
+        pide = self.scara.vacio
+        if pide or any(v.vacio for v in self.ventosas_s.values()):
+            faltan = pide and not all(v.vacio for v in self.ventosas_s.values())
+            hab = [a.cuerpo.body for a in activas if a.estado == "suelta"] if faltan else None
+            for v in self.ventosas_s.values():
+                if v.vacio and pide:
+                    continue
+                self._evento(0, v.scan(t, d, pide, hab), "scara", t, d, activas)
+        if self.pale.vacio != self.ventosa_p.vacio:
+            propias = [v[0] for v in self.ind_c3["vivos"] if v[0].pieza.forma == CERRADA]
+            ev = self.ventosa_p.scan(t, d, self.pale.vacio, [a.cuerpo.body for a in propias])
+            if ev is not None and ev[0] == "toma":
+                a = next(x for x in propias if x.cuerpo.body == ev[1])
+                self.ind_c3["vivos"] = [v for v in self.ind_c3["vivos"] if v[0] is not a]
+                self.en_palet.append(a)
+            self._evento(1, ev, "paletizador", t, d, self.en_palet)
+
+    def _evento(self, robot: int, ev, pegada: str, t: float, d: mujoco.MjData, cajas: list) -> None:
+        if ev is None:
+            return
+        a = next(x for x in cajas if x.cuerpo.body == ev[1])
+        a.estado, a.desde = (pegada if ev[0] == "toma" else "suelta"), t
+        self.eventos[robot].append((t, ev[0], a.pieza.caja.id))
+        if a.pieza.t[-1] != t:                               # el guion cambia de marco justo acá
+            a.pieza.muestrear(t, d, a.cuerpo.body)
+
+    def resultado(self) -> ResultadoFinal:
+        piezas = [piezas_scara(self.disp.scara, self.puntas), piezas_paletizador(self.disp.paletizador)]
+        robots = [RobotGrabado(n, h.brazo, pz, *h.claves(), h.plc.estados, ev)
+                  for n, h, pz, ev in zip(("scara", "paletizador"), self.herr, piezas, self.eventos)]
+        cont = {"kits": self.scara.kits, "tomas_fallidas": self.scara.tomas_fallidas, "cajas_cerradas": len(self.cierres),
+                "cajas_incompletas": self.incompletas, "paletizadas": self.pale.cajas,
+                "paletizador_fallidas": self.pale.tomas_fallidas, "palets": len(self.palets),
+                "inclinacion_max_grados": round(math.degrees(self.inclinacion_max), 3)}
+        return ResultadoFinal(robots, self.pale.movimientos, self.scara.dejadas, self.cierres, self.pale.dejadas,
+                              self.palets, cont)

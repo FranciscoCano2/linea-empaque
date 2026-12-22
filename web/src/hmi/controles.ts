@@ -1,5 +1,5 @@
 // HUD y línea de tiempo: fps, tiempo simulado, cajas visibles y tamaño del guion; desde
-// F1, contadores de la entrada y el último peso; desde F2, kits y cajas en el pulmón. Reproducir, pausar, velocidad y saltar.
+// F1, contadores de la entrada y el último peso; desde F2, kits y cajas en el pulmón; con la línea completa, cajas de envío y palets. Reproducir, pausar, velocidad y saltar.
 
 import type { Contadores } from '../reproductor/movimientos';
 import type { Reloj } from '../reproductor/reloj';
@@ -49,6 +49,12 @@ export class Controles {
               ? ''
               : `<dt>kits</dt><dd data-id="kits">–</dd>
           <dt>en el pulmón</dt><dd data-id="pulmon">–</dd>`
+          }${
+            contar(0).palets === undefined
+              ? ''
+              : `<dt>cajas de envío</dt><dd data-id="envio">–</dd>
+          <dt>en el palet</dt><dd data-id="palet">–</dd>
+          <dt>palets</dt><dd data-id="palets">–</dd>`
           }
         </dl>`
             : ''
@@ -70,7 +76,7 @@ export class Controles {
     this.barra = $<HTMLInputElement>('barra');
     this.boton = $<HTMLButtonElement>('boton');
     const velocidad = $<HTMLSelectElement>('velocidad');
-    for (const id of ['entradas', 'aceptadas', 'rechazadas', 'peso', 'kits', 'pulmon']) {
+    for (const id of ['entradas', 'aceptadas', 'rechazadas', 'peso', 'kits', 'pulmon', 'envio', 'palet', 'palets']) {
       const el = raiz.querySelector<HTMLElement>(`[data-id="${id}"]`);
       if (el) this.filas[id] = el;
     }
@@ -107,6 +113,11 @@ export class Controles {
       if (c.kits !== undefined) {
         this.filas.kits.textContent = String(c.kits);
         this.filas.pulmon.textContent = String(c.enPulmon);
+      }
+      if (c.palets !== undefined) {
+        this.filas.envio.textContent = String(c.cajasEnvio);
+        this.filas.palet.textContent = String(c.enPalet);
+        this.filas.palets.textContent = String(c.palets);
       }
       const u = c.ultimoPeso;
       this.filas.peso.textContent = u ? `${u.formato} · ${GRAMOS.format(u.gramos)} g` : '–';

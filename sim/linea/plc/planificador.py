@@ -14,6 +14,7 @@ Toma de C1 o del pulmón; deja en la bandeja o en el pulmón. En orden:
   2. **Al retorno:** si nada de lo que falta está al alcance y todas las zonas de C1 al
      alcance del delta están ocupadas, manda al retorno la caja quieta de la última zona, si no
      hace falta para el kit, y espera a que avancen las de atrás. El desvío no ocupa al delta.
+     En cada mirada le dice al retorno si tiene que devolver cajas (`Retorno.mirar`).
   2b. **Al pulmón:** si no se puede desviar (el retorno está ocupado o la última no sobra),
      lleva al pulmón una que no hace falta. Prefiere el formato que menos hay en el pulmón, y
      no guarda más de `TOPE_PULMON` cajas de un formato.
@@ -217,6 +218,9 @@ class Planificador:
             if pts < puntos:
                 mejor, puntos = plan, pts
         libres = [k for k, f in enumerate(self.pulmon) if f is None]
+        if self.retorno is not None:
+            hay = {pi.formato for pi in rastreo.pistas if pi.aceptada} | set(self.pulmon)
+            self.retorno.mirar({f for f in faltan if f not in hay}, mejor is None and lleno)
         desviada = (mejor is None and lleno and self.retorno is not None
                     and self._desviar(t, rastreo, faltan))
         if mejor is None and libres and lleno and not desviada:

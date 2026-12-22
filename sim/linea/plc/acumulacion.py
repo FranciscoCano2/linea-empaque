@@ -25,7 +25,10 @@ Con la cinta de retorno (`retorno.py`), el PLC de las zonas además:
 
 La compuerta pide permiso antes de abrir. Hay lugar si:
   - entre las cajas que hay en C1, las que ya liberó y todavía no entraron y la que va a liberar,
-    quedan por lo menos `RESERVA` zonas vacías. Las cajas se juntan adelante, así que las zonas
+    quedan por lo menos `reserva` zonas vacías: `RESERVA`, o con el retorno, las que el reingreso
+    necesita vacías más una. Con menos, las cajas quietas tapan el lugar del reingreso, el
+    retorno no se vacía, no se puede desviar y la línea se traba. La zona de más deja entrar
+    dos cajas seguidas del retorno. Las cajas se juntan adelante, así que las zonas
     vacías quedan atrás, en la entrada;
   - ninguna de las `ENTRADA` primeras zonas tiene una caja parada: la que llega no la alcanza;
   - no hay una caja del retorno esperando para volver: el reingreso tiene prioridad.
@@ -70,8 +73,11 @@ class _Estado:
 
 
 class Acumulacion:
-    def __init__(self, largo_zona: float, pos_sensores: tuple[float, ...], v_marcha: float, rampa: float):
+    def __init__(self, largo_zona: float, pos_sensores: tuple[float, ...], v_marcha: float, rampa: float,
+                 zona_reingreso: int | None = None):
         n = len(pos_sensores)
+        # el reingreso pide vacías las zonas 0 a zona_reingreso + 1 (`libre_para_reingreso`)
+        self.reserva = RESERVA if zona_reingreso is None else max(RESERVA, zona_reingreso + 3)
         self.largo_zona = largo_zona
         self.pos = tuple(pos_sensores)          # avance de cada sensor en la recta de C1
         self.v_marcha, self.rampa = v_marcha, rampa
@@ -82,7 +88,7 @@ class Acumulacion:
         self.en_camino = 0                      # liberadas por la compuerta que no entraron a C1
         # (t, zona, 1 si arranca o 0 si para) de cada orden a un motor: lo que graba el guion
         self.movimientos: list[tuple[float, int, int]] = []
-        self.contadores = {"entradas": 0, "pases": 0, "tomas": 0, "flancos_ignorados": 0,
+        self.contadores = {"entradas": 0, "pases": 0, "tomas": 0, "flancos_ignorados": 0, "flancos_en_reingreso": 0,
                            "cuenta_negativa": 0, "salida_por_el_final": 0, "entrada_con_zona_ocupada": 0,
                            "desvios": 0, "reingresos": 0}
 
@@ -104,7 +110,7 @@ class Acumulacion:
         e = self.e
         if self.reingreso_pendiente:
             return False
-        if sum(e.cuenta) + self.en_camino + 1 + RESERVA > self.n:
+        if sum(e.cuenta) + self.en_camino + 1 + self.reserva > self.n:
             return False
         return not any(e.cuenta[k] > 0 and not e.marcha[k] for k in range(ENTRADA))
 
@@ -201,7 +207,12 @@ class Acumulacion:
         e.bajas = quedan
         for k in range(n):
             if e.sensor[k] and not sensores[k]:
-                if e.ignorar[k] >= t:
+                if e.forzada[k]:
+                    # zona frenada por el reingreso: no puede entregar una caja. El haz se libera un
+                    # instante mientras la que reingresa se acomoda de costado
+                    if cont is not None:
+                        cont["flancos_en_reingreso"] += 1
+                elif e.ignorar[k] >= t:
                     e.ignorar[k] = -math.inf
                     if cont is not None:
                         cont["flancos_ignorados"] += 1

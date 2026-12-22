@@ -19,6 +19,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from linea.cinematica.brazos import Paletizador, Scara
 from linea.cinematica.delta import Delta, FueraDeAlcance
 
 # grupos de colisión (contype/conaffinity): lo fijo choca con las piezas; la paleta del
@@ -179,6 +180,8 @@ class Disposicion:
     delta: Delta | None = None
     # cámara 2, sobre C1: vuelve a medir la pose después del paso desde la salida (más rápida)
     camara2: np.ndarray | None = None
+    # pase entre dos cintas seguidas: (radio de la barra de punta, luz entre las dos bandas), m
+    pase: tuple[float, float] | None = None
     pulmon: Pulmon | None = None
     # cámara 3, cenital sobre la zona del delta: vuelve a medir las cajas quietas en la cola
     camara3: tuple[float, float, float, float] | None = None     # campo x0, x1, y0, y1
@@ -193,6 +196,11 @@ class Disposicion:
     retorno: Retorno | None = None
     # chapas fijas a la altura de las cintas que cubren la luz entre dos cintas: x0, x1, y0, y1
     puentes: tuple[tuple[float, float, float, float], ...] = ()
+    # final de la línea (solo si el universo encajona)
+    scara: Scara | None = None
+    paletizador: Paletizador | None = None
+    cerradora: tuple[float, float] | None = None        # m: largo del túnel, alto sobre la caja
+    palet_movil: tuple[float, float, float] | None = None   # m, m y s: alto, carrera de salida y su tiempo
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -260,6 +268,7 @@ def cargar(ruta: str | Path) -> Disposicion:
         nombre=cfg["nombre"],
         z_cinta=cfg["z_cinta_mm"] / 1000,
         espesor=cfg["espesor_cinta_mm"] / 1000,
+        pase=(cfg["pase_mm"]["radio_punta"] / 1000, cfg["pase_mm"]["luz"] / 1000) if "pase_mm" in cfg else None,
         cintas=cintas,
         balanza=cfg["balanza"],
         camara1=_mm(cfg["camara1_mm"]),
@@ -302,6 +311,16 @@ def cargar(ruta: str | Path) -> Disposicion:
             disp, delta=_cargar_delta(cfg["delta"], zona.radio if zona else 0.0),
             portico_delta=(po["x"][0] / 1000, po["x"][1] / 1000, po["y"][0] / 1000, po["y"][1] / 1000,
                            po["alto"] / 1000))
+    if "scara" in cfg:
+        s, r, ce = cfg["scara"], cfg["paletizador"], cfg["cerradora"]
+        disp = dataclasses.replace(
+            disp,
+            scara=Scara((s["base_mm"][0] / 1000, s["base_mm"][1] / 1000, 0.0), s["eslabones_mm"][0] / 1000,
+                        s["eslabones_mm"][1] / 1000, int(s["codo"]), s["z_brazos_mm"] / 1000),
+            paletizador=Paletizador(tuple(v / 1000 for v in r["base_mm"]), r["eslabones_mm"][0] / 1000,
+                                    r["eslabones_mm"][1] / 1000, r["muneca_mm"] / 1000),
+            cerradora=(ce["largo_mm"] / 1000, ce["alto_mm"] / 1000),
+            palet_movil=(p["alto"] / 1000, p["carrera_salida"] / 1000, float(p["t_salida_s"])))
     verificar(disp)
     return disp
 
@@ -413,22 +432,32 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     rapidos = set(disp.config.get("controladora", []))
     for t in disp.cintas.values():
         centro = (t.desde + t.hasta) / 2
+        # pase a la cinta que sigue: cada banda da la vuelta sobre una barra de punta fina y entre
+        # las dos queda una luz. La parte plana, que es la que sostiene y arrastra la caja, termina
+        # un radio antes: la caja cruza ese hueco apoyada en una sola cinta hasta pisar la otra.
+        # Los largos y posiciones del Tramo (los que usa el PLC) van hasta el medio de la luz
+        une = [disp.pase is not None and any(o is not t and np.allclose(p, q) for o in disp.cintas.values()
+                                             for q in (o.desde, o.hasta)) for p in (t.desde, t.hasta)]
+        r_punta, luz = disp.pase if disp.pase is not None else (0.0, 0.0)
+        c0, c1 = ((r_punta + luz / 2) if u else 0.0 for u in une)
+        plano = centro + t.direccion * (c0 - c1) / 2
         # la cinta: sin fricción, condim 1 y con prioridad (el avance lo pone cinta.py)
-        caja_fija(t.nombre, [*centro, zc - esp / 2], [t.largo / 2, t.ancho / 2, esp / 2], t.angulo,
+        caja_fija(t.nombre, [*plano, zc - esp / 2], [(t.largo - c0 - c1) / 2, t.ancho / 2, esp / 2], t.angulo,
                   rgba=AZUL_CINTA if t.nombre in rapidos else GRIS_CINTA, friction=[0, 0, 0], condim=1, priority=1)
         # rodillos de punta, por donde da la vuelta la banda, y el motor de cada tramo, colgado
         # debajo del bastidor: cada tramo tiene el suyo. Solo se dibujan (no chocan)
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         q_rodillo = _quat_eje(lateral)
-        for k, s in enumerate((0.0, t.largo)):
+        for k, (s, r) in enumerate(((c0, r_punta if une[0] else esp / 2 + 0.001),
+                                    (t.largo - c1, r_punta if une[1] else esp / 2 + 0.001))):
             p = t.desde + t.direccion * s
             w.add_geom(name=f"rodillo_{t.nombre}_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                       pos=[*map(float, p), zc - esp / 2], quat=q_rodillo,
-                       size=[esp / 2 + 0.001, t.ancho / 2 + 0.006, 0.0], rgba=ACERO, contype=0, conaffinity=0)
+                       pos=[*map(float, p), zc - (r_punta if une[k] else esp / 2)], quat=q_rodillo,
+                       size=[r, t.ancho / 2 + 0.006, 0.0], rgba=ACERO, contype=0, conaffinity=0)
         motor = centro + lateral * (t.ancho / 2 - 0.035)
         caja_fija(f"motor_{t.nombre}", [*motor, zc - esp - 0.04 - 0.035], [min(0.04, t.largo / 4), 0.03, 0.03],
                   t.angulo, rgba=GRIS_MOTOR, choca=False)
-        caja_fija(f"bastidor_{t.nombre}", [*centro, zc - esp - 0.02], [t.largo / 2, t.ancho / 2 + 0.012, 0.02],
+        caja_fija(f"bastidor_{t.nombre}", [*plano, zc - esp - 0.02], [(t.largo - c0 - c1) / 2, t.ancho / 2 + 0.012, 0.02],
                   t.angulo, choca=False)
         for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS else ()):
             pie = t.desde + t.direccion * s

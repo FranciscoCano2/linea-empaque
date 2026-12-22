@@ -145,6 +145,8 @@ def abasto(u, r, disp) -> dict:
     mas_atras = np.full(n, np.inf)
     frenadas = np.zeros(n, dtype=int)
     retenidas = []
+    # la compuerta puede estar más allá del final de la entrada: se cuenta hasta su cara
+    s_cara = max(entrada.largo, float((disp.compuerta.cara - entrada.desde) @ entrada.direccion))
     for p in r.piezas:
         t, pos = np.asarray(p.t), np.asarray(p.pos)
         if len(t) < 2:
@@ -158,9 +160,9 @@ def abasto(u, r, disp) -> dict:
         en_c1 = alto & (y < c1.ancho / 2) & (s >= 0) & (s <= c1.largo) & (v < V_QUIETA)
         np.minimum.at(mas_atras, k0[en_c1], s[en_c1])
         s_in = (p0[:, :2] - entrada.desde) @ entrada.direccion
-        lenta = alto & (s_in >= 0) & (s_in <= entrada.largo) & (v < FRENADA * v_in)
+        lenta = alto & (s_in >= 0) & (s_in <= s_cara) & (v < FRENADA * v_in)
         frenadas[k0[lenta]] += 1
-        if (s_in > entrada.largo).any() or lenta.any():      # llegó a la compuerta o la frenaron
+        if (s_in > s_cara).any() or lenta.any():      # llegó a la compuerta o la frenaron
             retenidas.append(bool(lenta.sum() >= 0.05 * u.muestreo_hz))
     pasada = mas_atras < borde
     mov = r.compuerta.movimientos
@@ -181,6 +183,39 @@ def abasto(u, r, disp) -> dict:
         "desvios": c["retorno_desvios"], "reingresos": c["retorno_reingresos"],
         "retorno_max": c["retorno_max_en_retorno"],
     }
+
+
+def golpes(u, r, disp) -> dict:
+    """Cierres de la compuerta que empujan una caja hacia atrás: la que está más cerca de la cara,
+    sin haber pasado, retrocede más de 1 mm en los 0,4 s que siguen (o hasta que vuelve a abrir)."""
+    cp = disp.compuerta
+    cp_dir = disp.cintas[cp.cinta].direccion
+    lado = np.array([-cp_dir[1], cp_dir[0]])
+    piezas = []
+    for p in r.piezas:
+        if len(p.t) > 1:
+            xy = np.asarray(p.pos)[:, :2] - cp.cara
+            piezas.append((np.asarray(p.t), xy @ cp_dir, np.abs(xy @ lado), u.formatos[p.caja.formato].medias[0]))
+    retrocesos, frentes = [], []
+    mov = r.compuerta.movimientos
+    for j, (t, abre) in enumerate(mov):
+        if abre:
+            continue
+        fin = min(t + 0.4, mov[j + 1][0] if j + 1 < len(mov) else u.duracion)
+        tt = np.arange(t, fin, 0.01)
+        cerca = None
+        for ts, s, y, h in piezas:
+            if not len(tt) or t < ts[0] or tt[-1] > ts[-1] or np.interp(t, ts, y) > 0.15:
+                continue
+            x = np.interp(tt, ts, s)
+            if x[0] - h <= cp.espesor / 2 and (cerca is None or x[0] + h > cerca[0]):
+                cerca = (x[0] + h, float((np.maximum.accumulate(x) - x).max()))
+        if cerca is not None:
+            frentes.append(cerca[0])
+            retrocesos.append(cerca[1])
+    return {"cierres": len(retrocesos), "golpes": sum(x > 1e-3 for x in retrocesos),
+            "retroceso_max_mm": max(retrocesos, default=0.0) * 1000,
+            "frente_mas_cercano_mm": max(frentes, default=math.nan) * 1000}
 
 
 def cinematica(u, r, disp) -> dict:
@@ -244,7 +279,7 @@ def main() -> None:
     sha = hashlib.sha256(datos).hexdigest()
     sha_ref = hashlib.sha256(referencia.read_bytes()).hexdigest() if referencia.exists() else None
     ki, de, ab, ci, to = kits(u, r), destinos(u, r, disp), abasto(u, r, disp), cinematica(u, r, disp), tomas(r)
-    cl = clasificacion(u, r)
+    cl, go = clasificacion(u, r), golpes(u, r, disp)
     mb = len(datos) / 1e6 / (u.duracion / 60)
     lim = Limites()
     pegada = max((x["mm"] for x in sol.caja_pegada.values()), default=0.0)
@@ -289,7 +324,7 @@ def main() -> None:
         "universo": u.nombre, "duracion_s": u.duracion, "mujoco": mujoco.__version__,
         "reloj_precalculo_s": reloj_pre, "reloj_con_observadores_s": reloj,
         "criterio": [{"punto": a, "medido": b, "cumple": None if ok is None else bool(ok)} for a, b, ok in filas],
-        "kits": ki, "destinos": de, "abasto": ab, "cinematica": ci, "tomas": to, "clasificacion": cl,
+        "kits": ki, "destinos": de, "abasto": ab, "cinematica": ci, "tomas": to, "clasificacion": cl, "golpes_compuerta": go,
         "solape_plataforma": sol.plataforma, "solape_caja_pegada": sol.caja_pegada,
         "solape_por_zona": sol.por_zona, "solape_limites_mm": LIMITE_SOLAPE_MM, "solape_por_categoria": sol.peor,
         "contadores": r.contadores,
@@ -302,7 +337,8 @@ def main() -> None:
     for a, b, ok in filas:
         print(f"| {a} | {b} | {'sin medir' if ok is None else 'sí' if ok else '**no**'} |")
     print(f"\n{f(ki['por_minuto'], 1)} kits por minuto; delta ocioso {f(100 * ki['delta_ocioso_fraccion'], 1)} % del tiempo; "
-          f"mal clasificadas {len(cl['mal_clasificadas'])}; {reloj:.0f} s de reloj con observadores. Detalle: {sal}")
+          f"mal clasificadas {len(cl['mal_clasificadas'])}; "
+          f"golpes de la compuerta {go['golpes']} en {go['cierres']} cierres; {reloj:.0f} s de reloj con observadores. Detalle: {sal}")
 
 
 if __name__ == "__main__":

@@ -114,6 +114,7 @@ class GeneradorLinea:
     grupo: dict[str, int]                # formato -> cuerpos que se reciclan
     # formato -> cajas en cada tanda balanceada; None: cada caja se sortea sin mirar las demás
     tanda: dict[str, int] | None = None
+    repone: bool = False                 # cada tanda agrega las cajas que rechazó la balanza
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,17 @@ class CintaU:
     # zona de una acumuladora con la lógica de acumulación sin presión; si no, la zona anda
     # siempre, como una cinta común
     acumula: bool = False
+
+
+@dataclass(frozen=True)
+class Encajonado:
+    """Sección "encajonado": cómo se llena y se cierra la caja de envío y cómo se paletiza."""
+    kits_por_caja: int
+    puesto_cierre: int           # puesto de C3 donde está la cerradora
+    t_cierre: float              # s
+    capas_palet: int
+    cajas_cerradas: int          # cuerpos de caja cerrada (C3 y un palet entero)
+    kits_iniciales: bool         # C2 arranca con kits en las bandejas que ya pasaron por el delta
 
 
 @dataclass(frozen=True)
@@ -170,6 +182,7 @@ class UniversoLinea:
     retiro_rechazo: float                # s en el piso hasta que se recicla una caja perdida
     vaciar_tolva_con: int                # la tolva de rechazo se vacía entera al juntar tantas cajas
     soportes: dict[str, Soporte]
+    encajonado: Encajonado | None         # SCARA, cerradora y paletizador; None: la línea termina en C2
     tol_posicion: float
     tol_giro: float
     config: dict
@@ -220,6 +233,8 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     if not math.isclose(sum(mezcla.values()), 1.0, abs_tol=1e-9):
         raise ValueError("las proporciones de la mezcla tienen que sumar 1")
     tanda = None
+    if g.get("reponer_rechazos") and g.get("tanda") is None:
+        raise ValueError("reponer los rechazos necesita una entrada por tandas")
     if g.get("tanda") is not None:
         tanda = {k: round(p * int(g["tanda"])) for k, p in mezcla.items()}
         if int(g["tanda"]) <= 0 or any(not math.isclose(n, mezcla[k] * int(g["tanda"]), abs_tol=1e-6)
@@ -234,6 +249,11 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         med = s["medidas_mm"]
         soportes[n] = Soporte(s["cinta"], (med["avance"] / 1000, med["ancho"] / 1000, med["alto"] / 1000),
                               s.get("pared_mm", 0) / 1000, s["peso_g"] / 1000, int(s["grupo"]))
+    encajonado = None
+    if "encajonado" in cfg:
+        e = cfg["encajonado"]
+        encajonado = Encajonado(int(e["kits_por_caja"]), int(e["puesto_cierre"]), float(e["t_cierre_s"]),
+                                int(e["capas_palet"]), int(e["cajas_cerradas"]), bool(e.get("kits_iniciales", False)))
     fc1 = cfg["final_c1"]
     if fc1.get("estacion", "retiro") not in ("retiro", "delta"):
         raise ValueError(f"final_c1: estación desconocida {fc1['estacion']!r}")
@@ -262,6 +282,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             defectos=defectos,
             grupo={k: int(v) for k, v in g["grupo"].items()},
             tanda=tanda,
+            repone=bool(g.get("reponer_rechazos", False)),
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,
@@ -273,6 +294,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         retiro_rechazo=float(cfg["retiro_perdidas_s"]),
         vaciar_tolva_con=int(cfg["vaciar_tolva_con"]),
         soportes=soportes,
+        encajonado=encajonado,
         tol_posicion=tol["posicion_mm"] / 1000,
         tol_giro=math.radians(tol["giro_grados"]),
         config=cfg,

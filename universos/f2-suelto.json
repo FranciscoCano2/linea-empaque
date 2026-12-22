@@ -85,6 +85,7 @@
       "F3": 0.33333333333333337
     },
     "tanda": 30,
+    "reponer_rechazos": true,
     "hueco_mm": [
       150,
       230

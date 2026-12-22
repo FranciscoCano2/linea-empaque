@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,6 +49,12 @@ def secuencia(gen: Generador, formato: Formato, velocidad: float, duracion: floa
 
 def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float,
                     duracion: float) -> list[Caja]:
+    """La secuencia entera, sin reposición (ver `flujo_linea`)."""
+    return list(flujo_linea(gen, formatos, velocidad, duracion))
+
+
+def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float,
+                reponer: dict[str, int] | None = None) -> Iterator[Caja]:
     """Cajas de varios formatos, con defectos inyectados, que entran en [0, duracion).
 
     Se sortea el hueco entre el borde trasero de una caja y el delantero de la siguiente,
@@ -63,6 +70,11 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
     Con `gen.tanda`, las cajas vienen en tandas con cantidades fijas de cada formato, en orden
     al azar: cada caja se sortea entre las que le quedan a su tanda. Así el excedente de un
     formato no crece con el tiempo.
+
+    `reponer` son las cajas que rechazó la balanza y todavía no se repusieron, por formato: quien
+    simula lo va sumando. Al empezar cada tanda, la máquina de aguas arriba las agrega a las de
+    la tanda y deja la cuenta en cero. Por eso las cajas salen de a una: el formato de cada una
+    se decide recién cuando se pide.
     """
     if velocidad <= 0:
         raise ValueError("la cinta de entrada tiene que avanzar")
@@ -72,7 +84,7 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
     acum_formato = np.cumsum([gen.mezcla[n] for n in nombres])
     acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
     rng = np.random.Generator(np.random.PCG64(gen.semilla))
-    cajas: list[Caja] = []
+    n_caja = 0
     quedan = [0] * len(nombres)                  # de la tanda en curso
     t = 0.0
     while True:
@@ -88,20 +100,23 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
         if gen.tanda is not None:
             if not any(quedan):
                 quedan = [gen.tanda[n] for n in nombres]
+                if reponer:
+                    quedan = [q + reponer.pop(n, 0) for q, n in zip(quedan, nombres)]
             acum_formato = np.cumsum(quedan) / sum(quedan)
         k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
         if gen.tanda is not None:
             quedan[k] -= 1
         f = formatos[nombres[k]]
-        if cajas:
+        if n_caja:
             # la nueva aparece cuando la anterior dejó libre su largo más el hueco
             t += (2 * f.medias[0] + float(hueco)) / velocidad
         if t >= duracion:
-            return cajas
+            return
         peso = f.peso + f.sigma * float(z)
         defecto = ""
         if gen.defectos and u_defecto < gen.tasa_defectos:
             d = gen.defectos[min(int(np.searchsorted(acum_defecto, u_tipo, side="right")), len(gen.defectos) - 1)]
             defecto = d.nombre
             peso += d.peso_relativo * f.peso
-        cajas.append(Caja(len(cajas), t, float(y), float(giro), float(peso), f.nombre, defecto))
+        yield Caja(n_caja, t, float(y), float(giro), float(peso), f.nombre, defecto)
+        n_caja += 1
