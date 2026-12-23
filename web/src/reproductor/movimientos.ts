@@ -16,6 +16,18 @@ export function ultimoHasta(v: number[], t: number): number {
   return lo - 1;
 }
 
+/** Lo mismo con una lista de movimientos que empiezan con su tiempo. */
+export function ultimoTramo(v: readonly (readonly [number, ...unknown[]])[], t: number): number {
+  let lo = 0;
+  let hi = v.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (v[m][0] <= t) lo = m + 1;
+    else hi = m;
+  }
+  return lo - 1;
+}
+
 /** Avance dentro de un indexado, tau segundos después de que empezó. */
 export function tramoIndexado(ix: Indexado, tau: number): number {
   const a = ix.aceleracion_m_s2;
@@ -95,14 +107,7 @@ export function carreraEn(m: Mecanismo, t: number): number {
 /** Como perfil_tramos de sim/linea/plc/compuerta.py: cada movimiento va del estado anterior
  * a su destino con smoothstep. */
 export function dosPosiciones(p: PerfilDosPosiciones, movs: [number, number][], t: number): number {
-  let lo = 0;
-  let hi = movs.length;
-  while (lo < hi) {
-    const m = (lo + hi) >> 1;
-    if (movs[m][0] <= t) lo = m + 1;
-    else hi = m;
-  }
-  const k = lo - 1;
+  const k = ultimoTramo(movs, t);
   if (k < 0) return p.carrera_m * p.inicial;
   const [t0, destino] = movs[k];
   const origen = k > 0 ? movs[k - 1][1] : p.inicial;

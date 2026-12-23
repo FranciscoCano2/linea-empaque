@@ -1,7 +1,8 @@
 // SCARA y paletizador: ejes en un instante desde las claves del guion y cinemática directa. Las
 // mismas cuentas que sim/linea/cinematica/brazos.py (ahí están los marcos y las convenciones).
 
-import type { Guion, RobotGuion } from './guion';
+import type { Guion, RobotGuion, VentosasGuion } from './guion';
+import { ultimoTramo } from './movimientos';
 
 // m, arranque de las bielas del paralelogramo desde su articulación, en el plano del brazo (r, z)
 const BIELA_1 = [-0.13, 0];
@@ -61,6 +62,19 @@ export function posesRobot(r: RobotGuion, q: ArrayLike<number>, out: Float64Arra
   enPlano(5, rc + BIELA_2[0], zc + BIELA_2[1], phi, b);
   enPlano(6, rc, zc, phi, 0);
   enPlano(7, rm, zm, phi, 0);
+}
+
+/** Cuánto bajó el cilindro `k` en el tiempo de máquina `tm`. La misma cuenta que `Cilindro.estado`
+ * (sim/linea/plc/encajonado.py): arranca con rampa y se frena en seco donde apoya. */
+export function carreraVentosa(v: VentosasGuion, k: number, tm: number): number {
+  const movs = v.cilindros[k].movimientos;
+  const i = ultimoTramo(movs, tm);
+  if (i < 0) return 0;
+  const [t0, desde, hasta] = movs[i];
+  const tau = tm - t0;
+  const rampa = v.velocidad_m_s / v.aceleracion_m_s2;
+  const s = tau < rampa ? (v.aceleracion_m_s2 * tau * tau) / 2 : v.velocidad_m_s * (tau - rampa / 2);
+  return s >= Math.abs(hasta - desde) ? hasta : desde + Math.sign(hasta - desde) * s;
 }
 
 /** Pose con giro `giro` alrededor de z y después elevación `sube` del eje x. */

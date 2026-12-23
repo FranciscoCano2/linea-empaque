@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
+import { carreraVentosa, ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
 import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
 import { ID_SOPORTES } from '../reproductor/guion';
 import type { CintaGuion, Forma, FormaCompuesta, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
@@ -34,6 +34,7 @@ export class Escena {
   private readonly mecanismos: MecanismoDibujado[] = [];
   private readonly delta: THREE.Group[] = []; // en el orden de PIEZAS_DELTA
   private readonly robots: THREE.Group[][] = []; // por robot, en el orden de PIEZAS_ROBOT
+  private readonly ventosas: THREE.Group[][] = []; // por robot; cuelgan de su herramienta
   private readonly posesRobot = new Float64Array(7 * 8);
   private readonly angulos = new Float64Array(4);
   private readonly posesDelta = new Float64Array(7 * PIEZAS_DELTA.length);
@@ -194,7 +195,13 @@ export class Escena {
 
   private armarRobots(): void {
     for (const r of this.guion.encabezado.robots ?? []) {
-      this.robots.push(this.armarMoviles(r.nombre, r.piezas, PIEZAS_ROBOT[r.tipo]));
+      const cilindros = r.ventosas?.cilindros ?? [];
+      const grupos = this.armarMoviles(r.nombre, r.piezas, [...PIEZAS_ROBOT[r.tipo], ...cilindros.map((c) => c.pieza)]);
+      const ventosas = grupos.splice(PIEZAS_ROBOT[r.tipo].length);
+      ventosas.forEach((g, k) => g.position.set(...cilindros[k].pos));
+      if (ventosas.length) grupos[0].add(...ventosas);
+      this.robots.push(grupos);
+      this.ventosas.push(ventosas);
     }
   }
 
@@ -283,6 +290,10 @@ export class Escena {
       grupos.forEach((grupo, i) => {
         grupo.position.fromArray(this.posesRobot, 7 * i);
         grupo.quaternion.fromArray(this.posesRobot, 7 * i + 3);
+      });
+      const v = this.guion.encabezado.robots![k].ventosas;
+      this.ventosas[k].forEach((g, i) => {
+        g.position.z = v!.cilindros[i].pos[2] - carreraVentosa(v!, i, tm);
       });
     });
     this.visibles = visibles;

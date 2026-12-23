@@ -126,6 +126,18 @@ export interface RobotGuion {
   claves: number;
   piezas: Record<string, GeomDelta[]>;
   estados: [number, string][]; // [t, estado al que pasa el PLC]
+  ventosas?: VentosasGuion; // desde F4; antes venían dibujadas en la herramienta
+}
+
+/** Ventosas del SCARA, cada una con su cilindro. Bajan respecto de la herramienta. */
+export interface VentosasGuion {
+  velocidad_m_s: number;
+  aceleracion_m_s2: number;
+  cilindros: {
+    pieza: string; // de `piezas`
+    pos: [number, number, number]; // adentro, en el marco de la herramienta
+    movimientos: [number, number, number][]; // [t de máquina, desde, hasta], en m hacia abajo
+  }[];
 }
 
 /** Hitos del final de la línea. */
