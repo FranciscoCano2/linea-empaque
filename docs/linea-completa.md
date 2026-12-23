@@ -82,6 +82,6 @@ Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `do
 - La pila de planchas la mueve el cargador en forma calculada; cada plancha entra a la simulación cuando la toma el carro.
 - En el reproductor, las cintas cortas de los elevadores no muestran el avance de la banda.
 - Los eslabones del SCARA y del paletizador se dibujan pero no están en MuJoCo; las herramientas están y no chocan. Las distancias se controlaron aparte sobre el guion.
-- La formadora y la cerradora no muestran cómo pliegan el cartón: queda adentro del túnel.
+- La formadora y la cerradora no muestran cómo pliegan el cartón: queda adentro del túnel. **Queda para después de la v0.1** (autor, 23/12/2026): solapas con bisagras que se pliegan a la vista.
 - Las ventosas del SCARA son de largo fijo. Con una carrera propia por ventosa, las cajas de la capa de arriba no caerían.
 - Faltan los tests, la auditoría y el volteador, el modo pack y la HMI completa.
