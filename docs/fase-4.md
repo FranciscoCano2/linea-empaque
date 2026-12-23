@@ -1,6 +1,6 @@
 # F4 · SCARA y caja de envío
 
-> **Estado:** consigna confirmada por el autor el 23/12/2026. También decidió que el plegado visible del cartón queda para después de la v0.1.
+> **Estado:** fase cerrada el 23/12/2026 (`docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`). Consigna confirmada por el autor el mismo día. También decidió que el plegado visible del cartón queda para después de la v0.1.
 
 ## Objetivo
 
