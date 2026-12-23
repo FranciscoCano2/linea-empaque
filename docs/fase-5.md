@@ -1,6 +1,6 @@
 # F5 · Paletizador, optimizador de acomodo y volteador
 
-> **Estado:** propuesta del 23/12/2026, sin confirmar por el autor. No se empezó nada.
+> **Estado:** consigna confirmada por el autor el 23/12/2026, con las cinco decisiones como están.
 
 ## Objetivo
 
@@ -23,7 +23,7 @@ Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
 - **La F1 de canto no se puede tomar.** Apoya sobre 20 mm y la ventosa del delta tiene 40 de diámetro.
 - **De canto pueden volcar.** La F1 vuelca a 3,3 m/s² y la F3, a 3,9. C2 acelera a 2,0 y la cinta de vuelta, a 3,0. Además están los empujadores del retorno, que hoy les pegan acostadas.
 
-## Decisiones a confirmar
+## Decisiones confirmadas con la consigna (23/12/2026)
 
 1. **Un universo nuevo para el canto, `linea-canto`, con sus propios formatos y su caja de envío.** Los actuales no cambian y siguen siendo la prueba con la unidad acostada.
    - Punto de partida: tres formatos de 32 mm de grosor y hasta 90 × 140 mm, y una caja con 93 mm útiles de alto. Por cuenta entran 6 kits de canto contra 4 acostados, con 3 mm entre cajas.
