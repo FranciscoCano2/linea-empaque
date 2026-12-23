@@ -48,10 +48,10 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Límites del paletizador contrastados con hojas de datos y aplicados por eje (ver abajo) (agente: sonnet)
 - [x] Eslabones del paletizador en la simulación. La distancia mínima se mide en `criterio_f5.py` (agente: opus)
 - [x] Optimizador de acomodo en grilla, con tests (`sim/linea/optimizador/acomodo.py`) (agente: opus)
-- [ ] Volteador de 90°: escena, estación del PLC, señales y guion (agente: opus)
-- [ ] Universo `linea-canto`: formatos, caja de envío y acomodo de canto en el delta, el SCARA y el palet (agente: opus)
-- [ ] HMI: orientación elegida y estación del volteador (agente: sonnet)
-- [ ] `scripts/criterio_f5.py` (agente: sonnet)
+- [x] Volteador de 90°: escena, estación del PLC, señales y guion (ver abajo) (agente: opus)
+- [x] Universo `linea-canto`: formatos, caja de envío y acomodo de canto en el delta, el SCARA y el palet (agente: opus)
+- [x] HMI: orientación elegida y estación del volteador (agente: sonnet)
+- [x] `scripts/criterio_f5.py` (agente: sonnet)
 
 ## Prueba de las cajas de canto (23/12/2026)
 
@@ -84,6 +84,30 @@ Contrastados con tres hojas de datos de paletizadores comerciales de tamaño par
 - **Efecto:** ningún movimiento de hoy se alarga. Con los límites y con los eslabones chocando, el guion de `linea-corto` sale idéntico byte a byte.
 
 Fuentes: [ABB IRB 460](https://library.e.abb.com/public/ed4ca7c8f9744f248ebe07af192a2e59/IRB%20460_Datasheet_US%20Letter.pdf), [Yaskawa MPL100II](https://www.yaskawa.eu.com/robotics/robots/palletizing/productdetail/product/mpl100ii_739), [Yaskawa PL80](https://yaskawa.eu.com/robotics/robots/palletizing/productdetail/product/pl80_16733).
+
+## Volteador (23/12/2026)
+
+Es una L de dedos que gira 90° alrededor de su esquina, a los dos costados de una cinta de banda angosta (50 mm). Va entre la salida de la balanza y C1; para hacerle lugar, la entrada se corre 200 mm hacia atrás.
+
+1. La cinta trae la caja acostada hasta que apoya el frente contra los dedos parados.
+2. La cinta frena y la L gira hacia adelante: la caja queda de canto, apoyada en lo que era su frente.
+3. Un haz a 45 mm de altura confirma que quedó parada. Si no, la estación queda en falla y la compuerta no libera más cajas.
+4. La cinta arranca con rampa y entrega la caja a la velocidad de C1. Cuando la caja libró los dedos, la L vuelve.
+
+**El giro no puede ser rápido.** `sim/experimentos/f5_volteador.py` pasa cada formato con tres posiciones de llegada y mide el vaivén al terminar de girar:
+
+| Tiempo de giro | Vaivén máximo (F3, 90 mm de alto) | Ciclo por caja |
+| --- | --- | --- |
+| 0,5 s | **vuelca siempre** (el límite es 19,6°) | 1,58 s |
+| 0,6 s | 9,0° | 1,68 s |
+| 0,7 s | 4,5° | 1,78 s |
+| **0,8 s** | **0,7°** | **1,88 s** |
+
+Se midió con fricción 0,6; en 0,7 y 0,8 s, también con 0,4 y 0,9, y la tabla da el peor caso. Se eligió 0,8 s, con 0,1 s de espera antes de mover la caja. La compuerta de `linea-canto` libera una caja cada 1,9 s o más: unas 30 por minuto, contra 39 de `linea-suelto`.
+
+El universo se valida al cargarlo. Da error si el optimizador elige canto y la disposición no tiene volteador (o al revés), si la compuerta es más rápida que el ciclo, si la cinta del volteador no va a la velocidad de C1 o si el arrastre no se aplica en la base.
+
+**Un palet de `linea-canto` lleva una sola capa** (9 cajas de envío, 54 kits), para que se complete y se cambie en 10 minutos. `linea-suelto` sigue con dos.
 
 ## Cierre de la fase (al final, todo junto)
 

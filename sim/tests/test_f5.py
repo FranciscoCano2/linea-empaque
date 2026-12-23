@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
 import sys
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -14,8 +17,13 @@ sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.cinematica.brazos import Recorrido  # noqa: E402
 from linea.escena import disposicion as dm  # noqa: E402
+from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
+from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador import acomodo as aco  # noqa: E402
+from linea.plc import volteador as vol  # noqa: E402
+from linea.plc.compuerta import perfil_tramos  # noqa: E402
+from linea.plc.emergencia import RAMPA, Parada  # noqa: E402
 from linea.plc.encajonado import EJES_PALETIZADOR, LIMITES_PALETIZADOR  # noqa: E402
 
 MM = 1e-3
@@ -134,3 +142,206 @@ def test_los_limites_del_paletizador_se_respetan_y_no_lo_frenan(u):
             if a[2] == b[2] == 0.98:                         # los traslados de verdad van por arriba
                 assert T == T0
             assert EJES_PALETIZADOR.fuera_de_recorrido(q) is None
+
+
+# --- volteador: el PLC ------------------------------------------------------------------------
+
+DT = 1e-3
+V, A, T_GIRO, T_VUELTA, DEDOS = 0.25, 1.5, 0.8, 0.3, 0.030
+
+
+class _Volteador:
+    """El PLC con una caja ideal: `n` pasos, con los haces que diga `haces(t, volteador)`."""
+
+    def __init__(self):
+        self.v, self.k, self.log = vol.Volteador(V, A, T_GIRO, T_VUELTA, DEDOS), 0, []
+
+    def correr(self, hasta: float, haces) -> None:
+        while self.k * DT < hasta - 1e-9:
+            t = self.k * DT
+            self.v.e = vol.SenalesVolteador(**haces(t, self.v))
+            self.v.scan(t)
+            self.v.volteada = False
+            self.v.avanzar(DT)
+            self.log.append((t, self.v.vel, self.v.angulo(t)[0], self.v.estado, self.v.avance))
+            self.k += 1
+
+
+def _caja_buena(t, v) -> dict:
+    """Llega al tope al segundo 1; parada, corta el haz alto hasta que avanza 25 mm."""
+    girada = bool(v.movimientos) and t >= v.movimientos[0][0] + T_GIRO
+    salio = girada and len(v.motor) > 1 and t > v.motor[1][0] + 0.18
+    return {"tope": t >= 1.0 and not girada, "de_canto": girada and not salio}
+
+
+def test_volteador_ciclo():
+    b = _Volteador()
+    b.correr(4.0, _caja_buena)
+    v, log = b.v, np.array([x[:3] + x[4:] for x in b.log])
+    assert v.volteadas == 1 and v.fallas == 0 and v.lista and v.estado == "espera"
+    t, vel, ang, avance = log.T
+    gira, vuelve = v.movimientos[0][0], v.movimientos[1][0]
+    assert [k for _, k in v.movimientos] == [1, 0] and [k for _, k in v.motor] == [0, 1]
+    assert gira == pytest.approx(1.0 + vol.T_ASIENTO, abs=2 * DT)
+    assert ang.max() == pytest.approx(math.pi / 2)
+    # la cinta no se mueve hasta que la L terminó y la caja está quieta
+    quieta = (t > v.motor[0][0] + V / A + DT) & (t < v.motor[1][0])
+    assert (vel[quieta] == 0).all() and v.motor[1][0] >= gira + T_GIRO + vol.T_QUIETA - 1e-9
+    # y la L no baja hasta que la caja libró los dedos
+    libre = avance[np.searchsorted(t, vuelve)] - avance[np.searchsorted(t, v.motor[1][0])]
+    assert libre >= DEDOS + vol.HOLGURA_DEDOS - 1e-9
+    # el ciclo que se usa para elegir el período de la compuerta es el de verdad
+    fin = next(x[0] for x in b.log if x[0] > vuelve and x[3] == "espera")
+    assert vol.ciclo_minimo(V, A, T_GIRO, T_VUELTA, DEDOS, 0.087) - 0.087 / V == pytest.approx(fin - 1.0, abs=0.01)
+
+
+def test_volteador_falla_si_la_caja_no_queda_de_canto():
+    b = _Volteador()
+    acostada = lambda t, v: {**_caja_buena(t, v), "de_canto": False}
+    b.correr(3.0, acostada)
+    v = b.v
+    assert not v.lista and "canto" in v.motivo_falla and v.vel == 0 and v.volteadas == 0
+    assert v.angulo(3.0)[0] == pytest.approx(math.pi / 2)    # la L sostiene la caja
+    v.rearme = True                                          # la rearman sin arreglarla
+    b.correr(3.5, acostada)
+    assert not v.lista and v.fallas == 2 and v.vel == 0
+    v.rearme = True                                          # ahora sí la pararon
+    b.correr(3.52, lambda t, v: {"de_canto": True})
+    assert v.lista and v.volteadas == 1
+    b.correr(5.0, lambda t, v: {})
+    assert v.estado == "espera" and v.angulo(5.0)[0] == 0 and v.vel == pytest.approx(V)
+
+
+def test_volteador_no_baja_sobre_otra_caja():
+    b = _Volteador()
+    b.correr(3.0, lambda t, v: {**_caja_buena(t, v), "entrada": t > 1.9})
+    v = b.v
+    assert "otra caja" in v.motivo_falla and v.vel == 0 and v.angulo(3.0)[0] == pytest.approx(math.pi / 2)
+    v.rearme = True
+    b.correr(4.0, lambda t, v: {})
+    assert v.lista and v.angulo(4.0)[0] == 0
+
+
+def test_con_el_volteador_en_falla_la_entrada_avisa():
+    from linea.plc import estaciones as est
+    v = _Volteador()
+    v.correr(3.0, lambda t, v: {**_caja_buena(t, v), "de_canto": False})
+    ver = est.secuencia(v.v, est.PASOS_VOLTEADOR)
+    assert ver(3.0) == (est.FALLA, "la caja no quedó de canto")
+
+
+# --- volteador: lo que tiene que cumplir la línea ----------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def canto():
+    return cargar(RAIZ / "universos/linea-canto.json")
+
+
+def test_el_universo_de_canto(canto, u):
+    assert canto.acomodo.elegido.orientacion == "canto" and canto.encajonado.kits_por_caja == 6
+    for f, fm in canto.formatos.items():
+        assert fm.medias == aco.orientar(canto.formatos_entrada[f].medias, "canto")
+        assert fm.medias[0] == pytest.approx(0.016)
+    assert u.formatos is u.formatos_entrada                  # sin volteador es la misma caja
+
+
+def _con(canto, **cambios) -> dict:
+    cfg = json.loads(json.dumps(canto.config))
+    for ruta, x in cambios.items():
+        d = cfg
+        *previos, ultimo = ruta.split("__")
+        for k in previos:
+            d = d[k]
+        d[ultimo] = x
+    return cfg
+
+
+@pytest.mark.parametrize("cambio, error", [
+    ({"disposicion": "modelos/disposiciones/en-u-completa.json"}, "no tiene volteador"),
+    ({"soportes__caja_envio__medidas_mm__alto": 80}, "acostadas"),
+    ({"compuerta__periodo_min_s": 1.5}, "por caja"),
+    ({"cintas__volteador__velocidad_m_s": 0.5}, "velocidad de C1"),
+    ({"arrastre_en_la_base": False}, "base"),
+])
+def test_configuraciones_que_no_pueden_andar(canto, cambio, error):
+    from linea.escena.universo import _cargar_linea
+    cfg = _con(canto, **cambio)
+    if "disposicion" in cambio:
+        del cfg["cintas"]["volteador"]
+    with pytest.raises(ValueError, match=error):
+        correr_linea(dataclasses.replace(_cargar_linea(cfg), duracion=0.01))
+
+
+# --- volteador en la línea, con una parada de emergencia a medio giro ---------------------------
+
+PARADA = Parada(6.40, 7.7, 7.9, 8.1)
+
+
+class _Mira:
+    """Lo que pasa con la L y las cajas en cada paso, sacado de la simulación."""
+
+    def __init__(self):
+        self.t, self.ang, self.cajas, self.geom = [], [], {}, []
+
+    def __call__(self, t, m, d, activas, soportes=()):
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "volteador")
+        g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "volteador_frente_0")
+        self.t.append(t)
+        self.ang.append(float(d.qpos[m.jnt_qposadr[m.body_jntadr[b]]]))
+        self.geom.append(np.concatenate([d.geom_xpos[g], d.geom_xmat[g]]))
+        for a in activas:
+            self.cajas.setdefault(a.pieza.caja.id, []).append((t, a.estado, *d.xpos[a.cuerpo.body], float(d.xmat[a.cuerpo.body][8])))
+
+
+@pytest.fixture(scope="module")
+def con_parada(canto):
+    mira = _Mira()
+    r = correr_linea(dataclasses.replace(canto, duracion=12.0, paradas=(PARADA,)), observador=mira)
+    return r, mira
+
+
+def test_la_parada_agarra_una_caja_a_medio_girar(con_parada):
+    """Si la línea cambia de tiempos hay que elegir otro instante: sin esto, lo demás no prueba nada."""
+    _, mira = con_parada
+    k = np.searchsorted(mira.t, PARADA.t + RAMPA + 0.01)
+    assert math.radians(20) < mira.ang[k] < math.radians(80)
+
+
+def test_la_caja_a_medio_girar_aguanta_la_parada_y_termina_de_canto(con_parada):
+    r, mira = con_parada
+    t, ang = np.array(mira.t), np.array(mira.ang)
+    frenada = (t > PARADA.t + RAMPA + 0.01) & (t < PARADA.marcha)
+    assert np.ptp(ang[frenada]) < 1e-6                       # la caja empuja la bisagra; se corrige en cada paso
+    c = r.contadores
+    assert c["volteador_fallas"] == 0 and c["volteador_volteadas"] >= 2 and c["perdidas"] == 0 and c["rastreo_sin_pista"] == 0
+    girando = 0
+    for h in mira.cajas.values():
+        h = np.array([(x[0], *x[2:]) for x in h if x[1] == "linea"])
+        en_parada = h[(h[:, 0] > PARADA.t + RAMPA + 0.3) & (h[:, 0] < PARADA.marcha)]
+        if len(en_parada) and 0.05 < en_parada[0, 4] < 0.95:
+            girando += 1
+            assert np.ptp(en_parada[:, 1:4], axis=0).max() < 1e-3        # no resbala de los dedos
+        paso = h[h[:, 1] > 1.32]                             # ya en C1
+        if len(paso):
+            assert paso[:, 4].min() > math.cos(math.radians(8))
+    assert girando == 1
+
+
+def test_el_guion_repite_la_l(con_parada):
+    """Con el perfil y el pivote del guion, y el tiempo de máquina, se llega a la pose simulada."""
+    r, mira = con_parada
+    enc = armar_linea(r).encabezado
+    mec = next(x for x in enc["mecanismos"] if x["nombre"] == "volteador_frente_0")
+    p, eje, piv = mec["perfil"], np.array(mec["eje"]), np.array(mec["pivote"])
+    for k in range(3900, len(mira.t), 97):
+        tm = r.reloj.de(mira.t[k] - r.universo.paso)         # la L se ubica antes de dar el paso
+        movs = [(a, b) for a, b in mec["movimientos"] if a <= tm + 1e-9]
+        t_mov = p["t_mov_s"] if movs and movs[-1][1] else p["t_vuelta_s"]
+        x = perfil_tramos(tm, movs, p["carrera_rad"], t_mov, p["inicial"])[0]
+        K = np.array([[0, -eje[2], eje[1]], [eje[2], 0, -eje[0]], [-eje[1], eje[0], 0]])
+        R = np.eye(3) + math.sin(x) * K + (1 - math.cos(x)) * K @ K
+        assert np.abs(piv + R @ (np.array(mec["pos"]) - piv) - mira.geom[k][:3]).max() < 1e-4
+    cinta = next(c for c in enc["cintas"] if c["geom"] == "volteador")
+    assert len(cinta["arranques"]["movimientos"]) == 2 * len([1 for _, k in mec["movimientos"] if k])
+    assert enc["acomodo"]["elegida"] == "canto" and [c["kits"] for c in enc["acomodo"]["candidatos"]] == [4, 6, 0]

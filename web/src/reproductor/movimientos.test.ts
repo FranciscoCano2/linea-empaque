@@ -82,6 +82,23 @@ describe('empujador', () => {
   });
 });
 
+describe('mecanismo que gira', () => {
+  const ele: Mecanismo = {
+    nombre: 'volteador_base_0', tipo: 'caja', medias: [0.04, 0.008, 0.003], pos: [1.15, 0.036, 0.796], quat: [1, 0, 0, 0],
+    color: [1, 1, 1, 1], eje: [0, 1, 0], pivote: [1.195, 0, 0.799],
+    perfil: { tipo: 'dos_posiciones', carrera_rad: Math.PI / 2, t_mov_s: 0.8, t_vuelta_s: 0.3, inicial: 0 },
+    movimientos: [[1, 1], [2, 0]],
+  };
+
+  it('va en t_mov_s y vuelve en t_vuelta_s', () => {
+    expect(carreraEn(ele, 0.9)).toBe(0);
+    expect(carreraEn(ele, 1.4)).toBeCloseTo(Math.PI / 4, 9);
+    expect(carreraEn(ele, 1.9)).toBeCloseTo(Math.PI / 2, 9);
+    expect(carreraEn(ele, 2.15)).toBeCloseTo(Math.PI / 4, 9);
+    expect(carreraEn(ele, 2.31)).toBe(0);
+  });
+});
+
 describe('contadores', () => {
   const enc = {
     flancos: { camara: [1, 2, 3, 4] },

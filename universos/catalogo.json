@@ -5,6 +5,11 @@
     "descripcion": "De la caja suelta al palet: pesaje, armado de kits, encajonado y paletizado."
   },
   {
+    "nombre": "linea-canto",
+    "titulo": "Cajas de canto",
+    "descripcion": "Con cajas de otro tamaño conviene ponerlas de canto: un volteador las gira 90° y entran 6 kits por caja de envío en lugar de 4."
+  },
+  {
     "nombre": "linea-emergencia",
     "titulo": "Parada de emergencia",
     "descripcion": "La línea frena con los robots cargados, se rearma y sigue desde donde quedó."
