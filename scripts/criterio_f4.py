@@ -1,0 +1,254 @@
+"""Criterio de cierre de F4 sobre la simulación: el SCARA y la caja de envío.
+
+Uso (desde la raíz del repo):
+    sim/.venv/Scripts/python scripts/criterio_f4.py universos/linea-suelto.json [--duracion 45]
+
+Corre el universo mirando cada paso y compara con el guion de salidas/guiones/. `--duracion` sirve
+para comprobaciones cortas. Los criterios de F3, la referencia de movimientos de F1 y F2, el
+tiempo de precálculo y los fps van aparte.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "sim"))
+sys.path.insert(0, str(RAIZ / "scripts"))
+
+from criterio_f3 import ANOMALIAS  # noqa: E402
+from linea.escena import disposicion  # noqa: E402
+from linea.escena.final import LUZ_KITS  # noqa: E402
+from linea.escena.linea import correr_linea  # noqa: E402
+from linea.escena.universo import cargar  # noqa: E402
+from linea.guion.formato import armar_linea  # noqa: E402
+from linea.plc.encajonado import EJES_SCARA  # noqa: E402
+from linea.plc.estaciones import FALLA  # noqa: E402
+
+CAIDA_MAX, V_MAX = 1e-3, 0.15        # m y m/s, al dejar una caja
+LUGAR_MAX, GIRO_MAX = 3e-3, 1.0      # m y grados, dentro de la caja de envío
+LUZ_MIN = 0.010                      # m entre el SCARA y lo que no toca
+RITMO_MIN = 10.0                     # kits por minuto
+EJES = ("θ1", "θ2", "h", "θ4")
+
+
+class Mirada:
+    """Lo que se mide en cada paso: cómo se apoya cada caja, qué toca el SCARA y a cuánto pasa de
+    lo demás."""
+
+    CADA_LUZ, CADA_POSE = 20, 50         # pasos
+
+    def __init__(self, u):
+        self.u = u
+        self.k = 0
+        self.scara = None                                # por cuerpo, si es del SCARA
+        self.cajas: dict[int, dict] = {}                 # por id: lo que se midió de cada caja que llevó
+        self.choques: dict[tuple[str, str], tuple[int, float]] = {}      # par de geoms -> (pasos, primer instante)
+        self.luz, self.luz_con, self.luz_t = math.inf, ("", ""), 0.0
+        self.cede = 0.0                                  # m que se corre una caja respecto de su ventosa
+        self._previa = None
+
+    def _preparar(self, m, activas, soportes) -> None:
+        nombre = lambda tipo, i: mujoco.mj_id2name(m, tipo, i) or ""
+        cuerpo, geom = mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_GEOM
+        self.nombre = [nombre(geom, g) for g in range(m.ngeom)]
+        cuerpos = [nombre(cuerpo, b) for b in range(m.nbody)]
+        self.scara = np.array([n.startswith("scara_") for n in cuerpos])
+        self.ventosas = [b for b, n in enumerate(cuerpos) if n.startswith("scara_ventosa_")]
+        # lo que no tiene que tocar: la estructura, los mecanismos y los otros robots. Quedan afuera las
+        # piezas (los choques con ellas se cuentan aparte), el piso y su propia columna
+        libres = {b for b in range(m.nbody) if m.body_jntnum[b] == 1 and m.jnt_type[m.body_jntadr[b]] == mujoco.mjtJoint.mjJNT_FREE
+                  and not cuerpos[b].endswith(("_herramienta", "_plataforma"))}
+        self.propios = np.array([g for g in range(m.ngeom) if self.scara[m.geom_bodyid[g]]])
+        self.ajenos = np.array([g for g in range(m.ngeom) if not self.scara[m.geom_bodyid[g]] and m.geom_bodyid[g] not in libres
+                                and m.geom_type[g] != mujoco.mjtGeom.mjGEOM_PLANE and not self.nombre[g].startswith("scara_")])
+
+    def _luces(self, t, m, d) -> None:
+        a, b = self.propios, self.ajenos
+        cerca = (np.linalg.norm(d.geom_xpos[a][:, None] - d.geom_xpos[b][None], axis=2)
+                 - m.geom_rbound[a][:, None] - m.geom_rbound[b][None])
+        tope = min(self.luz, 0.5)
+        for i, j in np.argwhere(cerca < tope):
+            x = mujoco.mj_geomDistance(m, d, int(a[i]), int(b[j]), tope, None)
+            if x < self.luz:
+                self.luz, self.luz_con, self.luz_t = x, (self.nombre[a[i]], self.nombre[b[j]]), t
+                tope = min(tope, x)
+
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
+        if self.scara is None:
+            self._preparar(m, activas, soportes)
+        self.k += 1
+        if d.ncon:
+            propio = self.scara[m.geom_bodyid[d.contact.geom]].any(axis=1)
+            for i in np.nonzero(propio)[0]:
+                par = tuple(sorted(self.nombre[g] for g in d.contact.geom[i]))
+                n, desde = self.choques.get(par, (0, t))
+                self.choques[par] = (n + 1, desde)
+        if self.k % self.CADA_LUZ == 0:
+            pose = d.xpos[self.ventosas].tobytes()
+            if pose != self._previa:                     # si está quieto, la carrera de otra cosa se ve al arrancar
+                self._previa = pose
+                self._luces(t, m, d)
+            elif self.k % (5 * self.CADA_LUZ) == 0:
+                self._luces(t, m, d)
+        for a in activas:
+            i, b = a.pieza.caja.id, a.cuerpo.body
+            if a.estado == "scara":
+                c = self.cajas.get(i)
+                if c is None:
+                    c = self.cajas[i] = {"formato": a.cuerpo.formato, "v": 0.0, "cae": 0.0, "suelta": None, "pose": None}
+                    v = min(self.ventosas, key=lambda v: float(np.linalg.norm(d.xpos[v][:2] - d.xpos[b][:2])))
+                    c["ventosa"], c["rel"] = v, d.xpos[b] - d.xpos[v]
+                rel = d.xpos[b] - d.xpos[c["ventosa"]]
+                self.cede = max(self.cede, abs(float(rel[2] - c["rel"][2])),
+                                abs(math.hypot(rel[0], rel[1]) - math.hypot(c["rel"][0], c["rel"][1])))
+                c["z"] = float(d.xpos[b][2])
+                if d.qpos[m.jnt_qposadr[m.body_jntadr[c["ventosa"]]]] > 1e-4:    # con su cilindro bajando
+                    c["v"] = max(c["v"], abs(float(d.qvel[a.cuerpo.dof + 2])))
+            elif a.estado == "suelta" and i in self.cajas:
+                c = self.cajas[i]
+                c["suelta"] = c["suelta"] or t
+                if t < c["suelta"] + 1.0:
+                    c["cae"] = max(c["cae"], c["z"] - float(d.xpos[b][2]))
+                    c["v"] = max(c["v"], abs(float(d.qvel[a.cuerpo.dof + 2])))
+                if self.k % self.CADA_POSE == 0:
+                    c["pose"] = self._en_su_caja(d, b, soportes) or c["pose"]
+
+    def _en_su_caja(self, d, b, soportes):
+        """Posición (m), giro e inclinación (rad) de la caja en el marco de la de envío que la lleva."""
+        for s in soportes:
+            if s.pieza.forma != "caja_envio":
+                continue
+            R = d.xmat[s.cuerpo.body].reshape(3, 3)
+            p = R.T @ (d.xpos[b] - d.xpos[s.cuerpo.body])
+            if np.all(np.abs(p) < np.array(self.u.soportes["caja_envio"].medidas) / 2):
+                Q = R.T @ d.xmat[b].reshape(3, 3)
+                giro_envio = math.atan2(R[1, 0], R[0, 0])
+                return p, math.atan2(Q[1, 0], Q[0, 0]), math.acos(min(abs(float(Q[2, 2])), 1.0)), giro_envio
+        return None
+
+
+def lugar_esperado(u, disp, lugares, n: int, formato: str, giro_envio: float) -> tuple[np.ndarray, float]:
+    """Dónde va una caja del kit `n` de la receta: (x, y) y giro en el marco de la caja de envío."""
+    capa, lado = divmod(n, 2)
+    dir_c3 = disp.cintas["c3"].direccion
+    lat = np.array([-dir_c3[1], dir_c3[0]])
+    ancho = 2 * max(u.formatos[f].medias[1] for f in lugares) + LUZ_KITS
+    giro = disp.cintas["c2"].angulo - math.pi * (capa % 2)
+    p = lat * ancho / 2 * (1 if lado == 0 else -1) + lugares[formato] * np.array([math.cos(giro), math.sin(giro)])
+    c, s = math.cos(giro_envio), math.sin(giro_envio)
+    return np.array([c * p[0] + s * p[1], -s * p[0] + c * p[1]]), giro - giro_envio
+
+
+def ejes_medidos(rob, paso: float) -> dict[str, np.ndarray]:
+    """Lo más rápido que fue cada eje, por diferencias entre pasos seguidos, y lo que recorrió."""
+    dt = np.diff(rob.pasos) * paso
+    seguidos = dt < 1.5 * paso
+    v = np.diff(rob.q, axis=0) / dt[:, None]
+    a = np.diff(v, axis=0)[seguidos[1:] & seguidos[:-1]] / paso
+    return {"v": np.abs(v[seguidos]).max(axis=0), "a": np.abs(a).max(axis=0), "recorrido": np.ptp(rob.q, axis=0)}
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("universo")
+    ap.add_argument("--duracion", type=float)
+    args = ap.parse_args()
+    u = cargar(args.universo)
+    if args.duracion is not None:
+        u = dataclasses.replace(u, duracion=args.duracion)
+    disp = disposicion.cargar(u.disposicion)
+    from linea.escena.linea import _lugares_kit
+    lugares = _lugares_kit(u, u.soportes["bandeja"])
+    mira = Mirada(u)
+    t0 = time.perf_counter()
+    r = correr_linea(u, observador=mira)
+    reloj = time.perf_counter() - t0
+    datos = armar_linea(r).a_bytes()
+    sha = hashlib.sha256(datos).hexdigest()
+    ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
+    igual = None if args.duracion is not None or not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
+    f = lambda x, nd=2: f"{x:.{nd}f}".replace(".", ",")
+    cfg, cont, rob = u.encajonado, r.contadores, r.final.robots[0]
+
+    # los kits, en el orden en que los dejó: el n.º dentro de la caja sale de la receta
+    por_kit = sorted((c for c in mira.cajas.values() if c["suelta"]), key=lambda c: c["suelta"])
+    n_v = len(lugares)
+    lejos, torcida, medidas = 0.0, 0.0, 0
+    for j, c in enumerate(por_kit):
+        if c["pose"] is None:
+            continue
+        p, giro, inclina, giro_envio = c["pose"]
+        q, g = lugar_esperado(u, disp, lugares, (j // n_v) % cfg.kits_por_caja, c["formato"], giro_envio)
+        dg = (giro - g + math.pi / 2) % math.pi - math.pi / 2        # girada media vuelta es la misma caja
+        lejos = max(lejos, float(np.linalg.norm(p[:2] - q)))
+        torcida = max(torcida, math.degrees(abs(dg)), math.degrees(inclina))
+        medidas += 1
+    cae = max((c["cae"] for c in por_kit), default=math.nan)
+    v = max((c["v"] for c in por_kit), default=math.nan)
+
+    # C3: entre dos avances entran exactamente los kits de una caja
+    inicios = [r.reloj.real(t) for t in r.inicios_indexado.get("c3", [])]
+    dejados = [t for t, _ in r.final.encajonados]
+    por_avance = [sum(a < t <= b for t in dejados) for a, b in zip([-1.0, *inicios], inicios)]
+    a_medias = [n for n in por_avance if n != cfg.kits_por_caja]
+
+    # el vacío se corta solo con las tres ventosas apoyadas
+    fl = r.senales.flancos
+    activa = lambda n, t: sum(x <= t + 1e-9 for x in fl[n]) % 2 == 1
+    cortes = fl["scara_vacio"][1::2]
+    sin_apoyo = [t for t in cortes if not all(activa(f"scara_apoyo_{k + 1}", t) for k in range(n_v))]
+
+    e = ejes_medidos(rob, u.paso)
+    lim = EJES_SCARA
+    pasa = [n for k, n in enumerate(EJES) if e["v"][k] > lim.v[k] * 1.001 or e["a"][k] > lim.a[k] * 1.01]
+    recorrido = lim.fuera_de_recorrido(rob.q)
+    en_grados = lambda x: [f(x[k] if k == 2 else math.degrees(x[k]), 2 if k == 2 else 0) for k in range(4)]
+    # los eslabones del paletizador solo se dibujan: se acota con lo que alcanza cada uno
+    s, p = disp.scara, disp.paletizador
+    lejos_pale = math.dist(s.base[:2], p.base[:2]) - (s.l1 + s.l2 + 0.1) - (p.l1 + p.l2 + 0.12)
+
+    fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
+    anom = {k: cont[k] for k in (*ANOMALIAS, "final_sin_apoyo") if cont.get(k)}
+    ritmo = len(r.kits) / (u.duracion / 60)
+    mb = len(datos) / 1e6 / (u.duracion / 60)
+    filas = [
+        ("Las cajas cerradas llevan los kits de la receta", f"{len(r.final.cierres)} cerradas, {cont['final_cajas_incompletas']} incompletas",
+         cont["final_cajas_incompletas"] == 0 if r.final.cierres else None),
+        ("C3 avanza solo con la caja llena", f"{len(inicios)} avances, {len(a_medias)} a medio llenar", not a_medias if inicios else None),
+        ("El vacío se corta con las tres cajas apoyadas", f"{len(cortes)} veces, {len(sin_apoyo)} sin apoyar", bool(cortes) and not sin_apoyo),
+        ("Ninguna caja cae más de 1 mm", f"{f(cae * 1000)} mm en {len(por_kit)} cajas", cae < CAIDA_MAX),
+        ("Ninguna apoya a más de 0,15 m/s", f"{f(v, 3)} m/s", v <= V_MAX),
+        ("Cada caja en su lugar (< 3 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {medidas} cajas", lejos < LUGAR_MAX and torcida < GIRO_MAX if medidas else None),
+        ("Ningún eje pasa sus límites", f"velocidad {' / '.join(en_grados(e['v']))}; aceleración {' / '.join(f(x, 1) for x in e['a'])}; "
+         f"recorrido {' / '.join(en_grados(e['recorrido']))}", not pasa and recorrido is None),
+        ("El SCARA no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos", not mira.choques),
+        ("Pasa a 10 mm o más de lo demás", f"{f(mira.luz * 1000, 1)} mm ({mira.luz_con[0]} y {mira.luz_con[1]}, {f(mira.luz_t)} s); paletizador, más de {f(lejos_pale * 1000, 0)} mm",
+         mira.luz >= LUZ_MIN and lejos_pale >= LUZ_MIN),
+        ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
+        ("Al menos 10 kits por minuto", f"{f(ritmo, 1)}", ritmo >= RITMO_MIN if not u.paradas else None),
+        ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
+        ("Guion idéntico al repetir", sha[:16], igual),
+    ]
+    print(f"{u.nombre}, {f(u.duracion, 0)} s, {reloj:.0f} s de reloj\n\n| Criterio | Medido | ¿Cumple? |\n| --- | --- | --- |")
+    for a, b, ok in filas:
+        print(f"| {a} | {b} | {'sin medir' if ok is None else 'sí' if ok else '**no**'} |")
+    print(f"\nUna caja se corre hasta {f(mira.cede * 1000, 3)} mm respecto de su ventosa.")
+    sal = RAIZ / "salidas" / "criterio" / f"{u.nombre}-f4{'-corta' if args.duracion is not None else ''}.json"
+    sal.write_text(json.dumps({"criterio": filas, "fallas": fallas, "contadores": cont}, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
+    return 0 if all(ok or ok is None for _, _, ok in filas) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

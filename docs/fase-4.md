@@ -28,21 +28,33 @@ La estación ya funciona (`docs/linea-completa.md`). En `linea-suelto`, 10 minut
 
 ## Decisiones confirmadas con la consigna (23/12/2026)
 
-1. **Un cilindro corto por ventosa, con 25 mm de carrera.** El SCARA baja hasta que apoya la primera caja; las otras dos ventosas siguen bajando a 0,2 m/s hasta que su caja toca, y recién ahí se corta el vacío. La carrera cubre los 20 mm que hay de diferencia con los formatos actuales.
-   - Suma unos 0,1 s por kit en las capas pares, sobre un ciclo de 3,3 s. El delta entrega un kit cada 5,3 s en promedio, así que hay margen.
+1. **Un cilindro corto por ventosa, con 25 mm de carrera.** El SCARA baja hasta que apoya la primera caja; las otras dos ventosas siguen bajando a 0,14 m/s hasta que su caja toca, y recién ahí se corta el vacío. La carrera cubre los 20 mm que hay de diferencia con los formatos actuales.
+   - La consigna decía 0,2 m/s, pero el criterio pide que ninguna caja apoye a más de 0,15 m/s: se bajó a 0,14.
+   - Suma unos 0,2 s por kit en las capas pares, sobre un ciclo de 3,3 s. El delta entrega un kit cada 5,3 s en promedio, así que hay margen.
    - **La alternativa** es una ventosa con resorte. Es más simple, pero empuja las cajas más altas contra las de abajo y no le avisa nada al PLC.
 2. **Cada ventosa avisa cuándo apoyó.** Son señales nuevas en la tabla de E/S. Si una llega al final de su carrera sin apoyar, la estación pasa a falla y no suelta la caja.
-3. **Límites por articulación.** Se controlan en cada movimiento: si uno los pasa, se alarga su duración. Valores propuestos para el robot genérico:
+3. **Límites por articulación.** Se controlan en cada movimiento: si uno los pasa, se alarga su duración. Valores del robot genérico:
 
    | Eje | Velocidad | Aceleración | Recorrido |
    | --- | --- | --- | --- |
-   | θ1 | 400 °/s | 25 rad/s² | 340° en total |
+   | θ1 | 400 °/s | 25 rad/s² | 270° en total |
    | θ2 | 600 °/s | 40 rad/s² | ±145° |
    | h | 1,0 m/s | 10 m/s² | 200 mm |
    | θ4 | 1000 °/s | 60 rad/s² | ±360° |
 
-   Son redondos y propios, con margen sobre lo que se usa hoy. Al empezar se contrastan con hojas de datos públicas de SCARA de 500 mm de alcance, y si alguno no es razonable se consulta.
-4. **El brazo entra en la simulación.** Los dos eslabones pasan a ser cuerpos que chocan con las cajas. MuJoCo no calcula contactos entre piezas que se mueven por posición y piezas fijas, así que contra la estructura y los otros robots se mide la distancia mínima durante la corrida: tiene que ser de 10 mm o más.
+   Son redondos y propios, con margen sobre lo que se usa hoy. Contrastados el 23/12/2026 con hojas de datos públicas de dos SCARA de 450 a 650 mm de alcance:
+
+   | Eje | Velocidad publicada | Recorrido publicado |
+   | --- | --- | --- |
+   | θ1 | 415 °/s | ±132° y ±140° |
+   | θ2 | 659 °/s (no queda claro a qué tamaño corresponde) | ±150° |
+   | h | 1,02 m/s | 180 y 200 mm |
+   | θ4 | 2400 °/s | ±360° y ±400° |
+
+   - **El hombro se corrigió:** la consigna proponía 340° y los comerciales giran entre 264° y 280°. Quedó en 270°. El ciclo usa 188°, así que no cambia nada de lo que se ve.
+   - Las aceleraciones no se publican; las de la tabla son una estimación.
+   - Fuentes: [Epson LS6-B502S](https://www.epson.eu/en_EU/products/robots/scara-robots/scara-ls6-b502s-rc-90b/p/28438), [ABB IRB 910SC, presentación](https://library.e.abb.com/public/3eb9cb0abf8a45139db9909f1ac0a45d/SCARA_Final%20external_new_0319.pdf) y [ABB IRB 910SC, especificación](https://library.e.abb.com/public/d6fa6536db534bf6992b34242bcc3a46/3HAC056431%20PS%20IRB%20910SC-en.pdf).
+4. **El brazo entra en la simulación.** Los dos eslabones y la herramienta entera pasan a ser cuerpos que chocan con las cajas. MuJoCo no calcula contactos entre piezas que se mueven por posición y piezas fijas, así que contra la estructura y los otros robots se mide la distancia mínima durante la corrida: tiene que ser de 10 mm o más.
 5. **La receta se prueba con más de un caso:** 4 kits por caja, como hoy, y 2 kits (una sola capa). Es un test, no un universo nuevo para el selector.
 6. **Los movimientos de los universos `linea-*` van a cambiar.** Los de F1 y F2 no: tienen que salir idénticos a la referencia. Al cerrar la fase se fija una referencia nueva para los de la línea completa.
 
@@ -66,13 +78,13 @@ La estación ya funciona (`docs/linea-completa.md`). En `linea-suelto`, 10 minut
 
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
-- [ ] Contrastar los límites del SCARA con hojas de datos públicas (agente: haiku)
-- [ ] Límites por articulación en `Recorrido` y su control en cada movimiento (agente: opus)
-- [ ] Ventosas con carrera propia en la escena, y su secuencia en el PLC (agente: opus)
-- [ ] Señales de apoyo, falla y parada con los cilindros en marcha (agente: sonnet)
-- [ ] Eslabones del SCARA en la simulación y medición de la distancia mínima (agente: opus)
-- [ ] Carrera de las ventosas en el guion y en el reproductor (agente: sonnet)
-- [ ] `scripts/criterio_f4.py` (agente: sonnet)
+- [x] Contrastar los límites del SCARA con hojas de datos públicas (agente: haiku)
+- [x] Límites por articulación en `Recorrido` y su control en cada movimiento (agente: opus)
+- [x] Ventosas con carrera propia en la escena, y su secuencia en el PLC (agente: opus)
+- [x] Señales de apoyo, falla y parada con los cilindros en marcha (agente: sonnet)
+- [x] Eslabones del SCARA en la simulación y medición de la distancia mínima (agente: opus)
+- [x] Carrera de las ventosas en el guion y en el reproductor (agente: sonnet)
+- [x] `scripts/criterio_f4.py` (agente: sonnet)
 
 ## Cierre de la fase (al final, todo junto)
 

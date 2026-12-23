@@ -17,7 +17,7 @@ La lógica está en `sim/linea/plc/encajonado.py`, la escena y la simulación en
 
 1. **La cerradora no estaba en el anteproyecto.** La caja de envío es abierta: con ventosas no se la puede tomar desde arriba, y apilar cajas abiertas las apoya sobre paredes de 4 mm. Cerrarla antes de paletizar es lo que hace una línea real, y además saca de la simulación las 12 cajas de adentro.
 2. **Lugares iguales en la bandeja** (cada 105 mm, bandeja de 320 mm). Así un kit girado 180° cae sobre el de abajo caja con caja: la F3 (40 mm) sobre la F1 (20 mm). Cada par de capas queda parejo, de 60 mm.
-3. **Las cajas de la capa de arriba caen hasta 20 mm.** El SCARA lleva las tres cajas con la base al mismo nivel y las de abajo tienen alturas distintas: la F1 apoya, la F2 cae 10 mm y la F3, 20 mm.
+3. **Las cajas de la capa de arriba caían hasta 20 mm.** El SCARA lleva las tres cajas con la base al mismo nivel y las de abajo tienen alturas distintas: la F1 apoyaba, la F2 caía 10 mm y la F3, 20 mm. Resuelto en F4: cada ventosa baja con su propio cilindro hasta que su caja apoya.
 4. **El SCARA va de C2 a C3 por el lado de afuera**, lejos de la cerradora.
 5. **C2 y C3 a demanda.** C2 indexa con el kit completo, si la última bandeja está vacía y el SCARA, arriba. C3 indexa con la caja llena, si la siguiente ya está armada, la cerradora terminó y el último puesto está libre.
 6. **Movimientos de quieto a quieto** (5.º orden), en coordenadas cilíndricas alrededor de cada robot. Son lo más simple; unir la subida, el giro y la bajada ahorra tiempo de ciclo.
@@ -81,7 +81,6 @@ Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `do
 - El palet lleno se queda en la salida: falta quien lo retire (un autoelevador). Tampoco se reponen las planchas ni los palets vacíos.
 - La pila de planchas la mueve el cargador en forma calculada; cada plancha entra a la simulación cuando la toma el carro.
 - En el reproductor, las cintas cortas de los elevadores no muestran el avance de la banda.
-- Los eslabones del SCARA y del paletizador se dibujan pero no están en MuJoCo; las herramientas están y no chocan. Las distancias se controlaron aparte sobre el guion.
+- Los eslabones del paletizador se dibujan pero no están en MuJoCo; su herramienta está y no choca. El SCARA está entero desde F4 y choca con las cajas.
 - La formadora y la cerradora no muestran cómo pliegan el cartón: queda adentro del túnel. **Queda para después de la v0.1** (autor, 23/12/2026): solapas con bisagras que se pliegan a la vista.
-- Las ventosas del SCARA son de largo fijo. Con una carrera propia por ventosa, las cajas de la capa de arriba no caerían.
 - Faltan los tests, la auditoría y el volteador, el modo pack y la HMI completa.

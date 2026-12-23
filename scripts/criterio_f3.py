@@ -42,9 +42,9 @@ QUIETA_MM = 0.01             # mm: con cajas colgando, la soldadura cede unos mi
 ANOMALIAS = ("perdidas", "disparos_perdidos", "plc_sin_confirmar", "plc_sin_formato", "plc_ventana_invadida",
              "rastreo_sin_pista", "rastreo_otro_formato", "delta_tomas_fallidas", "zonas_cuenta_negativa",
              "zonas_salida_por_el_final", "zonas_entrada_con_zona_ocupada", "zonas_en_camino_corregido", "compuerta_dobles",
-             "final_tomas_fallidas", "final_paletizador_fallidas", "final_formadora_fallidas", "final_cajas_incompletas",
+             "final_tomas_fallidas", "final_sin_apoyo", "final_paletizador_fallidas", "final_formadora_fallidas", "final_cajas_incompletas",
              "final_bandejas_con_resto", "rechazadas_retiradas", "aceptadas_en_tolva")
-MAQUINAS = ("delta_plataforma", "scara_herramienta", "paletizador_herramienta", "empujador", "empujador_desvio",
+MAQUINAS = ("delta_plataforma", "scara_herramienta", *(f"scara_ventosa_{k}" for k in range(3)), "paletizador_herramienta", "empujador", "empujador_desvio",
             "empujador_reingreso", "compuerta", "elevador_baja", "elevador_sube", "carro", *(f"palet_{k}" for k in range(8)))
 
 
@@ -95,7 +95,7 @@ class Movimiento:
     MAQUINA, CAJA = 1e-3, 5e-3           # m/s desde los que algo se mueve (una caja apoyada vibra)
     ASENTARSE = 1e-3                     # m que puede correrse una caja al asentarse, con la máquina ya quieta
     DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1",
-          "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara",
+          "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara", **{f"scara_ventosa_{k}": "scara" for k in range(3)},
           "carro": "formadora", "paletizador_herramienta": "paletizador"}
 
     def __init__(self, u):
