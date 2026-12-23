@@ -18,6 +18,8 @@ Es lo que usa el delta para saber dónde tomar. No ve el simulador:
   3c. una caja que vuelve por la cinta de retorno entra al rastreo de nuevo al caer en C1
      (`reingreso`), con el formato que el PLC conocía y la pose que deja el empujador; la
      cámara 2 la vuelve a medir;
+  3d. si hay volteador, la pista de la caja que acaba de voltear pasa a donde la dejó la L, con su
+     largo de canto (`volteada`);
   4. la decisión de la balanza llega en el mismo orden en que pasaron por la cámara. Una
      rechazada se deja de rastrear cuando sale el empujador para ella; si S2 no la confirmó,
      sigue en la línea y se la sigue rastreando (marcada como rechazada).
@@ -46,6 +48,7 @@ class Pista:
     p: np.ndarray                   # m, centro estimado en el plano
     giro: float                     # rad, respecto del avance de la línea
     t_captura: float
+    volteada: bool = False               # el volteador ya la puso de canto
     aceptada: bool | None = None         # None: la balanza todavía no decidió
     empuje_resuelto: bool = False        # rechazada: ya salió el empujador o se sabe que no sale
     # caja real que vio la cámara: solo para medir el error, el rastreo no la usa
@@ -100,6 +103,19 @@ class Rastreo:
         """Una caja vuelve a C1 desde el retorno: pista nueva, con lo que ya decidió la balanza."""
         pista = self.captura(t, formato, largo, p, giro, caja_id)
         pista.aceptada, pista.empuje_resuelto, pista.reingresada = aceptada, True, True
+        pista.volteada = True
+        return pista
+
+    def volteada(self, esquina: np.ndarray, largos: dict[str, float]) -> Pista | None:
+        """El volteador terminó con la primera que no pasó por él: quedó de canto, con lo que era su
+        frente en la esquina de la L. De costado no se corrió."""
+        pista = next((pi for pi in self.pistas if not pi.volteada), None)
+        if pista is None:
+            self.sin_pista += 1
+            return None
+        pista.volteada, pista.largo = True, largos[pista.formato]
+        d = self.recta.direccion
+        pista.p = pista.p + d * (float(np.dot(esquina - pista.p, d)) + pista.largo / 2)
         return pista
 
     def recaptura(self, formato: str, p: np.ndarray, giro: float, distancia_max: float) -> Pista | None:

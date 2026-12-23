@@ -55,6 +55,7 @@ class Tramo:
     hasta: np.ndarray        # m, (x, y)
     ancho: float             # m
     z: float | None = None   # m, altura de la cara de arriba; None: la de todas las cintas
+    banda: float | None = None       # m, ancho de la banda si es más angosta que el bastidor
 
     # cached_property escribe en el __dict__ de la instancia, así que anda con frozen; se
     # calculan una vez porque el bucle de simulación los pide en cada paso
@@ -81,6 +82,7 @@ class Sensor:
     nombre: str
     cinta: str
     pos: np.ndarray          # m, (x, y): el haz cruza la cinta por acá, perpendicular al avance
+    altura: float = 0.005    # m sobre la cinta
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,20 @@ class Compuerta:
     luz: float               # m entre la paleta cerrada y la cinta
     carrera: float           # m que sube para abrir
     t_mov: float             # s que tarda en abrir o en cerrar
+
+
+@dataclass(frozen=True)
+class VolteadorD:
+    """L de dedos que pone las cajas de canto girando 90° alrededor de su esquina, a los costados de
+    una cinta de banda angosta (`plc/volteador.py`)."""
+
+    cinta: str
+    esquina: np.ndarray      # m, (x, y): el eje de giro, donde está la cara de los dedos parados
+    base: float              # m, dedos sobre los que llega acostada
+    frente: float            # m, dedos contra los que se detiene; al final quedan debajo de la caja
+    rampa: float             # m/s², de su cinta
+    t_giro: float            # s
+    t_vuelta: float          # s
 
 
 @dataclass(frozen=True)
@@ -233,11 +249,13 @@ class Disposicion:
     # final de la línea (solo si el universo encajona)
     scara: Scara | None = None
     paletizador: Paletizador | None = None
+    r_ventosa_scara: float = 0.018                      # m, radio de sus ventosas
     cerradora: tuple[float, float] | None = None        # m: largo del túnel, alto sobre la caja
     alto_palet: float = 0.0                             # m
     elevadores: Elevadores | None = None
     formadora: FormadoraD | None = None
     transportador: TransportadorPalets | None = None
+    volteador: VolteadorD | None = None
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -288,11 +306,11 @@ def _leer(ruta: Path) -> dict:
 def cargar(ruta: str | Path) -> Disposicion:
     cfg = _leer(Path(ruta))
     cintas: dict[str, Tramo] = {}
-    sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"])) for n, s in cfg["sensores"].items()}
+    sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"]), s.get("altura_mm", 5) / 1000) for n, s in cfg["sensores"].items()}
     acumuladoras = {}
     for n, c in cfg["cintas"].items():
         recta = Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000,
-                      c["z_mm"] / 1000 if "z_mm" in c else None)
+                      c["z_mm"] / 1000 if "z_mm" in c else None, c["banda_mm"] / 1000 if "banda_mm" in c else None)
         if "zonas" not in c:
             cintas[n] = recta
             continue
@@ -370,6 +388,7 @@ def cargar(ruta: str | Path) -> Disposicion:
                         s["eslabones_mm"][1] / 1000, int(s["codo"]), s["z_brazos_mm"] / 1000),
             paletizador=Paletizador(tuple(v / 1000 for v in r["base_mm"]), r["eslabones_mm"][0] / 1000,
                                     r["eslabones_mm"][1] / 1000, r["muneca_mm"] / 1000),
+            r_ventosa_scara=s.get("ventosa_mm", 36) / 2000,
             cerradora=(ce["largo_mm"] / 1000, ce["alto_mm"] / 1000),
             alto_palet=p["alto"] / 1000)
         e, f, tp = cfg["elevadores"], cfg["formadora"], cfg["transportador_palets"]
@@ -382,6 +401,11 @@ def cargar(ruta: str | Path) -> Disposicion:
                                  f["despegue_mm"] / 1000, float(f["t_carro_s"]), float(f["t_cargador_s"])),
             transportador=TransportadorPalets(tp["alto_mm"] / 1000, tp["paso_mm"] / 1000, float(tp["t_paso_s"]),
                                               float(tp["t_baja_pila_s"])))
+    if "volteador" in cfg:
+        v = cfg["volteador"]
+        disp = dataclasses.replace(disp, volteador=VolteadorD(
+            v["cinta"], _mm(v["esquina_mm"]), v["base_mm"] / 1000, v["frente_mm"] / 1000, float(v["rampa_m_s2"]),
+            v["t_giro_ms"] / 1000, v["t_vuelta_ms"] / 1000))
     verificar(disp)
     return disp
 
@@ -421,6 +445,14 @@ def verificar(disp: Disposicion) -> None:
                              f"empujadores desvio y reingreso")
         if "c1" not in disp.acumuladoras or not 0 <= disp.retorno.zona_reingreso < len(disp.acumuladoras["c1"].zonas):
             raise ValueError(f"disposición {disp.nombre}: el retorno vuelve a una zona de C1 que no existe")
+    if disp.volteador is not None:
+        v = disp.volteador
+        if v.cinta not in disp.cintas or not {"v_entrada", "v_tope", "v_de_canto"} <= set(disp.sensores):
+            raise ValueError(f"disposición {disp.nombre}: el volteador necesita su cinta y los sensores v_entrada, v_tope y v_de_canto")
+        t = disp.cintas[v.cinta]
+        s = t.avance(v.esquina)
+        if s - v.base < 0 or s + v.frente > t.largo or t.banda is None or t.banda / 2 > Y_DEDOS - ANCHO_DEDO / 2 - 0.001:
+            raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
     for a in disp.acumuladoras.values():
         if min(np.diff([0.0, *a.pos_sensores])) <= 0 or a.rampa <= 0:
             raise ValueError(f"disposición {disp.nombre}: zonas mal definidas en {a.recta.nombre!r}")
@@ -495,6 +527,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     for t in disp.cintas.values():
         zc = z_comun if t.z is None else t.z
         centro = (t.desde + t.hasta) / 2
+        banda = t.ancho if t.banda is None else t.banda
         # pase a la cinta que sigue: cada banda da la vuelta sobre una barra de punta fina y entre
         # las dos queda una luz. La parte plana, que es la que sostiene y arrastra la caja, termina
         # un radio antes: la caja cruza ese hueco apoyada en una sola cinta hasta pisar la otra.
@@ -505,7 +538,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         c0, c1 = ((r_punta + luz / 2) if u else 0.0 for u in une)
         plano = centro + t.direccion * (c0 - c1) / 2
         # la cinta: sin fricción, condim 1 y con prioridad (el avance lo pone cinta.py)
-        caja_fija(t.nombre, [*plano, zc - esp / 2], [(t.largo - c0 - c1) / 2, t.ancho / 2, esp / 2], t.angulo,
+        caja_fija(t.nombre, [*plano, zc - esp / 2], [(t.largo - c0 - c1) / 2, banda / 2, esp / 2], t.angulo,
                   rgba=AZUL_CINTA if t.nombre in rapidos else GRIS_CINTA, friction=[0, 0, 0], condim=1, priority=1)
         # rodillos de punta, por donde da la vuelta la banda, y el motor de cada tramo, colgado
         # debajo del bastidor: cada tramo tiene el suyo. Solo se dibujan (no chocan)
@@ -516,7 +549,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
             p = t.desde + t.direccion * s
             w.add_geom(name=f"rodillo_{t.nombre}_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
                        pos=[*map(float, p), zc - (r_punta if une[k] else esp / 2)], quat=q_rodillo,
-                       size=[r, t.ancho / 2 + 0.006, 0.0], rgba=ACERO, contype=0, conaffinity=0)
+                       size=[r, banda / 2 + 0.006, 0.0], rgba=ACERO, contype=0, conaffinity=0)
         motor = centro + lateral * (t.ancho / 2 - 0.035)
         caja_fija(f"motor_{t.nombre}", [*motor, zc - esp - 0.04 - 0.035], [min(0.04, t.largo / 4), 0.03, 0.03],
                   t.angulo, rgba=GRIS_MOTOR, choca=False)
@@ -600,7 +633,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                    for r, lat, a0, a1 in abiertas if abs(np.dot(s.pos - r.desde, lat)) < r.ancho / 2):
                 continue
             # del bastidor de la cinta hasta 5 cm sobre la superficie
-            z0, z1 = zc - esp - 0.04, zc + 0.05
+            z0, z1 = zc - esp - 0.04, zc + max(0.05, s.altura + 0.01)
             caja_fija(f"sensor_{s.nombre}_{k}", [*p, (z0 + z1) / 2], [0.008, 0.008, (z1 - z0) / 2], t.angulo,
                       rgba=VERDE_ESTACION, choca=False)
 
@@ -650,6 +683,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         caja_fija("compuerta_viga", [*centro, z_top], [0.015, t.ancho / 2 + 0.04, 0.012], t.angulo, choca=False)
         caja_fija("compuerta_cilindro", [*centro, z_top - 0.035], [0.015, 0.025, 0.025], t.angulo, choca=False)
 
+    if disp.volteador is not None:
+        _armar_volteador(w, disp.volteador, disp.cintas[disp.volteador.cinta], zc, caja_fija)
+
     if disp.delta is not None:
         _armar_delta(w, disp, caja_fija)
 
@@ -687,6 +723,42 @@ def _armar_empujador(w, nombre: str, e: Empujador, t: Tramo, zc: float, caja_fij
     caja_fija(f"{nombre}_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
     caja_fija(f"{nombre}_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
               choca=False)
+
+
+# volteador: medidas de la L, a cada lado de la banda
+Y_DEDOS, ANCHO_DEDO, GROSOR_DEDO = 0.036, 0.016, 0.006      # m
+BAJO_LA_BANDA = 0.001        # m que quedan los dedos acostados por debajo de la banda: no frenan la caja
+Y_PLACA = 0.082              # m, placa que lleva los dedos: pasa por afuera de la caja más ancha
+
+
+def _armar_volteador(w, v: VolteadorD, t: Tramo, zc: float, caja_fija) -> None:
+    """La L gira en una bisagra, movida en forma cinemática por el simulador. No cruza la banda: son dos
+    mitades iguales, cada una con sus dedos, un travesaño, la placa que los lleva al eje y su motor. El
+    eje pasa por la esquina de la L, así que los dedos parados terminan donde estaban los acostados."""
+    ca, sa = math.cos(t.angulo / 2), math.sin(t.angulo / 2)
+    lat = np.array([-t.direccion[1], t.direccion[0]])
+    b = w.add_body(name="volteador", pos=[*map(float, v.esquina), zc - BAJO_LA_BANDA], quat=[ca, 0.0, 0.0, sa], gravcomp=1.0)
+    b.add_joint(name="volteador", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0.0, 1.0, 0.0],
+                range=[0.0, math.pi / 2], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+    e, x_t = GROSOR_DEDO / 2, -v.base * 0.7                  # x_t: dónde cruza el travesaño
+    kw = dict(rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[MU_PALETA, 0.005, 0.0001], priority=2,
+              group=GRUPO_PALETAS)
+    for k, lado in enumerate((1, -1)):
+        cajas = {
+            "base": ([-v.base / 2, lado * Y_DEDOS, -e], [v.base / 2, ANCHO_DEDO / 2, e]),
+            "frente": ([e, lado * Y_DEDOS, (v.frente - 2 * e) / 2], [e, ANCHO_DEDO / 2, (v.frente + 2 * e) / 2]),
+            "travesano": ([x_t, lado * (Y_DEDOS + Y_PLACA) / 2, -3 * e], [0.006, (Y_PLACA - Y_DEDOS) / 2 + 0.002, e]),
+            "placa": ([x_t / 2, lado * Y_PLACA, -2 * e], [-x_t / 2 + 0.006, 0.002, 2 * e]),
+        }
+        for n, (pos, medias) in cajas.items():
+            b.add_geom(name=f"volteador_{n}_{k}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=pos, size=medias, mass=0.5, **kw)
+        b.add_geom(name=f"volteador_eje_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[0.0, lado * (Y_PLACA + 0.03), 0.0],
+                   quat=_quat_eje([0.0, 1.0]), size=[0.005, 0.03, 0.0], mass=0.5, **{**kw, "rgba": ACERO})
+        # motor y soporte hasta el piso, quietos
+        p = v.esquina + lat * lado * (Y_PLACA + 0.09)
+        caja_fija(f"volteador_motor_{k}", [*p, zc - BAJO_LA_BANDA], [0.028, 0.035, 0.028], t.angulo, rgba=GRIS_MOTOR, choca=False)
+        z1 = zc - BAJO_LA_BANDA - 0.028
+        caja_fija(f"volteador_soporte_{k}", [*p, z1 / 2], [0.02, 0.02, z1 / 2], t.angulo, choca=False)
 
 
 # nombres de los cuerpos móviles del delta (mocap): el simulador los ubica con la FK

@@ -23,7 +23,7 @@ from linea.cinematica.brazos import Paletizador, Recorrido, Scara
 from linea.cinematica.delta import FueraDeAlcance
 from linea.escena import disposicion as disp_mod
 from linea.escena.final import piezas_scara, ventosas_scara
-from linea.escena.linea import _lugares_kit, armar_modelo, correr_linea
+from linea.escena.linea import armar_modelo, correr_linea
 from linea.escena.universo import RAIZ, cargar
 from linea.guion.formato import CLAVE, CLAVE_DELTA, RES_EJE, RES_POS, VERSION_LINEA, Guion, armar_linea
 from linea.plc import estaciones as est
@@ -115,7 +115,7 @@ def _guion_chico(con_ventosas: bool, scara: Scara, puntas) -> Guion:
     claves = np.zeros(2, dtype=CLAVE)
     claves["t"], claves["p"], claves["q"] = [0, 0.5], [[0.01, 0.02, -0.03], [0.01, 0.02, -0.05]], [[32767, 0, 0, 0]] * 2
     robot = {"nombre": "scara", "tipo": "scara", "paso_s": DT, "claves": 4, "estados": [],
-             "medidas": {k: v for k, v in dataclasses.asdict(scara).items()}, "piezas": piezas_scara(scara, puntas)}
+             "medidas": {k: v for k, v in dataclasses.asdict(scara).items()}, "piezas": piezas_scara(scara, puntas, 0.018)}
     if con_ventosas:
         robot["ventosas"] = {"velocidad_m_s": V_CILINDRO, "aceleracion_m_s2": A_CILINDRO,
                              "cilindros": [{"pieza": "ventosa_0", "pos": [0, 0, 0], "movimientos": [[0.1, 0, 0.02]]}]}
@@ -134,7 +134,7 @@ def _cilindro_de_prueba() -> Cilindro:
 
 
 def datos_para_la_web(disp, u) -> dict:
-    puntas = ventosas_scara(u, _lugares_kit(u, u.soportes["bandeja"]))
+    puntas = ventosas_scara(u, u.lugares_kit())
     casos = []
     for b in (disp.scara, disp.paletizador):
         medidas = {k: v for k, v in dataclasses.asdict(b).items()}
@@ -184,7 +184,7 @@ def escribir_datos_web() -> None:
 
 
 def test_un_guion_de_f3_se_sigue_leyendo(disp, u):
-    puntas = ventosas_scara(u, _lugares_kit(u, u.soportes["bandeja"]))
+    puntas = ventosas_scara(u, u.lugares_kit())
     viejo = Guion.de_bytes(_guion_chico(False, disp.scara, puntas).a_bytes())
     assert "ventosas" not in viejo.encabezado["robots"][0] and len(viejo.claves_robots[0]) == 4
 
@@ -408,7 +408,7 @@ def test_cada_caja_de_envio_lleva_su_receta(corrida, disp):
     for a, b in zip([-1.0, *c["c3"]], c["c3"]):
         assert sum(a < t <= b for t, _ in c["encajonados"]) == c["kits"]
     u = c["u"]
-    lugares = _lugares_kit(u, u.soportes["bandeja"])
+    lugares = u.lugares_kit()
     sueltas = sorted((x for x in c["cajas"] if x["suelta"]), key=lambda x: x["suelta"])
     con_pose = [(j, x) for j, x in enumerate(sueltas) if x["pose"] is not None]
     assert len(con_pose) >= 3 * c["kits"]

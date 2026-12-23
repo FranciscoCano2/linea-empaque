@@ -94,7 +94,7 @@ class Movimiento:
     CADA = 10
     MAQUINA, CAJA = 1e-3, 5e-3           # m/s desde los que algo se mueve (una caja apoyada vibra)
     ASENTARSE = 1e-3                     # m que puede correrse una caja al asentarse, con la máquina ya quieta
-    DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1",
+    DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1", "volteador": "volteador",
           "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara", **{f"scara_ventosa_{k}": "scara" for k in range(3)},
           "carro": "formadora", "paletizador_herramienta": "paletizador"}
 
@@ -114,7 +114,8 @@ class Movimiento:
     def _de_caja(self, a, p) -> str | None:
         if a.estado != "linea" or abs(p[2] - self.disp.z_cinta) > 0.05:
             return None
-        medio = self.u.formatos[a.cuerpo.formato].medias[0]
+        vd = self.disp.volteador                         # hasta ahí van acostadas
+        medio = (self.u.formatos_entrada if vd is not None and p[0] < vd.esquina[0] else self.u.formatos)[a.cuerpo.formato].medias[0]
         if abs(p[1]) > self.disp.cintas["salida"].ancho / 2:
             return "c1" if self.disp.retorno is not None and p[0] > self.s3 else None
         if p[0] - medio >= self.s3:
@@ -148,7 +149,8 @@ class Movimiento:
             if estacion is not None and antes is not None and (dx := float(np.abs(x - antes).max())) > v * dt:
                 mueve[estacion] = max(mueve.get(estacion, 0.0), math.inf if v == self.MAQUINA else dx)
         for b, e in self.maquinas.items():
-            mirar(b, d.xpos[b].copy(), e, self.MAQUINA)
+            # la L del volteador gira sin moverse de su eje
+            mirar(b, (d.xquat if e == "volteador" else d.xpos)[b].copy(), e, self.MAQUINA)
         for a in activas:
             p = d.xpos[a.cuerpo.body]
             mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_caja(a, p), self.CAJA)

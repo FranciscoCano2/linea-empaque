@@ -43,6 +43,7 @@ export class Escena {
   private readonly matriz = new THREE.Matrix4();
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
+  private readonly eje = new THREE.Vector3();
   private readonly uno = new THREE.Vector3(1, 1, 1);
   private movida = false; // el visitante ya eligió su vista
   visibles = 0;
@@ -274,6 +275,14 @@ export class Escena {
     }
     for (const { malla, mecanismo: m } of this.mecanismos) {
       const x = carreraEn(m, tm);
+      if (m.pivote) {
+        // gira alrededor del eje que pasa por el pivote
+        this.p.fromArray(m.pivote);
+        this.q.setFromAxisAngle(this.eje.fromArray(m.eje), x);
+        malla.position.fromArray(m.pos).sub(this.p).applyQuaternion(this.q).add(this.p);
+        malla.quaternion.set(m.quat[1], m.quat[2], m.quat[3], m.quat[0]).premultiply(this.q);
+        continue;
+      }
       malla.position.set(m.pos[0] + x * m.eje[0], m.pos[1] + x * m.eje[1], m.pos[2] + x * m.eje[2]);
     }
     if (this.delta.length) {

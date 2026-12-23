@@ -28,7 +28,7 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f3 import ANOMALIAS  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
-from linea.escena.final import APOYO_VERTICAL, elegir_acomodo  # noqa: E402
+from linea.escena.final import APOYO_VERTICAL  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
@@ -50,6 +50,7 @@ class Mirada:
     # pasos entre mediciones de distancia, con el SCARA en marcha y quieto (en 2 ms, la punta de la
     # placa recorre 5 mm), y entre las de la pose de cada caja
     CADA_LUZ, CADA_LUZ_QUIETO, CADA_POSE = 2, 10, 50
+    ROBOT = "scara"
     # de donde toma el kit y donde lo deja: ahí la carga llega a propósito
     DESTINOS = ("c2", "c3")
 
@@ -59,8 +60,8 @@ class Mirada:
         self.scara = None                                # por cuerpo, si es del SCARA
         self.cajas: dict[int, dict] = {}                 # por id: lo que se midió de cada caja que llevó
         self.choques: dict[tuple[str, str], tuple[int, float]] = {}      # par de geoms -> (pasos, primer instante)
-        self.luz = {"scara": (math.inf, "", "", 0.0), "carga": (math.inf, "", "", 0.0)}      # m, entre qué geoms y cuándo
-        self.mide = {"scara": 0, "carga": 0}             # cuántas veces se midió
+        self.luz = {self.ROBOT: (math.inf, "", "", 0.0), "carga": (math.inf, "", "", 0.0)}      # m, entre qué geoms y cuándo
+        self.mide = {self.ROBOT: 0, "carga": 0}          # cuántas veces se midió
         self.cede = 0.0                                  # m que se corre una caja respecto de su ventosa
         self._previa = None
 
@@ -69,7 +70,7 @@ class Mirada:
         cuerpo, geom = mujoco.mjtObj.mjOBJ_BODY, mujoco.mjtObj.mjOBJ_GEOM
         self.nombre = [nombre(geom, g) for g in range(m.ngeom)]
         cuerpos = [nombre(cuerpo, b) for b in range(m.nbody)]
-        self.scara = np.array([n.startswith("scara_") for n in cuerpos])
+        self.scara = np.array([n.startswith(f"{self.ROBOT}_") for n in cuerpos])
         self.ventosas = [b for b, n in enumerate(cuerpos) if n.startswith("scara_ventosa_")]
         # lo que no tiene que tocar: la estructura, los mecanismos y los otros robots. Quedan afuera las
         # piezas (los choques con ellas se cuentan aparte), el piso y su propia columna
@@ -77,8 +78,8 @@ class Mirada:
                   and not cuerpos[b].endswith(("_herramienta", "_plataforma"))}
         self.propios = np.array([g for g in range(m.ngeom) if self.scara[m.geom_bodyid[g]]])
         self.ajenos = np.array([g for g in range(m.ngeom) if not self.scara[m.geom_bodyid[g]] and m.geom_bodyid[g] not in libres
-                                and m.geom_type[g] != mujoco.mjtGeom.mjGEOM_PLANE and not self.nombre[g].startswith("scara_")])
-        self.para_la_carga = np.array([g for g in self.ajenos if self.nombre[g] not in self.DESTINOS])
+                                and m.geom_type[g] != mujoco.mjtGeom.mjGEOM_PLANE and not self.nombre[g].startswith(f"{self.ROBOT}_")])
+        self.para_la_carga = np.array([g for g in self.ajenos if not self.nombre[g].startswith(self.DESTINOS)])
 
     def _luces(self, que: str, a, b, t, m, d) -> None:
         """La menor distancia entre los geoms `a` y los `b`. Primero se descartan los pares lejanos
@@ -172,7 +173,7 @@ class Mirada:
 
 def lugar_esperado(u, disp, lugares, n: int, formato: str, giro_envio: float) -> tuple[np.ndarray, float]:
     """Dónde va una caja del kit `n` de la receta: (x, y) y giro en el marco de la caja de envío."""
-    l = elegir_acomodo(u, lugares).elegido.lugares[n]
+    l = u.acomodo.elegido.lugares[n]
     dir_c3 = disp.cintas["c3"].direccion
     lat = np.array([-dir_c3[1], dir_c3[0]])
     giro = disp.cintas["c2"].angulo - math.pi * l.girado
@@ -200,8 +201,7 @@ def main() -> int:
     if args.duracion is not None:
         u = dataclasses.replace(u, duracion=args.duracion)
     disp = disposicion.cargar(u.disposicion)
-    from linea.escena.linea import _lugares_kit
-    lugares = _lugares_kit(u, u.soportes["bandeja"])
+    lugares = u.lugares_kit()
     mira = Mirada(u)
     t0 = time.perf_counter()
     r = correr_linea(u, observador=mira)

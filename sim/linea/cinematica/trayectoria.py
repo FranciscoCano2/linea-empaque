@@ -48,13 +48,19 @@ class Limites:
     fraccion_vertical: float = 0.6
     w_max: float = 15.0              # rad/s del giro
     # m que sube o baja derecho, sin moverse en el plano: por defecto, más que la caja más alta
-    # (40 mm), para tomar de la cola o dejar entre cajas; el planificador lo achica donde puede
+    # (40 mm), para tomar de la cola o dejar entre cajas; el planificador lo achica donde puede.
+    # Con cajas más altas, `para_cajas_de` lo agranda
     despegue: float = 0.045
     # m: altura mínima del TCP al cruzar. Con la caja más alta colgada, su base pasa 25 mm sobre
     # la cara de arriba de un kit en la bandeja (0,855 m); el planificador la baja si va vacío
     z_paso: float = 0.92
     resolucion: float = 0.0005       # s, de la búsqueda de la duración horizontal
     dt_control: float = 0.002        # s entre muestras al verificar los límites
+
+    @staticmethod
+    def para_cajas_de(alto: float, z_bandeja: float) -> "Limites":
+        """`alto`: el de la caja más alta. Con 40 mm da los valores por defecto."""
+        return Limites(despegue=round(alto + 0.005, 6), z_paso=round(z_bandeja + 2 * alto + 0.025, 6))
 
 
 @dataclass(frozen=True)

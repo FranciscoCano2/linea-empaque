@@ -26,6 +26,16 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `s2` | DI | Haz antes del empujador: confirma una caja rechazada |
 | `empujador` | DO | Empujador de rechazo afuera |
 
+## Volteador
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `volteador_entrada` | DI | Haz al comienzo de la cinta del volteador: hay una caja entrando |
+| `volteador_tope` | DI | Haz antes de los dedos: hay una caja contra ellos |
+| `volteador_cinta` | DO | Motor de la cinta del volteador |
+| `volteador_girar` | DO | La L gira hacia adelante; sin la orden, vuelve |
+| `volteador_de_canto` | DI | Haz alto después de los dedos: la caja quedó parada |
+
 ## C1 y retorno
 
 | Señal | Clase | Descripción |

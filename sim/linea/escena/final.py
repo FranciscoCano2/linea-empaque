@@ -23,7 +23,6 @@ import mujoco
 import numpy as np
 
 from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
-from ..optimizador import acomodo as aco
 from ..plc import estaciones as est
 from ..plc.senales import VENTOSAS_SCARA
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
@@ -62,16 +61,7 @@ def ventosas_scara(u, lugares: dict[str, float]) -> dict[str, tuple[float, float
     return {f: (x, altos[f] - min(altos.values())) for f, x in lugares.items()}
 
 
-def elegir_acomodo(u, lugares: dict[str, float]) -> aco.Eleccion:
-    """El optimizador, con las medidas del universo: las cajas como entran a la línea y lo útil de la de envío."""
-    envio = u.soportes["caja_envio"]
-    largo, ancho, alto = envio.medidas
-    interior = (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared)
-    return aco.elegir({f: tuple(2 * v for v in u.formatos[f].medias) for f in lugares}, lugares,
-                      aco.paso_entre_lugares(lugares), interior)
-
-
-def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]]) -> dict[str, list[dict]]:
+def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float) -> dict[str, list[dict]]:
     """Formas de cada pieza móvil, en el marco de `Scara.poses`. Cada ventosa (con su vástago) es
     una pieza aparte, `ventosa_<k>`, con el origen en la punta: baja respecto de la herramienta."""
     xs = [x for x, _ in puntas.values()]
@@ -85,7 +75,7 @@ def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]]) -> dict[str, 
         if largo - CARRERA < Z_PLACA_SCARA - 0.006 - CAMISA - dz - 0.012:
             raise ValueError("el vástago de una ventosa se sale de su cilindro")
         ventosas[f"ventosa_{k}"] = [_geom("cilindro", (0.006, largo / 2, 0), (0, 0, 0.012 + largo / 2), dm.ACERO),
-                                    _geom("cilindro", (0.018, 0.006, 0), (0, 0, 0.006), dm.GOMA)]
+                                    _geom("cilindro", (r_ventosa, 0.006, 0), (0, 0, 0.006), dm.GOMA)]
     return {
         "brazo": [_geom("caja", (b.l1 / 2, 0.045, 0.03), (b.l1 / 2, 0, -0.035)),
                   _geom("cilindro", (0.06, 0.035, 0), (0, 0, -0.035)),
@@ -155,9 +145,9 @@ def _brazo(spec: mujoco.MjSpec, robot: str, eslabones: tuple[str, ...], piezas: 
     return h
 
 
-def _scara(spec: mujoco.MjSpec, brazo: Scara, puntas: dict[str, tuple[float, float]]) -> None:
+def _scara(spec: mujoco.MjSpec, brazo: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float) -> None:
     """El brazo, con una junta deslizante por ventosa."""
-    piezas = piezas_scara(brazo, puntas)
+    piezas = piezas_scara(brazo, puntas, r_ventosa)
     h = _brazo(spec, "scara", ESLABONES_SCARA, piezas)
     for k, (x, dz) in enumerate(puntas.values()):
         v = h.add_body(name=f"scara_ventosa_{k}", pos=[x, 0, dz], gravcomp=1.0)
@@ -203,7 +193,7 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
         w.add_geom(name=f"cerradora_lado_{k}", type=caja, pos=[x[0], x[1] + lado * ancho, z0 / 2],
                    size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
 
-    _scara(spec, s, ventosas_scara(u, lugares))
+    _scara(spec, s, ventosas_scara(u, lugares), disp.r_ventosa_scara)
     _brazo(spec, "paletizador", ESLABONES_PALETIZADOR, piezas_paletizador(p))
     for k, f in enumerate(lugares):
         agregar_soldaduras(spec, f"scara_ventosa_{k}", nombres[f], "scara")
@@ -326,11 +316,7 @@ class FinalDeLinea:
         r, phi = polar(s.base, puesto(ind_c2, ind_c2["puestos"] - 1), -math.pi / 2)
         giro = ind_c2["tramo"].angulo
         toma = Lugar(r, phi, zc + bandeja.medidas[2] + bajo + 0.0005, giro)
-        # cómo se llena la caja de envío, según el optimizador
-        self.acomodo = elegir_acomodo(u, lugares)
-        ac = self.acomodo.elegido
-        if not 0 < cfg.kits_por_caja <= ac.kits:
-            raise ValueError(f"la receta pide {cfg.kits_por_caja} kits por caja de envío y entran {ac.kits}")
+        ac = u.acomodo.elegido                               # cómo se llena la caja de envío, según el optimizador
         centro, dir_c3 = puesto(ind_c3, cfg.puesto_carga), ind_c3["tramo"].direccion
         lat = np.array([-dir_c3[1], dir_c3[0]])
         dejar = []
@@ -609,7 +595,7 @@ class FinalDeLinea:
 
     def resultado(self, real) -> ResultadoFinal:
         """`real`: del tiempo de máquina al real. Los movimientos de los mecanismos van en el de máquina."""
-        piezas = [piezas_scara(self.disp.scara, self.puntas), piezas_paletizador(self.disp.paletizador)]
+        piezas = [piezas_scara(self.disp.scara, self.puntas, self.disp.r_ventosa_scara), piezas_paletizador(self.disp.paletizador)]
         robots = [RobotGrabado(n, h.brazo, pz, *h.claves(), [(real(t), e) for t, e in h.plc.estados], ev)
                   for n, h, pz, ev in zip(("scara", "paletizador"), self.herr, piezas, self.eventos)]
         robots[0].ventosas = [(f"ventosa_{k}", (x, 0.0, dz), c.movimientos)

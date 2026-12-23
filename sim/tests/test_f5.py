@@ -14,8 +14,6 @@ sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.cinematica.brazos import Recorrido  # noqa: E402
 from linea.escena import disposicion as dm  # noqa: E402
-from linea.escena.final import elegir_acomodo  # noqa: E402
-from linea.escena.linea import _lugares_kit  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.optimizador import acomodo as aco  # noqa: E402
 from linea.plc.encajonado import EJES_PALETIZADOR, LIMITES_PALETIZADOR  # noqa: E402
@@ -103,7 +101,7 @@ def test_el_acomodo_entra_y_no_se_pisa(formatos, alto):
 
 
 def test_los_universos_de_hoy_siguen_acostados(u):
-    e = elegir_acomodo(u, _lugares_kit(u, u.soportes["bandeja"]))
+    e = u.acomodo
     assert e.elegido.orientacion == "acostada" and e.elegido.kits == u.encajonado.kits_por_caja == 4
     assert [(l.capa, l.girado) for l in e.elegido.lugares] == [(0, False), (0, False), (1, True), (1, True)]
 

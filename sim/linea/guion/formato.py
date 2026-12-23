@@ -313,7 +313,9 @@ def armar_linea(r) -> Guion:
       arranques (rampa y órdenes al motor: las zonas de C1 y el retorno): el reproductor calcula
       la posición de cada cinta en el tiempo con el mismo perfil;
     - mecanismos: los empujadores (geom, pose en reposo, eje, perfil y disparos) y, si la
-      disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos);
+      disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos).
+      Los que tienen `pivote` (la L del volteador) no se corren: giran `carrera_rad` alrededor de
+      `eje`, que pasa por ese punto, y pueden tardar distinto al volver (`t_vuelta_s`);
     - con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
@@ -321,6 +323,7 @@ def armar_linea(r) -> Guion:
       usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets). El SCARA suma
       `ventosas`: por cilindro, su pieza, dónde está adentro (en el marco de la herramienta) y sus
       movimientos [t, desde, hasta] hacia abajo, en m;
+    - `acomodo`: lo que eligió el optimizador para llenar la caja de envío y los tres candidatos;
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida;
     - `plc`: por estación, sus cambios de estado (t, estado, motivo); por señal de la tabla de
@@ -332,6 +335,7 @@ def armar_linea(r) -> Guion:
     from ..escena.indexada import PerfilIndexado
     from ..escena.linea import ResultadoLinea
     from ..plc.encajonado import A_CILINDRO, V_CILINDRO
+    from ..plc.volteador import GIRO
 
     assert isinstance(r, ResultadoLinea)
     u, m = r.universo, r.modelo
@@ -407,6 +411,9 @@ def armar_linea(r) -> Guion:
     if r.retorno is not None:
         motores[disp.retorno.cinta] = {"rampa_m_s2": r.retorno.rampa, "inicial": 0,
                                        "movimientos": [[_r(t), anda] for t, anda in r.retorno.movimientos]}
+    if r.volteador is not None:
+        motores[disp.volteador.cinta] = {"rampa_m_s2": r.volteador.rampa, "inicial": 1,
+                                         "movimientos": [[_r(t), anda] for t, anda in r.volteador.motor]}
     cintas = []
     for c in Cintas(m, u.config_cintas()).cintas:
         cu = u.cintas[c.nombre]
@@ -461,6 +468,20 @@ def armar_linea(r) -> Guion:
             "perfil": {"tipo": "dos_posiciones", "carrera_m": dc.carrera, "t_mov_s": dc.t_mov, "inicial": 1},
             "movimientos": [[_r(t), k] for t, k in r.compuerta.movimientos],
         })
+
+    if r.volteador is not None:
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "volteador")
+        j, vo = m.body_jntadr[b], r.volteador                # en reposo, qpos = 0
+        for g in np.nonzero(m.geom_bodyid == b)[0].tolist():
+            mujoco.mju_mat2Quat(quat, d.geom_xmat[g])
+            mecanismos.append({
+                "nombre": mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g), "tipo": TIPOS[int(m.geom_type[g])],
+                "medias": _r(m.geom_size[g]), "pos": _r(d.geom_xpos[g]), "quat": _r(quat),
+                "color": _r(m.geom_rgba[g], 3), "eje": _r(d.xaxis[j]), "pivote": _r(d.xanchor[j]),
+                "perfil": {"tipo": "dos_posiciones", "carrera_rad": GIRO, "t_mov_s": vo.t_giro,
+                           "t_vuelta_s": vo.t_vuelta, "inicial": 0},
+                "movimientos": [[_r(t), k] for t, k in vo.movimientos],
+            })
 
     # los elevadores de bandejas y el carro de la formadora: todas las piezas de cada uno van juntas
     for n, eje, carrera, t_mov, inicial, movs in (r.final.mecanismos if r.final is not None else ()):
@@ -538,6 +559,12 @@ def armar_linea(r) -> Guion:
             "paletizadas": [[_r(t), n] for t, n in r.final.paletizadas],
             "palets_s": [_r(t) for t in r.final.palets],
         }
+
+    if u.acomodo is not None:
+        extra["acomodo"] = {
+            "elegida": u.acomodo.elegido.orientacion, "descartada": u.acomodo.descartada,
+            "candidatos": [{"orientacion": a.orientacion, "kits": a.kits, "filas": a.filas,
+                            "intercalados": a.intercalados, "capas": a.capas} for a in u.acomodo.candidatos]}
 
     res = {"t_s": u.paso, "pos_m": RES_POS, "eje": RES_EJE}
     if r.senales is not None:

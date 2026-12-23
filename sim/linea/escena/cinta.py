@@ -13,6 +13,10 @@ las fuerzas normales de los contactos del paso anterior.
 Por qué así y no con una cinta que se mueve de verdad: ver
 sim/experimentos/f0_comparar_cinta.py. Con la cinta móvil, las cajas en cola contra un
 tope tiemblan (~9 mm/s de velocidad media); con el arrastre quedan quietas.
+
+La fricción de verdad actúa en la base de la caja, no en su centro: acostadas da lo mismo, pero de
+canto es lo que las puede voltear. Con `en_la_base`, la fuerza lleva además su momento respecto del
+centro de masa.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ K_ARRASTRE = 200.0       # 1/s: constante de tiempo de 5 ms para alcanzar la vel
 RADIO_GIRO = 0.02        # m: brazo equivalente del par de fricción de giro
 _DOFS = np.array([0, 1, 3, 4, 5])   # dofs de una junta libre: vx, vy y wx, wy, wz en ejes del cuerpo
 _FUERZAS = np.array([0, 1, 5])      # columnas de xfrc_applied: fx, fy y el par en z
+_MOMENTO = np.array([3, 4])         # y las del par en x e y
 
 
 @dataclass
@@ -41,8 +46,8 @@ class Cinta:
 class Cintas:
     """Aplica el arrastre de todas las cintas de la escena antes de cada mj_step."""
 
-    def __init__(self, m: mujoco.MjModel, config: dict[str, dict]):
-        self.m = m
+    def __init__(self, m: mujoco.MjModel, config: dict[str, dict], en_la_base: bool = False):
+        self.m, self.en_la_base = m, en_la_base
         self.cintas: list[Cinta] = []
         for nombre, c in config.items():
             g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, nombre)
@@ -65,6 +70,7 @@ class Cintas:
         self._cinta_de_geom[self._geoms] = np.arange(len(self.cintas))
         self._mu_c = [float(c.mu) for c in self.cintas]
         self._dir_xy = [tuple(c.direccion[:2].tolist()) for c in self.cintas]
+        self._z = [float(m.geom_pos[c.geom][2] + m.geom_size[c.geom][2]) for c in self.cintas]      # cara de arriba
         self._cuerpo_de_geom = np.array(m.geom_bodyid, dtype=np.int64)
         # cuerpos con junta libre: dirección de su primer dof
         self._dof_libre = np.full(m.nbody, -1, dtype=np.int64)
@@ -115,6 +121,7 @@ class Cintas:
         # alta y subtreemass no se recalcula (las cajas son cuerpos de un solo nivel)
         masas, inercias = m.body_mass[cuerpos_c].tolist(), m.body_inertia[cuerpos_c, 2].tolist()
         suma: dict[int, list[float]] = {}
+        momento: dict[int, list[float]] = {}
         for ic, b, normal_c, (vx, vy, wx, wy, wz), (ax, ay, az), masa, inercia_z in zip(
                 (claves // nb).tolist(), cuerpos_c.tolist(), n_c, vels, ejes_z, masas, inercias):
             v_cinta, (dx, dy) = self.cintas[ic].velocidad, self._dir_xy[ic]
@@ -136,6 +143,11 @@ class Cintas:
                 suma[b] = [0.0 + fx, 0.0 + fy, 0.0 + tau]      # 0.0 + x: nunca queda un -0.0
             else:
                 s[0], s[1], s[2] = s[0] + fx, s[1] + fy, s[2] + tau
+            if self.en_la_base:
+                h, p = float(d.xpos[b][2]) - self._z[ic], momento.setdefault(b, [0.0, 0.0])
+                p[0], p[1] = p[0] + h * fy, p[1] - h * fx
         tocados = np.array(list(suma), dtype=np.int64)
         d.xfrc_applied[tocados[:, None], _FUERZAS] = list(suma.values())
+        if self.en_la_base:
+            d.xfrc_applied[tocados[:, None], _MOMENTO] = list(momento.values())
         self._tocados = tocados

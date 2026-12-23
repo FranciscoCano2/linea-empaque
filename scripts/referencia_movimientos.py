@@ -26,7 +26,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
 
 REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f4.json"
-FUERA = ("plc", "metricas")
+FUERA = ("plc", "metricas", "acomodo")
 
 
 def huella(ruta: Path) -> str | None:

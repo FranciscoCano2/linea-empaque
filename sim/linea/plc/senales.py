@@ -29,6 +29,7 @@ class Senal:
 # estaciones, en el orden en que las recorre una caja
 ESTACIONES: dict[str, str] = {
     "entrada": "Entrada",
+    "volteador": "Volteador",
     "c1": "C1 y retorno",
     "delta": "Delta",
     "c2": "C2 y elevadores",
@@ -60,6 +61,12 @@ SENALES: tuple[Senal, ...] = tuple([
         ("encoder_balanza", "CNT", "Encoder de la balanza y la salida"),
         ("s2", "DI", "Haz antes del empujador: confirma una caja rechazada"),
         ("empujador", "DO", "Empujador de rechazo afuera")),
+    *_s("volteador",
+        ("volteador_entrada", "DI", "Haz al comienzo de la cinta del volteador: hay una caja entrando"),
+        ("volteador_tope", "DI", "Haz antes de los dedos: hay una caja contra ellos"),
+        ("volteador_cinta", "DO", "Motor de la cinta del volteador"),
+        ("volteador_girar", "DO", "La L gira hacia adelante; sin la orden, vuelve"),
+        ("volteador_de_canto", "DI", "Haz alto después de los dedos: la caja quedó parada")),
     *_s("c1",
         ("s3", "DI", "Haz al final de la salida: una caja entra a C1"),
         ("camara2", "DI", "Haz de la cámara 2: en el flanco vuelve a medir la pose"),

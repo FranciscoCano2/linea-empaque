@@ -46,7 +46,7 @@ from .retorno import CajaRetorno, Retorno
 
 ESPERA_TOMA = 0.06       # s sobre la caja con vacío antes de subir (hace vacío)
 ESPERA_SUELTA = 0.04     # s sobre la caja sin vacío antes de subir (se rompe el vacío)
-Z_ESPERA = 0.90          # m: donde espera el TCP cuando no tiene nada que hacer
+Z_ESPERA = 0.045         # m sobre un kit en la bandeja: donde espera el TCP cuando no tiene nada que hacer
 MARGEN_ZONA = 0.03       # m hacia adentro del borde de la zona
 MARGEN_CAMBIO = 0.05     # s: la caja tiene que estar arriba esto antes de que su zona arranque o frene
 HORIZONTE = 2.5          # s de previsión de las zonas de C1
@@ -74,7 +74,15 @@ class Celda:
     giro_bandeja: float                         # rad, hacia dónde avanza C2
     z_bandeja: float                            # cara de arriba de la bandeja
     duracion_indexado: float                    # s que tarda C2 en traer la bandeja siguiente
-    reposo: tuple[float, float, float, float]   # x, y, z, giro del TCP al empezar
+
+    @property
+    def z_espera(self) -> float:
+        return round(self.z_bandeja + max(self.altos.values()) + Z_ESPERA, 6)
+
+    @property
+    def reposo(self) -> tuple[float, float, float, float]:
+        """x, y, z y giro del TCP al empezar."""
+        return float(self.centro[0]), float(self.centro[1]), self.z_espera, 0.0
 
 
 @dataclass(frozen=True)
@@ -120,8 +128,9 @@ def _envolver_medio(a: float) -> float:
 
 
 class Planificador:
-    def __init__(self, celda: Celda, acum: Acumulacion, lim: Limites = Limites(), retorno: Retorno | None = None):
-        self.celda, self.acum, self.lim, self.retorno = celda, acum, lim, retorno
+    def __init__(self, celda: Celda, acum: Acumulacion, lim: Limites | None = None, retorno: Retorno | None = None):
+        self.celda, self.acum, self.retorno = celda, acum, retorno
+        self.lim = lim if lim is not None else Limites.para_cajas_de(max(celda.altos.values()), celda.z_bandeja)
         self.formatos_kit = sorted(celda.kit)
         self.tray = Trayectoria(celda.reposo)
         self.libre = 0.0                                     # desde cuándo puede planear
@@ -213,7 +222,7 @@ class Planificador:
     def _planear(self, t: float, rastreo: Rastreo) -> None:
         pos, psi = self.tray.final()
         c = self.celda
-        if self.aviso and pos[2] < Z_ESPERA - 1e-6:
+        if self.aviso and pos[2] < c.z_espera - 1e-6:
             # con el kit completo, sube antes que nada: C2 no indexa con la ventosa sobre el kit
             self._subir(t, pos, psi)
             return
@@ -247,7 +256,7 @@ class Planificador:
                 if pts < puntos:
                     mejor, puntos = plan, pts
         if mejor is None:
-            if pos[2] < Z_ESPERA - 1e-6:
+            if pos[2] < c.z_espera - 1e-6:
                 self._subir(t, pos, psi)
             else:
                 self.ocioso += PASO_ESPERA
@@ -277,7 +286,7 @@ class Planificador:
     def _subir(self, t: float, pos, psi: float) -> None:
         m = Marco.quieto(float(pos[0]), float(pos[1]))
         sube = min(self.lim.despegue, self.lim.z_paso - pos[2])
-        tr = trasladar(t, m, float(pos[2]), psi, m, Z_ESPERA, psi, self.lim, despegue=(sube, 0.0))
+        tr = trasladar(t, m, float(pos[2]), psi, m, self.celda.z_espera, psi, self.lim, despegue=(sube, 0.0))
         self.tray.agregar(tr)
         self.libre = tr.t1
         self._tarea = (tr.t0, tr.t1, "sube a esperar")
@@ -353,7 +362,7 @@ class Planificador:
         c, lim = self.celda, self.lim
         desde = Marco.quieto(float(pos[0]), float(pos[1]))
         z0 = float(pos[2])
-        sube = 0.0 if z0 >= Z_ESPERA - 1e-6 else lim.despegue
+        sube = 0.0 if z0 >= c.z_espera - 1e-6 else lim.despegue
         if destino == "bandeja":
             hacia = c.kit[o.formato]
             z1 = c.z_bandeja + c.altos[o.formato]

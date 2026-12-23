@@ -87,8 +87,8 @@ export function posicionCinta(c: CintaGuion, t: number): number {
   return k * c.indexado.paso_m + tramoIndexado(c.indexado, t - c.indexado.inicios_s[k]);
 }
 
-/** Carrera del mecanismo en `t`, con el mismo perfil que la simulación. El empujador sale
- * con smoothstep, espera y vuelve igual. */
+/** Carrera del mecanismo en `t` (m, o rad si gira), con el mismo perfil que la simulación. El
+ * empujador sale con smoothstep, espera y vuelve igual. */
 export function carreraEn(m: Mecanismo, t: number): number {
   if (m.perfil.tipo === 'dos_posiciones') return dosPosiciones(m.perfil, m.movimientos ?? [], t);
   const disparos = m.disparos_s ?? [];
@@ -107,14 +107,15 @@ export function carreraEn(m: Mecanismo, t: number): number {
 /** Como perfil_tramos de sim/linea/plc/compuerta.py: cada movimiento va del estado anterior
  * a su destino con smoothstep. */
 export function dosPosiciones(p: PerfilDosPosiciones, movs: [number, number][], t: number): number {
+  const carrera = p.carrera_rad ?? p.carrera_m ?? 0;
   const k = ultimoTramo(movs, t);
-  if (k < 0) return p.carrera_m * p.inicial;
+  if (k < 0) return carrera * p.inicial;
   const [t0, destino] = movs[k];
   const origen = k > 0 ? movs[k - 1][1] : p.inicial;
-  const s = (t - t0) / p.t_mov_s;
-  if (s >= 1 || destino === origen) return p.carrera_m * destino;
-  const a = p.carrera_m * origen;
-  const b = p.carrera_m * destino;
+  const s = (t - t0) / (destino === 0 ? (p.t_vuelta_s ?? p.t_mov_s) : p.t_mov_s);
+  if (s >= 1 || destino === origen) return carrera * destino;
+  const a = carrera * origen;
+  const b = carrera * destino;
   return a + (b - a) * s * s * (3 - 2 * s);
 }
 

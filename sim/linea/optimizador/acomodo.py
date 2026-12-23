@@ -117,9 +117,17 @@ def elegir(formatos: dict[str, Medidas], lugares: dict[str, float], paso: float,
     return Eleccion(elegido, candidatos)
 
 
-def cajas_por_palet(palet: tuple[float, float], caja: Medidas, luz: float, capas: int) -> int:
-    nx, ny = (int((p + luz + EPS) // (c + luz)) for p, c in zip(palet, caja))
-    return nx * ny * capas
+def lugares_kit(largos: dict[str, float], bandeja: float, paso: float | None = None) -> dict[str, float]:
+    """Centro de cada caja del kit a lo largo de la bandeja, desde su centro y en el orden de `largos` (la
+    primera, adelante). Lugares iguales y centrados: un kit girado 180° cae sobre el de abajo caja con
+    caja, la más alta sobre la más baja. Sin `paso`, se reparten a lo largo de la bandeja."""
+    n, mayor = len(largos), max(largos.values())
+    if paso is None:
+        luz = (bandeja - n * mayor) / (n + 1)
+        paso = mayor + luz
+    if paso <= mayor or (n - 1) * paso + mayor > bandeja:
+        raise ValueError("el kit no entra en la bandeja con lugares iguales")
+    return {f: ((n - 1) / 2 - k) * paso for k, f in enumerate(largos)}
 
 
 def paso_entre_lugares(lugares: dict[str, float]) -> float:

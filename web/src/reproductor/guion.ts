@@ -64,7 +64,8 @@ export interface Mecanismo {
   pos: [number, number, number]; // en reposo
   quat: [number, number, number, number]; // w, x, y, z
   color: [number, number, number, number];
-  eje: [number, number, number]; // hacia dónde sale, en el mundo
+  eje: [number, number, number]; // hacia dónde sale, en el mundo; o alrededor de qué gira
+  pivote?: [number, number, number]; // si está, gira alrededor del eje que pasa por acá
   perfil: PerfilIdaYVuelta | PerfilDosPosiciones;
   disparos_s?: number[]; // ida_y_vuelta: cuándo arranca cada salida
   movimientos?: [number, number][]; // dos_posiciones: [t, destino (0 o 1)] de cada movimiento
@@ -78,11 +79,14 @@ export interface PerfilIdaYVuelta {
   t_espera_s: number;
 }
 
-/** Dos posiciones, 0 y carrera, con smoothstep en t_mov_s entre una y otra (la compuerta). */
+/** Dos posiciones, 0 y carrera, con smoothstep en t_mov_s entre una y otra (la compuerta). La
+ * carrera va en rad si el mecanismo gira (la L del volteador). */
 export interface PerfilDosPosiciones {
   tipo: 'dos_posiciones';
-  carrera_m: number;
+  carrera_m?: number;
+  carrera_rad?: number;
   t_mov_s: number;
+  t_vuelta_s?: number; // si tarda distinto al volver a 0
   inicial: number; // 0 o 1
 }
 
@@ -149,6 +153,15 @@ export interface FinalGuion {
   palets_s: number[];
 }
 
+export type Orientacion = 'acostada' | 'canto' | 'parada';
+
+/** Lo que calculó el optimizador de acomodo para llenar la caja de envío (F5). */
+export interface AcomodoGuion {
+  elegida: Orientacion;
+  descartada: Orientacion | null; // metía más kits, pero la línea no la puede hacer
+  candidatos: { orientacion: Orientacion; kits: number; filas: number; intercalados: number; capas: number }[];
+}
+
 /** Sección `plc` (F3): lo que muestra la HMI y las paradas de emergencia. */
 export interface PlcGuion {
   estaciones: { nombre: string; titulo: string; cambios: [number, Estado, string][] }[]; // [t, estado, motivo]
@@ -198,8 +211,9 @@ export interface Encabezado {
   // si tiene el final: SCARA, cerradora y paletizador
   robots?: RobotGuion[];
   final?: FinalGuion;
+  acomodo?: AcomodoGuion;
   plc?: PlcGuion;
-  config?: { formatos: Record<string, { peso_g: number; sigma_g: number }>; balanza: { tolerancia_sigma: number } }; // la del universo
+  config?: { formatos: Record<string, { peso_g: number; sigma_g: number; medidas_mm: { avance: number; ancho: number; alto: number } }>; balanza: { tolerancia_sigma: number } }; // la del universo
 }
 
 export interface Pieza extends PiezaGuion {

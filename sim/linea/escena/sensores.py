@@ -1,7 +1,7 @@
 """Sensores de presencia por haz y cámara 1 mínima.
 
 Cada haz es un rayo (`mj_ray`) que cruza la cinta de un costado al otro a 5 mm de la
-superficie, perpendicular al avance. Solo ve cuerpos móviles (cajas, soportes): los geoms
+superficie, o a la altura que diga la disposición, perpendicular al avance. Solo ve cuerpos móviles (cajas, soportes): los geoms
 fijos de la escena no cortan el haz, ni las paletas de los empujadores del retorno (grupo de
 geoms 3): en reposo, la del desvío queda donde está el emisor del sensor de la última zona.
 
@@ -23,10 +23,11 @@ GRUPOS_VISTOS = np.array([1, 1, 1, 0, 1, 1], dtype=np.uint8)     # todos menos e
 
 
 class Haz:
-    def __init__(self, nombre: str, tramo, pos_xy: np.ndarray, z_cinta: float, excluir_cuerpo: int = -1):
+    def __init__(self, nombre: str, tramo, pos_xy: np.ndarray, z_cinta: float, excluir_cuerpo: int = -1,
+                 altura: float = ALTURA_HAZ):
         self.nombre = nombre
         lateral = np.array([-tramo.direccion[1], tramo.direccion[0]])
-        self.origen = np.array([*(pos_xy + lateral * (tramo.ancho / 2 + MARGEN)), z_cinta + ALTURA_HAZ])
+        self.origen = np.array([*(pos_xy + lateral * (tramo.ancho / 2 + MARGEN)), z_cinta + altura])
         self.vec = np.array([*(-lateral), 0.0])
         self.largo = tramo.ancho + 2 * MARGEN
         self.excluir = excluir_cuerpo

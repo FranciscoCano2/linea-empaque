@@ -85,9 +85,10 @@ def lista(formatos) -> str:
 
 # --- cómo se mira cada estación ----------------------------------------------------------------
 
-def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=lambda: 0):
+def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=lambda: 0, volteador=None):
     """`plc`: `Entrada`; `haces`: los de la entrada; `sa`: el de la compuerta; `empujando(t)`:
-    si el empujador está en su ciclo; `perdidos()`: disparos con el empujador todavía afuera."""
+    si el empujador está en su ciclo; `perdidos()`: disparos con el empujador todavía afuera;
+    `volteador`: su PLC, si lo hay."""
     c = plc.contadores
     falla = Vigia(("una rechazada no se confirmó y siguió", lambda: c["sin_confirmar"]),
                   ("la cámara 1 no informó el formato", lambda: c["sin_formato"]),
@@ -103,14 +104,16 @@ def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=la
             return FALLA, m
         if any(h.estado for h in haces):
             visto = t
-        frena = (puerta is not None and acum is not None and not puerta.abierta and sa.estado and not acum.permiso())
+        trabado = volteador is not None and not volteador.lista
+        frena = (puerta is not None and acum is not None and not puerta.abierta and sa.estado and (trabado or not acum.permiso()))
         frena = retenida(t, frena)
         if empujando(t):
             return TRABAJANDO, "rechaza una caja"
-        if acum is not None and acum.en_camino > 0:
+        if acum is not None and acum.en_camino > 0 and not trabado:
             return TRABAJANDO, "pesa cajas"
         if frena:
-            return BLOQUEADA, ("vuelve una caja del retorno" if acum.reingreso_pendiente else "C1 no tiene lugar")
+            return BLOQUEADA, ("el volteador está detenido" if trabado else
+                               "vuelve una caja del retorno" if acum.reingreso_pendiente else "C1 no tiene lugar")
         if t - visto < T_SIN_CAJAS:
             return TRABAJANDO, "pesa cajas"
         return ESPERA, "sin cajas"
@@ -216,6 +219,12 @@ def secuencia(sec, pasos: dict[str, tuple[str, str]]):
     return mirar
 
 
+PASOS_VOLTEADOR = {
+    "espera": (ESPERA, "falta una caja"),
+    "girando": (TRABAJANDO, "pone una caja de canto"),
+    "entregando": (TRABAJANDO, "entrega la caja a C1"),
+    "volviendo": (TRABAJANDO, "vuelve a buscar otra caja"),
+}
 PASOS_SCARA = {
     "espera": (ESPERA, "falta un kit"),
     "tomando": (TRABAJANDO, "toma el kit"),

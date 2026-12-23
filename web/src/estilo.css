@@ -84,6 +84,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .marca.parada { height: 13px; width: 13px; margin-left: -6px; border-radius: 50%; background: var(--parada); box-shadow: 0 0 0 2px var(--seta); }
 .tiempo { min-width: 88px; text-align: right; font-variant-numeric: tabular-nums; }
 .solapas { display: none; }
+.mesa:has(.acomodo) { grid-template-columns: minmax(0, 1fr) 320px 210px; }
 
 .estaciones { align-self: start; position: relative; display: grid; grid-template-columns: 430px minmax(0, 1fr); background: var(--papel); border: 1px solid var(--borde); max-height: 38vh; overflow-y: auto; }
 .lista { padding-top: var(--escala); }
@@ -118,6 +119,19 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
 .leyenda { margin: 8px 0 0; font-size: 13px; }
 .llave { display: inline-block; width: 10px; height: 10px; margin: 0 5px 0 0; background: var(--aceptadas); }
 .llave.rechazadas { background: var(--rechazadas); margin-left: 12px; }
+
+.acomodo { margin: 0; }
+.acomodo figcaption { font-weight: 600; font-size: 16px; }
+.acomodo small { display: block; font-weight: 400; font-size: 13px; color: var(--tinta-2); }
+.acomodo ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.acomodo li { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 5px 8px; border-left: 4px solid transparent; line-height: 1.2; }
+.acomodo li[aria-current] { background: var(--papel); border-left-color: var(--tinta); font-weight: 600; }
+.acomodo li b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.acomodo li:not([aria-current]) b { color: var(--tinta-2); }
+.acomodo rect { fill: var(--espera); }
+.acomodo [aria-current] rect { fill: var(--aceptadas); }
+.acomodo path { stroke: var(--tinta-2); stroke-width: 1.5; }
+.acomodo p { margin: 6px 0 0; font-size: 13px; color: var(--tinta-2); }
 
 .universo .enlace + .enlace { margin-left: 12px; }
 .ayuda-marca { position: fixed; z-index: 5; box-sizing: border-box; border: 3px solid var(--aceptadas); box-shadow: 0 0 0 200vmax rgb(43 50 54 / 0.4); pointer-events: none; }
@@ -157,7 +171,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .aviso ol { margin: 0; }
   .aviso li:not([aria-current]) { display: none; }
   .pesos { max-width: none; }
-  .mesa { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px 12px; }
+  .mesa, .mesa:has(.acomodo) { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px 12px; }
   .diagnostico output { max-width: 130px; }
   .mando { flex-wrap: wrap; gap: 6px; }
   #app .marcha { width: 96px; padding: 0; }
@@ -173,7 +187,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .fila { grid-template-columns: 1fr auto; grid-template-rows: auto auto; align-content: center; line-height: 1.15; }
   .fila .motivo { grid-column: 1 / -1; font-size: 12px; }
   .estado { font-size: 12.5px; }
-  #app:not([data-ver='estaciones']) .estaciones, #app:not([data-ver='pesos']) .pesos { display: none; }
+  #app:not([data-ver='estaciones']) .estaciones, #app:not([data-ver='pesos']) .pesos, #app:not([data-ver='acomodo']) .acomodo { display: none; }
 }
 
 .error { position: fixed; inset: 40% 24px auto; text-align: center; font-size: 17px; }

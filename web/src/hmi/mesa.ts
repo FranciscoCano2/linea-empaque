@@ -7,6 +7,7 @@ import { contadores } from '../reproductor/movimientos';
 import { pasoEn } from '../reproductor/plc';
 import type { Reloj } from '../reproductor/reloj';
 import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproductor/resumen';
+import { Acomodo } from './acomodo';
 import { Ayuda } from './ayuda';
 import { Pesos } from './pesos';
 import { Registrador } from './registrador';
@@ -83,6 +84,7 @@ export class Mesa {
     const mesa = this.$('.mesa');
     if (enc.plc) mesa.append((this.registrador = new Registrador(enc.plc, reloj.duracion)).raiz);
     if (enc.pesajes && enc.config) mesa.append((this.pesos = new Pesos(enc)).raiz);
+    if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config).raiz);
     this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
     if (enc.pesajes) this.armarCuentas();
     this.armarMando();
@@ -155,6 +157,7 @@ export class Mesa {
     const paneles: [string, string][] = [];
     if (this.registrador) paneles.push(['estaciones', 'Estaciones']);
     if (this.pesos) paneles.push(['pesos', 'Pesos']);
+    if (this.enc.acomodo) paneles.push(['acomodo', 'Acomodo']);
     if (!paneles.length) return;
     paneles.push(['nada', 'Solo la línea']);
     const nav = this.$('.solapas');

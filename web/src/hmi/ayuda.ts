@@ -75,6 +75,14 @@ const PASOS: Paso[] = [
     probar: 'Pasá el mouse por una barra, o tocala, para ver la cantidad exacta.',
   },
   {
+    titulo: 'Cómo van las cajas',
+    donde: '.acomodo',
+    panel: 'acomodo',
+    texto:
+      '<p>Antes de simular, un programa prueba las cajas acostadas, de canto y paradas, y calcula cuántos kits entran en la caja de envío en cada caso.</p>' +
+      '<p>La línea se arma para la que elige. Si van de canto, un volteador las gira 90° después de la balanza.</p>',
+  },
+  {
     titulo: 'Qué se puede cambiar',
     donde: '.escena',
     texto:

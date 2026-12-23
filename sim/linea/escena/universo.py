@@ -5,11 +5,13 @@ La configuración que ve el usuario está en mm, g y grados; acá se pasa todo a
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..optimizador import acomodo as aco
 from ..plc.emergencia import Parada, TiempoMaquina
 
 RAIZ = Path(__file__).resolve().parents[3]
@@ -143,7 +145,7 @@ class CintaU:
 @dataclass(frozen=True)
 class Encajonado:
     """Sección "encajonado": cómo se llena y se cierra la caja de envío y cómo se paletiza."""
-    kits_por_caja: int
+    kits_por_caja: int           # si el universo no lo dice, los que da el optimizador de acomodo
     puesto_carga: int            # puesto de C3 donde el SCARA llena la caja (en el 0 se arma)
     puesto_cierre: int           # puesto de C3 donde está la cerradora
     t_cierre: float              # s
@@ -152,6 +154,7 @@ class Encajonado:
     kits_iniciales: bool         # C2 arranca con kits en las bandejas que ya pasaron por el delta
     planchas: int                # planchas de cartón en el cargador al arrancar
     palets_vacios: int           # palets en la pila al arrancar, además del de la estación
+    paso_kit: float | None = None        # m entre las cajas del kit; None: repartidas en la bandeja
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,7 @@ class UniversoLinea:
     muestreo_hz: float
     mu_cinta: float
     cintas: dict[str, CintaU]
+    # las cajas como van desde C1. Con volteador van de canto, y como llegan está en `formatos_entrada`
     formatos: dict[str, Formato]
     generador: GeneradorLinea
     tolerancia_sigma: float
@@ -192,6 +196,27 @@ class UniversoLinea:
     tol_posicion: float
     tol_giro: float
     config: dict
+    formatos_entrada: dict[str, Formato] = dataclasses.field(default_factory=dict)
+    acomodo: aco.Eleccion | None = None  # lo que eligió el optimizador (si encajona)
+    arrastre_en_la_base: bool = False    # ver `cinta.py`
+
+    def lugares_kit(self) -> dict[str, float]:
+        """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
+        avanza), en fila y del formato más chico adelante."""
+        fmts = sorted(f for f, p in self.generador.mezcla.items() if p > 0)
+        largos = {f: 2 * self.formatos[f].medias[0] for f in fmts}
+        bandeja = self.soportes["bandeja"].medidas[0]
+        if self.encajonado is not None:
+            return aco.lugares_kit(largos, bandeja, self.encajonado.paso_kit)
+        # sin encajonado: con el mismo espacio entre cajas y hasta los bordes
+        hueco = (bandeja - sum(largos.values())) / (len(fmts) + 1)
+        if hueco <= 0:
+            raise ValueError("el kit no entra en la bandeja")
+        out, borde = {}, bandeja / 2
+        for f, L in largos.items():
+            out[f] = borde - hueco - L / 2
+            borde -= hueco + L
+        return out
 
     def config_cintas(self) -> dict[str, dict]:
         """Lo que necesita `Cintas`: velocidad inicial y mu de cada una."""
@@ -258,9 +283,10 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     encajonado = None
     if "encajonado" in cfg:
         e = cfg["encajonado"]
-        encajonado = Encajonado(int(e["kits_por_caja"]), int(e["puesto_carga"]), int(e["puesto_cierre"]), float(e["t_cierre_s"]),
+        encajonado = Encajonado(int(e.get("kits_por_caja", 0)), int(e["puesto_carga"]), int(e["puesto_cierre"]), float(e["t_cierre_s"]),
                                 int(e["capas_palet"]), int(e["cajas_cerradas"]), bool(e.get("kits_iniciales", False)),
-                                int(e["planchas"]), int(e["palets_vacios"]))
+                                int(e["planchas"]), int(e["palets_vacios"]),
+                                e["paso_kit_mm"] / 1000 if "paso_kit_mm" in e else None)
     fc1 = cfg["final_c1"]
     if fc1.get("estacion", "retiro") not in ("retiro", "delta"):
         raise ValueError(f"final_c1: estación desconocida {fc1['estacion']!r}")
@@ -271,7 +297,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
                     for p in cfg.get("paradas", ()))
     TiempoMaquina(paradas)                               # valida el orden de los pasos
-    return UniversoLinea(
+    u = UniversoLinea(
         paradas=paradas,
         nombre=cfg["nombre"],
         disposicion=_ruta(cfg["disposicion"]),
@@ -309,4 +335,28 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         tol_posicion=tol["posicion_mm"] / 1000,
         tol_giro=math.radians(tol["giro_grados"]),
         config=cfg,
+        formatos_entrada=formatos,
+        arrastre_en_la_base=bool(cfg.get("arrastre_en_la_base", False)),
     )
+    return u if encajonado is None else _acomodar(u, disp.volteador is not None)
+
+
+def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
+    """El optimizador elige cómo van las cajas en la de envío, y la línea se arma para eso: con
+    volteador si van de canto."""
+    lugares = u.lugares_kit()
+    envio = u.soportes["caja_envio"]
+    largo, ancho, alto = envio.medidas
+    medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in lugares}
+    eleccion = aco.elegir(medidas, lugares, aco.paso_entre_lugares(lugares),
+                          (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
+    elegido = eleccion.elegido
+    if (elegido.orientacion == "canto") != hay_volteador:
+        raise ValueError(f"universo {u.nombre}: conviene poner las cajas {'de canto' if elegido.orientacion == 'canto' else 'acostadas'} "
+                         f"({elegido.kits} kits por caja de envío) y la disposición {'tiene' if hay_volteador else 'no tiene'} volteador")
+    kits = u.encajonado.kits_por_caja or elegido.kits
+    if kits > elegido.kits:
+        raise ValueError(f"la receta pide {kits} kits por caja de envío y entran {elegido.kits}")
+    formatos = u.formatos if elegido.orientacion == "acostada" else {
+        n: dataclasses.replace(f, medias=aco.orientar(f.medias, elegido.orientacion)) for n, f in u.formatos.items()}
+    return dataclasses.replace(u, formatos=formatos, acomodo=eleccion, encajonado=dataclasses.replace(u.encajonado, kits_por_caja=kits))
