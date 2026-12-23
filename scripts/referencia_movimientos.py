@@ -1,8 +1,11 @@
-"""Referencia de movimientos de F3: que ordenar el PLC no cambie cómo se mueve la línea.
+"""Referencia de movimientos: que un cambio no altere cómo se mueve la línea sin querer.
+
+La vigente se fijó al cerrar F4: F1 y F2 se mueven igual que antes, y los universos `linea-*` tienen
+la de los cilindros del SCARA.
 
 La huella de un guion es el sha256 de todo lo que se mueve o se mide: claves de cajas y robots,
 piezas, cintas, mecanismos, flancos, pesajes, kits y final de línea. Quedan afuera la sección
-`plc` y las métricas, que F3 sí cambia.
+`plc` y las métricas, que cambian sin que cambien los movimientos.
 
 Uso (desde la raíz del repo):
     sim/.venv/Scripts/python scripts/referencia_movimientos.py --fijar      guarda la huella de salidas/guiones/
@@ -22,7 +25,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
 
-REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f2.json"
+REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f4.json"
 FUERA = ("plc", "metricas")
 
 
