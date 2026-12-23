@@ -1,6 +1,6 @@
 # F3 · PLC virtual y HMI en el reproductor
 
-> **Estado:** consigna confirmada por el autor el 22/12/2026. Eligió que cubra la línea completa (SCARA, cajas de envío y palet incluidos), no solo hasta el delta.
+> **Estado:** cerrada el 23/12/2026; informe en `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. Consigna confirmada por el autor el 22/12/2026. Eligió que cubra la línea completa (SCARA, cajas de envío y palet incluidos), no solo hasta el delta.
 
 ## Objetivo
 
