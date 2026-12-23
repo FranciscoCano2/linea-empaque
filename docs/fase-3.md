@@ -94,11 +94,11 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 
 - [x] Guardar la referencia de movimientos de los seis universos, para comparar (agente: haiku)
 - [x] Clase común de estación y declaración de señales (agente: opus)
-- [ ] Estados de las diez estaciones, con las claves idénticas a la referencia (agente: opus)
+- [x] Estados de las diez estaciones, con las claves idénticas a la referencia (agente: opus)
 - [x] C2 por señales del PLC (agente: sonnet)
 - [x] Pendientes de la auditoría de F2 que son del PLC (agente: opus)
-- [ ] Tiempo de máquina, parada y reinicio; universo `linea-emergencia` (agente: opus)
-- [ ] Sección `plc` y catálogo de universos en el precálculo (agente: sonnet)
+- [x] Tiempo de máquina, parada y reinicio; universo `linea-emergencia` (agente: opus)
+- [x] Sección `plc` y catálogo de universos en el precálculo (agente: sonnet)
 - [x] Lector de `plc` en el reproductor, con el mismo tiempo de máquina que Python (agente: sonnet)
 - [ ] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera
 - [ ] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
