@@ -21,7 +21,7 @@ Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
 - **De canto no entran en la caja de envío.** Tiene 76 mm útiles de alto y la F3 de canto mide 100. Hoy el optimizador elegiría siempre acostada y el volteador no se usaría nunca.
 - **Una caja más alta no alcanza para que gane el canto.** Con 106 mm útiles entran 6 kits acostados y 4 de canto. El grosor desparejo (20, 30 y 40 mm) lo perjudica.
 - **La F1 de canto no se puede tomar.** Apoya sobre 20 mm y la ventosa del delta tiene 40 de diámetro.
-- **De canto pueden volcar.** La F1 vuelca a 3,3 m/s² y la F3, a 3,9. C2 acelera a 2,0 y la cinta de vuelta, a 3,0. Además están los empujadores del retorno, que hoy les pegan acostadas.
+- **De canto pueden volcar.** Por cuenta, la F1 vuelca a 3,3 m/s² y la F3, a 3,9. C1 acelera a 2,5 y C2, a 2,0. Además están los empujadores del retorno, que hoy les pegan acostadas.
 
 ## Decisiones confirmadas con la consigna (23/12/2026)
 
@@ -44,7 +44,7 @@ Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
 
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
-- [ ] Prueba corta: cajas de canto en C1, el retorno y C2, para ver si vuelcan. Si no aguantan, se revisa la decisión 1 antes de seguir (agente: opus)
+- [x] Prueba corta: cajas de canto en C1, el retorno y C2, para ver si vuelcan. Aguantan, con rampas más suaves (ver abajo) (agente: opus)
 - [ ] Límites del paletizador contrastados con hojas de datos y aplicados por eje (agente: sonnet)
 - [ ] Eslabones del paletizador en la simulación y distancia mínima (agente: opus)
 - [ ] Optimizador de acomodo en grilla, con tests (agente: opus)
@@ -52,6 +52,21 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [ ] Universo `linea-canto`: formatos, caja de envío y acomodo de canto en el delta, el SCARA y el palet (agente: opus)
 - [ ] HMI: orientación elegida y estación del volteador (agente: sonnet)
 - [ ] `scripts/criterio_f5.py` (agente: sonnet)
+
+## Prueba de las cajas de canto (23/12/2026)
+
+`sim/experimentos/f5_canto.py` pone cajas de canto de 32 mm de grosor (60, 80 y 90 mm de alto) en cada mecanismo, con sus movimientos reales, y mide cuánto se inclinan. **Son viables, pero hay que suavizar tres cosas en `linea-canto`:**
+
+| Mecanismo | Hoy | Qué pasa de canto | Valor para `linea-canto` |
+| --- | --- | --- | --- |
+| Rampas de C1 y del retorno | 2,5 m/s² | Aguantan; a 3,0 vuelca la F3 | 1,5 m/s² |
+| Empujadores del retorno | 0,35 s | Aguantan; con 0,30 vuelca la F2 | 0,45 s |
+| Paso de la salida (0,5 m/s) a C1 (0,25 m/s) | salto de 0,25 m/s | **Vuelca la F3** | el volteador entrega a la velocidad de C1 |
+| Indexado de C2 | 2,0 m/s² | Aguantan; a 3,5 también | igual que hoy |
+
+Con esos valores la inclinación máxima es de 6,2°, con fricción de 0,4 a 0,9 y grosores de 26 a 32 mm.
+
+**El arrastre de las cintas se aplica en el centro de masa de la caja, no en la base.** Acostadas no se nota, pero de canto le quita el momento que la voltea: así, ninguna volcaría nunca. En `linea-canto` se aplica en la base. Los demás universos quedan como están, para no cambiar las referencias ya cerradas.
 
 ## Cierre de la fase (al final, todo junto)
 
@@ -72,6 +87,6 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 
 ## Riesgos
 
-- **Las cajas de canto son inestables.** Es el riesgo principal, y por eso la prueba corta va primero. Si vuelcan, se puede bajar la aceleración de las cintas o sumar guías.
+- **Las cajas de canto son inestables.** La prueba corta dice que aguantan con rampas más suaves. Falta verlo en la línea entera, con cajas que llegan torcidas o en fila.
 - **3 mm entre cajas de canto es poco:** el error medido al encajonar llega a 1,25 mm. Si se tocan, se afinan los formatos.
 - **La fase es grande.** El paletizador va antes que el volteador, así queda terminado aunque el canto se complique.
