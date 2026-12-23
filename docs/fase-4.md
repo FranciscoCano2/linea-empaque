@@ -30,10 +30,10 @@ La estación ya funciona (`docs/linea-completa.md`). En `linea-suelto`, 10 minut
 
 1. **Un cilindro corto por ventosa, con 25 mm de carrera.** El SCARA baja hasta que apoya la primera caja; las otras dos ventosas siguen bajando a 0,14 m/s hasta que su caja toca, y recién ahí se corta el vacío. La carrera cubre los 20 mm que hay de diferencia con los formatos actuales.
    - La consigna decía 0,2 m/s, pero el criterio pide que ninguna caja apoye a más de 0,15 m/s: se bajó a 0,14.
-   - Suma unos 0,2 s por kit en las capas pares, sobre un ciclo de 3,3 s. El delta entrega un kit cada 5,3 s en promedio, así que hay margen.
+   - Suma unos 0,2 s por kit en las capas pares. El ciclo queda en unos 3,8 s (la consigna decía 3,3 s, pero la mediana ya era de 3,7 s antes de F4). El delta entrega un kit cada 5,3 s en promedio, así que hay margen.
    - **La alternativa** es una ventosa con resorte. Es más simple, pero empuja las cajas más altas contra las de abajo y no le avisa nada al PLC.
 2. **Cada ventosa avisa cuándo apoyó.** Son señales nuevas en la tabla de E/S. Si una llega al final de su carrera sin apoyar, la estación pasa a falla y no suelta la caja.
-3. **Límites por articulación.** Se controlan en cada movimiento: si uno los pasa, se alarga su duración. Valores del robot genérico:
+3. **Límites por articulación.** Se controlan en cada movimiento: si uno los pasa, se alarga su duración. La aceleración deja lugar para la de frenar en una parada de emergencia (0,5 s), que se suma a la del movimiento. Valores del robot genérico:
 
    | Eje | Velocidad | Aceleración | Recorrido |
    | --- | --- | --- | --- |

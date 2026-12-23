@@ -4,7 +4,7 @@ El 22/12/2026 el autor cambió el orden del plan: primero armar todo el sistema 
 
 ## Qué hace
 
-1. **SCARA** (`sim/linea/cinematica/brazos.py`): 4 GDL, eslabones de 250 mm. Espera un kit en la última bandeja de C2, baja con una ventosa por caja, lo sube entero y lo deja en la caja de envío. El ciclo dura unos 3,3 s, y el delta entrega un kit cada 5,3 s en promedio.
+1. **SCARA** (`sim/linea/cinematica/brazos.py`): 4 GDL, eslabones de 250 mm. Espera un kit en la última bandeja de C2, baja con una ventosa por caja, lo sube entero y lo deja en la caja de envío. El ciclo dura unos 3,8 s (mediana de `linea-corto` con F4), y el delta entrega un kit cada 5,3 s en promedio.
 2. **Caja de envío:** 390 × 320 × 80 mm, con 4 kits (12 cajas) en dos capas de dos. Sale de la **formadora**, al comienzo de C3: un carro con ventosas toma la plancha de arriba de una pila de 40 y la lleva a un túnel, donde se arma la caja.
 3. **Cerradora:** un túnel sobre C3, en el puesto siguiente al de carga. Tarda 2 s. Al terminar, la caja y lo que lleva adentro pasan a ser un solo cuerpo rígido con el peso de todo, como el pack que sale del túnel termocontraíble en el anteproyecto.
 4. **Paletizador:** 4 GDL con paralelogramo, eslabones de 800 y 850 mm. Toma la caja cerrada del final de C3 y arma columnas sin trabar: 9 cajas por capa, 2 capas.
@@ -73,7 +73,7 @@ Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `do
 - **Precálculo:** entre 1089 y 1118 s de reloj, con tres a cinco corridas a la vez. Falta medirlo con la PC libre; el límite de F2 es de 15 min.
 - **Repetición:** `linea-corto` precalculado dos veces da el mismo archivo, byte a byte. `f2-corto` da los mismos movimientos que antes de estos cambios.
 - **Choques** (entre todo lo que dibuja el guion, cada 0,2 s, en `linea-corto` entero y 100 s de `linea-suelto` que incluyen el cambio de palet): lo mayor es 1,4 mm, de la plancha con el primer rodillo de C3, que solo se dibuja y queda dentro del túnel. Entre cajas, menos de 1 mm.
-- **Distancias:** la herramienta del SCARA pasa a 20,9 mm de la caja de envío, 25 mm de C3, 35,5 mm de C2 y 40 mm del techo de la formadora. La del paletizador se acerca a 0,9 mm de las cajas, en sus ventosas, al tomarlas o dejarlas.
+- **Distancias:** el SCARA pasa a 24,4 mm de C3, que es lo más cerca que llega, y el kit que lleva, a 19,5 mm del techo de la formadora (F4, medido cada 2 ms). La del paletizador se acerca a 0,9 mm de las cajas, en sus ventosas, al tomarlas o dejarlas.
 - **Cinemática:** ida y vuelta de IK y FK en 5000 poses por robot, 2e-15 de diferencia; Python y el navegador coinciden en 1e-16.
 
 ## Simplificaciones para mejorar después
@@ -83,4 +83,4 @@ Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `do
 - En el reproductor, las cintas cortas de los elevadores no muestran el avance de la banda.
 - Los eslabones del paletizador se dibujan pero no están en MuJoCo; su herramienta está y no choca. El SCARA está entero desde F4 y choca con las cajas.
 - La formadora y la cerradora no muestran cómo pliegan el cartón: queda adentro del túnel. **Queda para después de la v0.1** (autor, 23/12/2026): solapas con bisagras que se pliegan a la vista.
-- Faltan los tests, la auditoría y el volteador, el modo pack y la HMI completa.
+- Faltan el volteador (F5) y el modo pack (F6).
