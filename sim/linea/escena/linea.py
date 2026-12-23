@@ -779,7 +779,6 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             volt.e = SenalesVolteador(haces["v_entrada"].estado, haces["v_tope"].estado, haces["v_de_canto"].estado)
             volt.scan(tm)
             if volt.volteada:
-                volt.volteada = False
                 rastreo.volteada(disp.volteador.esquina, {n: 2 * f.medias[0] for n, f in u.formatos.items()})
             d.qpos[q_volt], v_l = volt.angulo(tm)
             d.qvel[v_volt] = v_l * ritmo

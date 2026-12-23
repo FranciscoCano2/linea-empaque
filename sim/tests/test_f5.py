@@ -161,7 +161,6 @@ class _Volteador:
             t = self.k * DT
             self.v.e = vol.SenalesVolteador(**haces(t, self.v))
             self.v.scan(t)
-            self.v.volteada = False
             self.v.avanzar(DT)
             self.log.append((t, self.v.vel, self.v.angulo(t)[0], self.v.estado, self.v.avance))
             self.k += 1
