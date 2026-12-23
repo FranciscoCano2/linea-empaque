@@ -332,12 +332,15 @@ def test_scara_espera_falla_y_encajona():
     _girar(sc, 2.0, 4.0)
     assert m(0) == (BLOQUEADA, "falta una caja de envío vacía") and not sc.sobre_c2
     sc.e.caja = True
-    _girar(sc, 4.0, 15.0)
+
+    def apoyan(t):                                           # las cajas apoyan apenas bajan los cilindros
+        sc.e.apoyadas = [sc.bajar] * 3
+    _girar(sc, 4.0, 15.0, apoyan)
     assert sc.kits == 2 and sc.llena and sc.tomas_fallidas == 1
     assert m(0)[0] == BLOQUEADA                              # tiene otro kit en el aire y la caja está llena
     sc.c3_indexo()
     _girar(sc, 15.0, 15.1)
-    assert m(0) == (TRABAJANDO, "deja el kit en la caja")
+    assert m(0) == (TRABAJANDO, "lleva el kit a la caja")
 
 
 def test_paletizador_falla_y_espera_la_salida_y_los_palets():
