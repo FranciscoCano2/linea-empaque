@@ -7,7 +7,8 @@ volteador es de 90° y solo pone de canto: si gana, se usa la mejor de las otras
 Cómo se llena la caja. Un kit es una fila de cajas, una por ventosa, separadas `paso` a lo largo de la
 caja de envío. El SCARA no puede cambiar esa separación, así que hay tres formas de sumar kits:
   - **filas** a lo ancho, una al lado de la otra;
-  - **intercalados** a lo largo: si las cajas son angostas, otro kit corrido entra en los huecos;
+  - **intercalados** a lo largo: si las cajas son angostas, otro kit corrido entra en los huecos. Se
+    reparten parejos entre una ventosa y la siguiente, para que quede la mayor luz posible;
   - **capas**: una de cada dos va girada 180°, para que las cajas altas queden sobre las bajas.
 
 Todas las medidas en metros.
@@ -19,7 +20,9 @@ import math
 from dataclasses import dataclass
 
 LUZ_KITS = 0.012         # entre dos filas de kits
-LUZ_INTERCALADO = 0.003  # entre dos cajas intercaladas
+# entre dos cajas intercaladas, como mínimo: el delta deja cada una con hasta 2 mm de error, así que
+# dos vecinas pueden acercarse 4
+LUZ_INTERCALADO = 0.005
 EPS = 1e-9
 
 Medidas = tuple[float, float, float]        # avance, ancho, alto
@@ -52,7 +55,7 @@ class Acomodo:
     alto_max: float          # m, de la caja más alta así puesta
     alto_par: float          # m, de dos capas seguidas
     ancho_kit: float
-    grosor: float            # m, lo que ocupa a lo largo la caja más larga
+    corrimiento: float       # m a lo largo, entre un kit intercalado y el siguiente
 
     @property
     def por_capa(self) -> int:
@@ -70,7 +73,7 @@ class Acomodo:
         for n in range(self.kits):
             capa, k = divmod(n, self.por_capa)
             i, j = divmod(k, self.filas)
-            out.append(LugarKit(capa, (i - (self.intercalados - 1) / 2) * (self.grosor + LUZ_INTERCALADO),
+            out.append(LugarKit(capa, (i - (self.intercalados - 1) / 2) * self.corrimiento,
                                 (self.ancho_kit + LUZ_KITS) / 2 * (self.filas - 1 - 2 * j), bool(capa % 2)))
         return out
 
@@ -92,7 +95,8 @@ def acomodar(formatos: dict[str, Medidas], lugares: dict[str, float], paso: floa
     capas = 2 * pares + (1 if alto - pares * par >= alto_max - EPS else 0)
     if intercalados < 1 or filas < 1:
         filas = intercalados = capas = 0
-    return Acomodo(orientacion, filas, intercalados, capas, alto_max, par, ancho_kit, grosor)
+    corrimiento = min(paso / intercalados, (largo - fila - grosor) / (intercalados - 1)) if intercalados > 1 else 0.0
+    return Acomodo(orientacion, filas, intercalados, capas, alto_max, par, ancho_kit, corrimiento)
 
 
 @dataclass(frozen=True)
@@ -107,8 +111,9 @@ class Eleccion:
         return mejor.orientacion if mejor.kits > self.elegido.kits else None
 
 
-def elegir(formatos: dict[str, Medidas], lugares: dict[str, float], paso: float, interior: Medidas) -> Eleccion:
-    candidatos = tuple(acomodar(formatos, lugares, paso, interior, o) for o in ORIENTACIONES)
+def elegir(formatos: dict[str, Medidas], lugares: dict[str, dict[str, float]], interior: Medidas) -> Eleccion:
+    """`lugares`: los de la pinza que haría falta para cada orientación (ver `lugares_por_orientacion`)."""
+    candidatos = tuple(acomodar(formatos, lugares[o], paso_entre_lugares(lugares[o]), interior, o) for o in ORIENTACIONES)
     # a igualdad de kits, la más baja; si también empatan, la que no necesita volteador
     elegido = min((a for a in candidatos if a.orientacion in VOLTEABLES),
                   key=lambda a: (-a.kits, round(a.alto_max, 6), ORIENTACIONES.index(a.orientacion)))
@@ -128,6 +133,21 @@ def lugares_kit(largos: dict[str, float], bandeja: float, paso: float | None = N
     if paso <= mayor or (n - 1) * paso + mayor > bandeja:
         raise ValueError("el kit no entra en la bandeja con lugares iguales")
     return {f: ((n - 1) / 2 - k) * paso for k, f in enumerate(largos)}
+
+
+def lugares_por_orientacion(formatos: dict[str, Medidas], bandeja: float, paso: float | None = None) -> dict[str, dict[str, float]]:
+    """Dónde iría cada caja del kit según cómo esté puesta: la pinza se arma para una sola orientación, así
+    que cada una se compara con la suya. Donde la separación de la receta no entra en la bandeja, repartidas."""
+    out = {}
+    for o in ORIENTACIONES:
+        largos = {f: orientar(m, o)[0] for f, m in formatos.items()}
+        try:
+            out[o] = lugares_kit(largos, bandeja, paso)
+        except ValueError:
+            if paso is None:
+                raise
+            out[o] = lugares_kit(largos, bandeja)
+    return out
 
 
 def paso_entre_lugares(lugares: dict[str, float]) -> float:

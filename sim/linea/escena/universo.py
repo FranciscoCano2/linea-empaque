@@ -344,12 +344,11 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
 def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
     """El optimizador elige cómo van las cajas en la de envío, y la línea se arma para eso: con
     volteador si van de canto."""
-    lugares = u.lugares_kit()
     envio = u.soportes["caja_envio"]
     largo, ancho, alto = envio.medidas
-    medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in lugares}
-    eleccion = aco.elegir(medidas, lugares, aco.paso_entre_lugares(lugares),
-                          (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
+    medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in sorted(f for f, p in u.generador.mezcla.items() if p > 0)}
+    lugares = aco.lugares_por_orientacion(medidas, u.soportes["bandeja"].medidas[0], u.encajonado.paso_kit)
+    eleccion = aco.elegir(medidas, lugares, (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
     elegido = eleccion.elegido
     if (elegido.orientacion == "canto") != hay_volteador:
         raise ValueError(f"universo {u.nombre}: conviene poner las cajas {'de canto' if elegido.orientacion == 'canto' else 'acostadas'} "
@@ -359,4 +358,6 @@ def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
         raise ValueError(f"la receta pide {kits} kits por caja de envío y entran {elegido.kits}")
     formatos = u.formatos if elegido.orientacion == "acostada" else {
         n: dataclasses.replace(f, medias=aco.orientar(f.medias, elegido.orientacion)) for n, f in u.formatos.items()}
-    return dataclasses.replace(u, formatos=formatos, acomodo=eleccion, encajonado=dataclasses.replace(u.encajonado, kits_por_caja=kits))
+    u = dataclasses.replace(u, formatos=formatos, acomodo=eleccion, encajonado=dataclasses.replace(u.encajonado, kits_por_caja=kits))
+    u.lugares_kit()                      # con la orientación elegida, la separación de la receta tiene que entrar
+    return u

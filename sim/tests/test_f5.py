@@ -30,6 +30,7 @@ MM = 1e-3
 ACTUALES = {"F1": (0.060, 0.100, 0.020), "F2": (0.080, 0.120, 0.030), "F3": (0.100, 0.140, 0.040)}
 FINOS = {"F1": (0.060, 0.100, 0.032), "F2": (0.080, 0.120, 0.032), "F3": (0.090, 0.140, 0.032)}
 LUGARES = {"F1": 0.105, "F2": 0.0, "F3": -0.105}
+SEPARADOS = {"F1": 0.120, "F2": 0.0, "F3": -0.120}           # los de linea-canto: dejan intercalar tres kits de 32 mm
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,8 @@ def test_orientar_conserva_la_caja():
     (FINOS, (382, 312, 64), (4, 0, 0), "acostada"),
 ])
 def test_casos_resueltos_a_mano(formatos, interior, kits, elige):
-    e = aco.elegir(formatos, LUGARES, 0.105, tuple(v * MM for v in interior))
+    lugares = SEPARADOS if formatos is FINOS else LUGARES
+    e = aco.elegir(formatos, dict.fromkeys(aco.ORIENTACIONES, lugares), tuple(v * MM for v in interior))
     assert tuple(c.kits for c in e.candidatos) == kits
     assert e.elegido.orientacion == elige
     assert e.descartada == ("parada" if kits[2] > max(kits[:2]) else None)
@@ -66,22 +68,22 @@ def test_casos_resueltos_a_mano(formatos, interior, kits, elige):
 
 def test_si_empatan_gana_la_mas_baja():
     cubos = {"A": (0.04, 0.10, 0.05), "B": (0.04, 0.10, 0.05)}
-    e = aco.elegir(cubos, {"A": 0.03, "B": -0.03}, 0.06, (0.30, 0.10, 0.05))
+    e = aco.elegir(cubos, dict.fromkeys(aco.ORIENTACIONES, {"A": 0.03, "B": -0.03}), (0.30, 0.10, 0.05))
     assert e.candidatos[0].kits == e.candidatos[1].kits > 0
     assert e.elegido.orientacion == "canto" and e.elegido.alto_max == pytest.approx(0.04)
 
 
 def test_nada_entra():
     with pytest.raises(ValueError, match="ningún kit"):
-        aco.elegir(ACTUALES, LUGARES, 0.105, (0.382, 0.312, 0.030))
+        aco.elegir(ACTUALES, dict.fromkeys(aco.ORIENTACIONES, LUGARES), (0.382, 0.312, 0.030))
 
 
-def _cajas(formatos, a: aco.Acomodo) -> list[np.ndarray]:
+def _cajas(formatos, lugares, a: aco.Acomodo) -> list[np.ndarray]:
     """[mín, máx] de cada caja del acomodo lleno, desde el centro del fondo de la de envío."""
     cajas = []
     pisos = {}                                               # de cada capa, las cajas de abajo
     for l in a.lugares:
-        for f, x in LUGARES.items():
+        for f, x in lugares.items():
             m = np.array(aco.orientar(formatos[f], a.orientacion))
             c = np.array([l.largo + (-x if l.girado else x), l.ancho])
             lo, hi = c - m[:2] / 2, c + m[:2] / 2
@@ -96,9 +98,10 @@ def _cajas(formatos, a: aco.Acomodo) -> list[np.ndarray]:
 def test_el_acomodo_entra_y_no_se_pisa(formatos, alto):
     """Se apilan las cajas de verdad, una por una: ninguna se mete en otra ni sale de la de envío."""
     interior = np.array([382, 312, alto]) * MM
+    lugares = SEPARADOS if formatos is FINOS else LUGARES
     for o in aco.VOLTEABLES:
-        a = aco.acomodar(formatos, LUGARES, 0.105, tuple(interior), o)
-        cajas = _cajas(formatos, a)
+        a = aco.acomodar(formatos, lugares, lugares["F1"], tuple(interior), o)
+        cajas = _cajas(formatos, lugares, a)
         assert len(cajas) == 3 * a.kits
         for c in cajas:
             assert (c[0, :2] >= -interior[:2] / 2 - 1e-9).all() and (c[1, :2] <= interior[:2] / 2 + 1e-9).all()
@@ -106,6 +109,26 @@ def test_el_acomodo_entra_y_no_se_pisa(formatos, alto):
         for i, c in enumerate(cajas):
             for b in cajas[:i]:
                 assert (np.minimum(c[1], b[1]) - np.maximum(c[0], b[0])).min() <= 1e-9
+
+
+def test_los_intercalados_quedan_con_luz_pareja():
+    """Con 3 mm, el SCARA terminó bajando una caja sobre otra (docs/fase-5.md)."""
+    a = aco.acomodar(FINOS, SEPARADOS, 0.120, (0.382, 0.312, 0.093), "canto")
+    largo = sorted(l.largo + x for l in a.lugares if l.ancho > 0 for x in SEPARADOS.values())
+    luces = np.diff(largo) - 0.032
+    assert len(largo) == 9 and luces == pytest.approx(0.008)
+    assert 0.191 - (largo[-1] + 0.016) > 0.008               # y contra la pared
+    # donde no hay lugar para la luz mínima, entra uno menos
+    assert aco.acomodar(FINOS, LUGARES, 0.105, (0.382, 0.312, 0.093), "canto").intercalados == 2
+
+
+def test_cada_orientacion_se_compara_con_su_pinza():
+    """Con 120 mm entre ventosas, las cajas acostadas no entran en la bandeja: van repartidas."""
+    l = aco.lugares_por_orientacion(FINOS, 0.320, 0.120)
+    assert l["canto"] == pytest.approx(SEPARADOS)
+    assert aco.paso_entre_lugares(l["acostada"]) == pytest.approx(0.090 + 0.050 / 4)
+    with pytest.raises(ValueError, match="bandeja"):
+        aco.lugares_por_orientacion(FINOS, 0.250, 0.120)     # acostadas no entran de ninguna forma
 
 
 def test_los_universos_de_hoy_siguen_acostados(u):

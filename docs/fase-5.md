@@ -26,7 +26,7 @@ Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
 ## Decisiones confirmadas con la consigna (23/12/2026)
 
 1. **Un universo nuevo para el canto, `linea-canto`, con sus propios formatos y su caja de envío.** Los actuales no cambian y siguen siendo la prueba con la unidad acostada.
-   - Punto de partida: tres formatos de 32 mm de grosor y hasta 90 × 140 mm, y una caja con 93 mm útiles de alto. Por cuenta entran 6 kits de canto contra 4 acostados, con 3 mm entre cajas.
+   - Punto de partida: tres formatos de 32 mm de grosor y hasta 90 × 140 mm, y una caja con 93 mm útiles de alto. Por cuenta entran 6 kits de canto contra 4 acostados, con 3 mm entre cajas (después se llevó a 8: ver "Luz entre kits").
    - Lleva una ventosa más chica en el delta y en el SCARA, de 30 mm.
    - **La alternativa** es cambiar los formatos de toda la línea. Obliga a rehacer las referencias de F1 y F2 y los criterios ya cerrados.
 2. **El volteador va entre la salida de la balanza y la primera zona de C1.** Así cada caja pasa una sola vez: las que vuelven por el retorno entran más adelante, ya paradas.
@@ -108,6 +108,22 @@ Se midió con fricción 0,6; en 0,7 y 0,8 s, también con 0,4 y 0,9, y la tabla 
 El universo se valida al cargarlo. Da error si el optimizador elige canto y la disposición no tiene volteador (o al revés), si la compuerta es más rápida que el ciclo, si la cinta del volteador no va a la velocidad de C1 o si el arrastre no se aplica en la base.
 
 **Un palet de `linea-canto` lleva una sola capa** (9 cajas de envío, 54 kits), para que se complete y se cambie en 10 minutos. `linea-suelto` sigue con dos.
+
+## Luz entre kits (23/12/2026)
+
+La primera corrida de 10 minutos de `linea-canto` se cortó a los 400 s: la simulación se volvió inestable dentro de la caja de envío.
+
+El optimizador intercalaba los kits con 3 mm entre cajas. En las corridas cortas, el delta deja cada caja con hasta 1,1 mm de error y algo de giro, y dos vecinas pueden sumar los 3 mm. A los 309 s, una caja que bajaba el SCARA rozó una ya puesta y la inclinó. Los kits siguientes encontraron cajas corridas, y a los 400 s una bajó encima de otra.
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| Ventosas del SCARA y lugares en la bandeja | cada 105 mm | cada 120 mm |
+| Luz entre cajas de kits vecinos | 3 mm | 8 mm |
+| Luz contra las paredes de la caja de envío | 35 mm | 15 mm |
+| Kits por caja de envío | 6 | 6 |
+
+- **El optimizador exige 5 mm como mínimo** entre cajas intercaladas y reparte los kits parejos. Si no hay lugar, pone un kit menos.
+- **Cada orientación se compara con su propia pinza.** Con 120 mm entre ventosas, el kit acostado no entra en la bandeja, así que se evalúa con las cajas repartidas.
 
 ## Cierre de la fase (al final, todo junto)
 

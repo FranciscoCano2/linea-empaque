@@ -165,7 +165,7 @@
     "giro_grados": 0.5
   },
   "encajonado": {
-    "paso_kit_mm": 105,
+    "paso_kit_mm": 120,
     "puesto_carga": 1,
     "puesto_cierre": 2,
     "t_cierre_s": 2.0,
