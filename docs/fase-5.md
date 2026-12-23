@@ -45,9 +45,9 @@ Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
 - [x] Prueba corta: cajas de canto en C1, el retorno y C2, para ver si vuelcan. Aguantan, con rampas más suaves (ver abajo) (agente: opus)
-- [ ] Límites del paletizador contrastados con hojas de datos y aplicados por eje (agente: sonnet)
-- [ ] Eslabones del paletizador en la simulación y distancia mínima (agente: opus)
-- [ ] Optimizador de acomodo en grilla, con tests (agente: opus)
+- [x] Límites del paletizador contrastados con hojas de datos y aplicados por eje (ver abajo) (agente: sonnet)
+- [x] Eslabones del paletizador en la simulación. La distancia mínima se mide en `criterio_f5.py` (agente: opus)
+- [x] Optimizador de acomodo en grilla, con tests (`sim/linea/optimizador/acomodo.py`) (agente: opus)
 - [ ] Volteador de 90°: escena, estación del PLC, señales y guion (agente: opus)
 - [ ] Universo `linea-canto`: formatos, caja de envío y acomodo de canto en el delta, el SCARA y el palet (agente: opus)
 - [ ] HMI: orientación elegida y estación del volteador (agente: sonnet)
@@ -67,6 +67,23 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 Con esos valores la inclinación máxima es de 6,2°, con fricción de 0,4 a 0,9 y grosores de 26 a 32 mm.
 
 **El arrastre de las cintas se aplica en el centro de masa de la caja, no en la base.** Acostadas no se nota, pero de canto le quita el momento que la voltea: así, ninguna volcaría nunca. En `linea-canto` se aplica en la base. Los demás universos quedan como están, para no cambiar las referencias ya cerradas.
+
+## Límites del paletizador (23/12/2026)
+
+Contrastados con tres hojas de datos de paletizadores comerciales de tamaño parecido (el nuestro alcanza 1,85 m contando la muñeca):
+
+| Eje | Usa hoy | Límite nuestro | ABB IRB 460 | Yaskawa MPL100II | Yaskawa PL80 |
+| --- | --- | --- | --- | --- | --- |
+| Torreta φ | 92 °/s | **120 °/s** | 145 | 125 | 180 |
+| Brazo α | 76 °/s | **85 °/s** | 110 | 88 | 180 |
+| Antebrazo β | 75 °/s | **110 °/s** | 120 | 125 | 180 |
+| Muñeca θ4 | 92 °/s | **250 °/s** | 400 | 265 | 500 |
+
+- **Recorridos:** 330, 125, 140 y 600°, los del IRB 460. Usamos 88, 86, 80 y 88°. El brazo va de 5 a 130° desde la horizontal y el antebrazo, de −120 a 20°.
+- **Aceleraciones:** 8, 8, 8 y 15 rad/s². Las hojas de datos no las publican: son una estimación. Usamos hasta 5,2.
+- **Efecto:** ningún movimiento de hoy se alarga. Con los límites y con los eslabones chocando, el guion de `linea-corto` sale idéntico byte a byte.
+
+Fuentes: [ABB IRB 460](https://library.e.abb.com/public/ed4ca7c8f9744f248ebe07af192a2e59/IRB%20460_Datasheet_US%20Letter.pdf), [Yaskawa MPL100II](https://www.yaskawa.eu.com/robotics/robots/palletizing/productdetail/product/mpl100ii_739), [Yaskawa PL80](https://yaskawa.eu.com/robotics/robots/palletizing/productdetail/product/pl80_16733).
 
 ## Cierre de la fase (al final, todo junto)
 

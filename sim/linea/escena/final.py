@@ -7,7 +7,7 @@ lo que decide el PLC (`plc/encajonado.py`). Está solo si el universo trae la se
 Como en el delta, los robots son cinemáticos y las cajas no: las ventosas las sueldan a la
 herramienta y siguen teniendo peso y choques. El SCARA está entero en MuJoCo: los eslabones y
 la herramienta chocan con las cajas, y cada ventosa es un cuerpo que se desliza con su propio
-cilindro. Del paletizador está solo la herramienta; sus eslabones se dibujan con la FK.
+cilindro. Los dos robots están enteros: los eslabones se ubican con la FK y chocan con las cajas.
 
 La cerradora pliega y encinta la caja de envío. Al salir, la caja y lo que lleva adentro pasan
 a ser un solo cuerpo rígido con el peso de todo, como el pack que sale del túnel.
@@ -23,6 +23,7 @@ import mujoco
 import numpy as np
 
 from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
+from ..optimizador import acomodo as aco
 from ..plc import estaciones as est
 from ..plc.senales import VENTOSAS_SCARA
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
@@ -39,7 +40,6 @@ MASA_HERRAMIENTA = 50.0      # kg: como la plataforma del delta, para que lo que
 Z_PLACA_SCARA = 0.10         # m del TCP a la placa de las ventosas: queda arriba del borde de la caja
 CAMISA = 0.04                # m que cuelga de la placa el cuerpo de cada cilindro
 APOYO_VERTICAL = 0.7         # un contacto sostiene una caja si su normal es casi vertical; contra una pared, no
-LUZ_KITS = 0.012             # m entre los dos kits de una capa
 LUZ_PALET = 0.006            # m entre cajas en el palet
 
 
@@ -60,6 +60,15 @@ def ventosas_scara(u, lugares: dict[str, float]) -> dict[str, tuple[float, float
     más baja es la más larga y define el TCP."""
     altos = {f: 2 * u.formatos[f].medias[2] for f in lugares}
     return {f: (x, altos[f] - min(altos.values())) for f, x in lugares.items()}
+
+
+def elegir_acomodo(u, lugares: dict[str, float]) -> aco.Eleccion:
+    """El optimizador, con las medidas del universo: las cajas como entran a la línea y lo útil de la de envío."""
+    envio = u.soportes["caja_envio"]
+    largo, ancho, alto = envio.medidas
+    interior = (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared)
+    return aco.elegir({f: tuple(2 * v for v in u.formatos[f].medias) for f in lugares}, lugares,
+                      aco.paso_entre_lugares(lugares), interior)
 
 
 def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]]) -> dict[str, list[dict]]:
@@ -116,6 +125,7 @@ def piezas_paletizador(b: Paletizador) -> dict[str, list[dict]]:
 
 
 ESLABONES_SCARA = ("brazo", "antebrazo")
+ESLABONES_PALETIZADOR = ("torreta", "brazo", "antebrazo", "biela_1", "biela_2", "triangulo", "muneca")
 _TIPOS = {"caja": mujoco.mjtGeom.mjGEOM_BOX, "cilindro": mujoco.mjtGeom.mjGEOM_CYLINDER}
 
 
@@ -126,27 +136,36 @@ def _geoms(b, nombre: str, piezas: list[dict], choca: bool) -> None:
                    rgba=g["color"], mass=MASA_HERRAMIENTA if k == 0 else 0.0, contype=grupo, conaffinity=grupo)
 
 
-def _herramienta(w, nombre: str, piezas: list[dict], choca: bool = False):
+def _herramienta(w, nombre: str, piezas: list[dict], choca: bool):
     b = w.add_body(name=nombre, pos=[0, 0, 3.0], gravcomp=1.0)
     b.add_freejoint(name=nombre)
     _geoms(b, nombre, piezas, choca)
     return b
 
 
+def _brazo(spec: mujoco.MjSpec, robot: str, eslabones: tuple[str, ...], piezas: dict[str, list[dict]]):
+    """Los eslabones, que se ubican con la cinemática, y la herramienta. Chocan con las cajas, pero no
+    entre sí: la caña del SCARA pasa por adentro del antebrazo y las bielas se articulan con el resto."""
+    w = spec.worldbody
+    for n in eslabones:
+        _geoms(w.add_body(name=f"{robot}_{n}", mocap=True, pos=[0, 0, 3.0]), f"{robot}_{n}", piezas[n], True)
+    h = _herramienta(w, f"{robot}_herramienta", piezas["herramienta"], True)
+    for n in eslabones:
+        spec.add_exclude(bodyname1=f"{robot}_{n}", bodyname2=f"{robot}_herramienta")
+    return h
+
+
 def _scara(spec: mujoco.MjSpec, brazo: Scara, puntas: dict[str, tuple[float, float]]) -> None:
-    """Los dos eslabones y la herramienta, con una junta deslizante por ventosa. Chocan con las cajas."""
-    piezas, w = piezas_scara(brazo, puntas), spec.worldbody
-    for n in ESLABONES_SCARA:
-        _geoms(w.add_body(name=f"scara_{n}", mocap=True, pos=[0, 0, 3.0]), f"scara_{n}", piezas[n], True)
-    h = _herramienta(w, "scara_herramienta", piezas["herramienta"], True)
+    """El brazo, con una junta deslizante por ventosa."""
+    piezas = piezas_scara(brazo, puntas)
+    h = _brazo(spec, "scara", ESLABONES_SCARA, piezas)
     for k, (x, dz) in enumerate(puntas.values()):
         v = h.add_body(name=f"scara_ventosa_{k}", pos=[x, 0, dz], gravcomp=1.0)
         v.add_joint(name=f"scara_ventosa_{k}", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0, 0, -1])
         _geoms(v, f"scara_ventosa_{k}", piezas[f"ventosa_{k}"], True)
-    # la caña pasa por adentro del antebrazo: el robot no choca con sí mismo
     for n in ESLABONES_SCARA:
-        for otro in ("scara_herramienta", *(f"scara_ventosa_{k}" for k in range(len(puntas)))):
-            spec.add_exclude(bodyname1=f"scara_{n}", bodyname2=otro)
+        for k in range(len(puntas)):
+            spec.add_exclude(bodyname1=f"scara_{n}", bodyname2=f"scara_ventosa_{k}")
 
 
 def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares: dict[str, float]) -> None:
@@ -185,7 +204,7 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
                    size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
 
     _scara(spec, s, ventosas_scara(u, lugares))
-    _herramienta(w, "paletizador_herramienta", piezas_paletizador(p)["herramienta"])
+    _brazo(spec, "paletizador", ESLABONES_PALETIZADOR, piezas_paletizador(p))
     for k, f in enumerate(lugares):
         agregar_soldaduras(spec, f"scara_ventosa_{k}", nombres[f], "scara")
     agregar_soldaduras(spec, "paletizador_herramienta", nombres[CERRADA], "paletizador")
@@ -196,12 +215,14 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
 
 
 class _Herramienta:
-    """Pone la herramienta en la pose que pide el PLC y graba los ángulos del robot."""
+    """Pone la herramienta en la pose que pide el PLC, ubica los eslabones y graba los ángulos del robot."""
 
-    def __init__(self, m: mujoco.MjModel, nombre: str, brazo, plc):
+    def __init__(self, m: mujoco.MjModel, robot: str, eslabones: tuple[str, ...], brazo, plc):
+        nombre = f"{robot}_herramienta"
         self.body = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, nombre)
         j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, nombre)
         self.q, self.v = m.jnt_qposadr[j], m.jnt_dofadr[j]
+        self.eslabones = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{robot}_{n}")] for n in eslabones}
         self.brazo, self.plc = brazo, plc
         self.pasos, self.angulos = array("q"), array("d")
         self.previa = None
@@ -222,28 +243,24 @@ class _Herramienta:
             self.pasos.append(k)
             self.angulos.extend(self.brazo.ik(*punto))
             self.previa = punto
+            poses = self.brazo.poses(self.angulos[-4:])
+            for n, i in self.eslabones.items():
+                d.mocap_pos[i], d.mocap_quat[i] = poses[n]
 
     def claves(self) -> tuple[np.ndarray, np.ndarray]:
         return np.array(self.pasos, dtype=np.int64), np.array(self.angulos).reshape(-1, 4)
 
 
 class _HerramientaScara(_Herramienta):
-    """Además ubica los dos eslabones y baja cada ventosa con su cilindro."""
+    """Además baja cada ventosa con su cilindro."""
 
     def __init__(self, m: mujoco.MjModel, brazo: Scara, plc: Encajonador):
-        super().__init__(m, "scara_herramienta", brazo, plc)
-        self.eslabones = {n: m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"scara_{n}")]
-                          for n in ESLABONES_SCARA}
+        super().__init__(m, "scara", ESLABONES_SCARA, brazo, plc)
         self.juntas = [ab._Junta(m, f"scara_ventosa_{k}") for k in range(plc.ventosas)]
         self.cuerpos = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"scara_ventosa_{k}") for k in range(plc.ventosas)]
 
     def mover(self, k: int, tm: float, ritmo: float, d: mujoco.MjData) -> None:
-        antes = self.previa
         super().mover(k, tm, ritmo, d)
-        if self.previa != antes:
-            poses = self.brazo.poses(self.angulos[-4:])
-            for n, i in self.eslabones.items():
-                d.mocap_pos[i], d.mocap_quat[i] = poses[n]
         for j, c in zip(self.juntas, self.plc.cilindros):
             s, v = c.estado(tm)
             d.qpos[j.q], d.qvel[j.v] = s, v * ritmo
@@ -309,26 +326,20 @@ class FinalDeLinea:
         r, phi = polar(s.base, puesto(ind_c2, ind_c2["puestos"] - 1), -math.pi / 2)
         giro = ind_c2["tramo"].angulo
         toma = Lugar(r, phi, zc + bandeja.medidas[2] + bajo + 0.0005, giro)
-        ancho_kit = 2 * max(u.formatos[f].medias[1] for f in lugares)
-        if 2 * ancho_kit + LUZ_KITS > envio.medidas[1] - 2 * envio.pared:
-            raise ValueError("no entran dos kits a lo ancho de la caja de envío")
+        # cómo se llena la caja de envío, según el optimizador
+        self.acomodo = elegir_acomodo(u, lugares)
+        ac = self.acomodo.elegido
+        if not 0 < cfg.kits_por_caja <= ac.kits:
+            raise ValueError(f"la receta pide {cfg.kits_por_caja} kits por caja de envío y entran {ac.kits}")
         centro, dir_c3 = puesto(ind_c3, cfg.puesto_carga), ind_c3["tramo"].direccion
         lat = np.array([-dir_c3[1], dir_c3[0]])
-        # dos capas seguidas, una girada 180°: el alto del par es parejo si los lugares lo permiten
-        par = max(altos[f] + altos[g] for f in lugares for g in lugares
-                  if abs(lugares[f] + lugares[g]) < u.formatos[f].medias[0] + u.formatos[g].medias[0])
         dejar = []
-        for n in range(cfg.kits_por_caja):
-            capa, lado = divmod(n, 2)
-            p = centro + lat * (ancho_kit + LUZ_KITS) / 2 * (1 if lado == 0 else -1)
-            rk, pk = polar(s.base, p, -math.pi * 3 / 2)
-            z_apoyo = zc + envio.pared + (capa // 2) * par
-            if capa % 2:                                     # la primera que toca abajo manda la altura
-                z_apoyo += max(altos.values())
-            dejar.append(Lugar(rk, pk, z_apoyo + bajo + SUELTA_SOBRE, giro - math.pi * (capa % 2)))
-        capas = (cfg.kits_por_caja + 1) // 2
-        if (capas + 1) // 2 * par > envio.medidas[2] - envio.pared:
-            raise ValueError(f"{cfg.kits_por_caja} kits no entran en el alto de la caja de envío")
+        for l in ac.lugares[:cfg.kits_por_caja]:
+            rk, pk = polar(s.base, centro + lat * l.ancho + dir_c3 * l.largo, -math.pi * 3 / 2)
+            z_apoyo = zc + envio.pared + (l.capa // 2) * ac.alto_par
+            if l.capa % 2:                                   # la primera que toca abajo manda la altura
+                z_apoyo += ac.alto_max
+            dejar.append(Lugar(rk, pk, z_apoyo + bajo + SUELTA_SOBRE, giro - math.pi * l.girado))
         self.puntas = ventosas_scara(u, lugares)
         z_alto = zc + max(envio.medidas[2], bandeja.medidas[2] + max(altos.values())) + bajo + 0.04
         z_alto = max(z_alto, zc + disp.formadora.techo[1] + bajo + 0.02)     # pasa sobre la esquina de la formadora
@@ -356,10 +367,11 @@ class FinalDeLinea:
             for l in (rob.toma, *rob.lugares):
                 for z in (l.z, rob.z_alto):
                     b.ik(l.r, l.phi, z, l.giro)
-        self._controlar_recorrido(s)
+        for rob, b, nombre in ((self.scara, s, "SCARA"), (self.pale, p, "paletizador")):
+            self._controlar_recorrido(rob, b, nombre)
 
         self.herr = [_HerramientaScara(m, s, self.scara),
-                     _Herramienta(m, "paletizador_herramienta", p, self.pale)]
+                     _Herramienta(m, "paletizador", ESLABONES_PALETIZADOR, p, self.pale)]
         self.ventosas_s = {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[f].medias) for c in mod.cuerpos[f]},
                                       prefijo="scara", punta=np.zeros(3))
                            for f, b in zip(self.puntas, self.herr[0].cuerpos)}
@@ -380,16 +392,19 @@ class FinalDeLinea:
         self.incompletas = 0
         self.inclinacion_max = 0.0
 
-    def _controlar_recorrido(self, s: Scara) -> None:
-        """Que ningún eje del SCARA se pase de su recorrido en todo el ciclo, antes de simular."""
-        sc = self.scara
+    @staticmethod
+    def _controlar_recorrido(rob, brazo, nombre: str) -> None:
+        """Que ningún eje se pase de su recorrido en todo el ciclo, antes de simular."""
         u = np.linspace(0.0, 1.0, 50)[:, None]
-        a, puntos = np.array([sc.toma.r, sc.toma.phi, sc.toma.z, sc.toma.giro]), []
-        for l in sc.lugares:
-            b = np.array([l.r, l.phi, sc.z_alto, l.giro])
-            puntos += [*(a + u * (b - a)), (l.r, l.phi, l.z, l.giro)]
-        if (motivo := sc.rec.ejes.fuera_de_recorrido(np.array([s.ik(*p) for p in puntos]))) is not None:
-            raise ValueError(f"SCARA fuera de recorrido, {motivo}")
+        t, puntos = rob.toma, []
+        for l in rob.lugares:
+            # sube con lo que tomó, va por arriba y baja a dejarlo; vuelve por el mismo camino
+            vuelta = np.array([(t.r, t.phi, t.z, t.giro), (t.r, t.phi, rob.z_alto, t.giro),
+                               (l.r, l.phi, rob.z_alto, l.giro), (l.r, l.phi, l.z, l.giro)])
+            for a, b in zip(vuelta, vuelta[1:]):
+                puntos.extend(a + u * (b - a))
+        if (motivo := rob.rec.ejes.fuera_de_recorrido(np.array([brazo.ik(*p) for p in puntos]))) is not None:
+            raise ValueError(f"{nombre} fuera de recorrido, {motivo}")
 
     # --- permisos ---------------------------------------------------------------------------
 

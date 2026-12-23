@@ -41,6 +41,12 @@ V_CILINDRO, A_CILINDRO = 0.14, 3.0       # m/s y m/s²: ninguna caja tiene que a
 CARRERA = 0.025                          # m, de cada cilindro
 T_APOYO = 0.05                           # s que se espera la señal de apoyo con el cilindro en la punta
 LIMITES_PALETIZADOR = LimitesBrazo((1.2, 1.6, 0.8, 2.5), (3.0, 4.0, 4.0, 8.0))
+# Torreta, brazo, antebrazo y muñeca. Valores propios: las velocidades, por debajo de las publicadas en tres
+# hojas de datos de paletizadores (`docs/fase-5.md`); las aceleraciones no se publican, son una estimación.
+# El brazo va de 5 a 130° y el antebrazo, de −120 a 20°, medidos desde la horizontal
+EJES_PALETIZADOR = LimitesEjes(v=(np.radians(120), np.radians(85), np.radians(110), np.radians(250)), a=(8.0, 8.0, 8.0, 15.0),
+                               recorrido=(np.radians(330), np.radians(125), np.radians(140), np.radians(600)),
+                               centro=(None, np.radians(67.5), np.radians(-50), None), rampa=RAMPA)
 
 
 class Cilindro:
@@ -206,7 +212,7 @@ class SenalesPaletizador:
 
 class Paletizado(_Robot):
     def __init__(self, brazo, toma: Lugar, lugares: list[Lugar], z_alto: float, t_palet: float):
-        super().__init__(brazo, LIMITES_PALETIZADOR, (toma.r, toma.phi, z_alto, toma.giro))
+        super().__init__(brazo, LIMITES_PALETIZADOR, (toma.r, toma.phi, z_alto, toma.giro), EJES_PALETIZADOR)
         self.toma, self.lugares, self.z_alto = toma, lugares, z_alto
         self.t_palet = t_palet
         self.e = SenalesPaletizador()

@@ -28,7 +28,7 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f3 import ANOMALIAS  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
-from linea.escena.final import APOYO_VERTICAL, LUZ_KITS  # noqa: E402
+from linea.escena.final import APOYO_VERTICAL, elegir_acomodo  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
@@ -172,12 +172,11 @@ class Mirada:
 
 def lugar_esperado(u, disp, lugares, n: int, formato: str, giro_envio: float) -> tuple[np.ndarray, float]:
     """Dónde va una caja del kit `n` de la receta: (x, y) y giro en el marco de la caja de envío."""
-    capa, lado = divmod(n, 2)
+    l = elegir_acomodo(u, lugares).elegido.lugares[n]
     dir_c3 = disp.cintas["c3"].direccion
     lat = np.array([-dir_c3[1], dir_c3[0]])
-    ancho = 2 * max(u.formatos[f].medias[1] for f in lugares) + LUZ_KITS
-    giro = disp.cintas["c2"].angulo - math.pi * (capa % 2)
-    p = lat * ancho / 2 * (1 if lado == 0 else -1) + lugares[formato] * np.array([math.cos(giro), math.sin(giro)])
+    giro = disp.cintas["c2"].angulo - math.pi * l.girado
+    p = lat * l.ancho + dir_c3 * l.largo + lugares[formato] * np.array([math.cos(giro), math.sin(giro)])
     c, s = math.cos(giro_envio), math.sin(giro_envio)
     return np.array([c * p[0] + s * p[1], -s * p[0] + c * p[1]]), giro - giro_envio
 

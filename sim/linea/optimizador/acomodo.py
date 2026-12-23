@@ -1,0 +1,133 @@
+"""Optimizador de acomodo: cómo conviene poner las cajas para que entren más kits en la de envío.
+
+Prueba las tres orientaciones de la caja y, en cada una, el acomodo en grilla que puede hacer el
+SCARA. Elige la que mete más kits; si empatan, la más baja. "Parada" se calcula y se informa, pero el
+volteador es de 90° y solo pone de canto: si gana, se usa la mejor de las otras dos.
+
+Cómo se llena la caja. Un kit es una fila de cajas, una por ventosa, separadas `paso` a lo largo de la
+caja de envío. El SCARA no puede cambiar esa separación, así que hay tres formas de sumar kits:
+  - **filas** a lo ancho, una al lado de la otra;
+  - **intercalados** a lo largo: si las cajas son angostas, otro kit corrido entra en los huecos;
+  - **capas**: una de cada dos va girada 180°, para que las cajas altas queden sobre las bajas.
+
+Todas las medidas en metros.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+LUZ_KITS = 0.012         # entre dos filas de kits
+LUZ_INTERCALADO = 0.003  # entre dos cajas intercaladas
+EPS = 1e-9
+
+Medidas = tuple[float, float, float]        # avance, ancho, alto
+ORIENTACIONES = ("acostada", "canto", "parada")
+VOLTEABLES = ("acostada", "canto")          # las que la línea puede hacer: el volteador gira 90°
+
+
+def orientar(medidas: Medidas, orientacion: str) -> Medidas:
+    """Las medidas de la caja vista desde la cinta. De canto gira 90° alrededor del eje transversal: el
+    avance pasa a ser el alto. Parada queda sobre su lado más chico, con el ancho para arriba."""
+    a, b, c = medidas
+    return {"acostada": (a, b, c), "canto": (c, b, a), "parada": (c, a, b)}[orientacion]
+
+
+@dataclass(frozen=True)
+class LugarKit:
+    """Dónde va el centro de un kit, desde el centro de la caja de envío, y sobre qué se apoya."""
+    capa: int
+    largo: float             # m a lo largo de la fila de ventosas
+    ancho: float             # m
+    girado: bool             # media vuelta
+
+
+@dataclass(frozen=True)
+class Acomodo:
+    orientacion: str
+    filas: int
+    intercalados: int
+    capas: int
+    alto_max: float          # m, de la caja más alta así puesta
+    alto_par: float          # m, de dos capas seguidas
+    ancho_kit: float
+    grosor: float            # m, lo que ocupa a lo largo la caja más larga
+
+    @property
+    def por_capa(self) -> int:
+        return self.filas * self.intercalados
+
+    @property
+    def kits(self) -> int:
+        return self.por_capa * self.capas
+
+    @property
+    def lugares(self) -> list[LugarKit]:
+        """Los de una caja llena, en el orden en que se llenan: por capas y, en cada una, de un extremo
+        al otro, primero del lado de ancho positivo."""
+        out = []
+        for n in range(self.kits):
+            capa, k = divmod(n, self.por_capa)
+            i, j = divmod(k, self.filas)
+            out.append(LugarKit(capa, (i - (self.intercalados - 1) / 2) * (self.grosor + LUZ_INTERCALADO),
+                                (self.ancho_kit + LUZ_KITS) / 2 * (self.filas - 1 - 2 * j), bool(capa % 2)))
+        return out
+
+
+def acomodar(formatos: dict[str, Medidas], lugares: dict[str, float], paso: float, interior: Medidas, orientacion: str) -> Acomodo:
+    """El mejor acomodo en grilla con las cajas en esa orientación (puede dar 0 kits).
+
+    `lugares`: dónde va cada formato en la fila, desde el centro. `interior`: largo, ancho y alto útiles."""
+    m = {f: orientar(formatos[f], orientacion) for f in lugares}
+    largo, ancho, alto = interior
+    grosor, ancho_kit, alto_max = (max(x[k] for x in m.values()) for k in range(3))
+    # la capa de arriba va girada media vuelta: qué formato puede caer sobre cuál
+    par = max(m[f][2] + m[g][2] for f in lugares for g in lugares if abs(lugares[f] + lugares[g]) < (m[f][0] + m[g][0]) / 2)
+    filas = int((ancho + LUZ_KITS + EPS) // (ancho_kit + LUZ_KITS))
+    fila = max(lugares.values()) - min(lugares.values())
+    intercalados = min(int((paso + EPS) // (grosor + LUZ_INTERCALADO)),
+                       int((largo - fila + LUZ_INTERCALADO + EPS) // (grosor + LUZ_INTERCALADO)))
+    pares = int((alto + EPS) // par)
+    capas = 2 * pares + (1 if alto - pares * par >= alto_max - EPS else 0)
+    if intercalados < 1 or filas < 1:
+        filas = intercalados = capas = 0
+    return Acomodo(orientacion, filas, intercalados, capas, alto_max, par, ancho_kit, grosor)
+
+
+@dataclass(frozen=True)
+class Eleccion:
+    elegido: Acomodo
+    candidatos: tuple[Acomodo, ...]          # los tres, en el orden de ORIENTACIONES
+
+    @property
+    def descartada(self) -> str | None:
+        """La orientación que metía más kits pero la línea no puede hacer."""
+        mejor = max(self.candidatos, key=lambda a: a.kits)
+        return mejor.orientacion if mejor.kits > self.elegido.kits else None
+
+
+def elegir(formatos: dict[str, Medidas], lugares: dict[str, float], paso: float, interior: Medidas) -> Eleccion:
+    candidatos = tuple(acomodar(formatos, lugares, paso, interior, o) for o in ORIENTACIONES)
+    # a igualdad de kits, la más baja; si también empatan, la que no necesita volteador
+    elegido = min((a for a in candidatos if a.orientacion in VOLTEABLES),
+                  key=lambda a: (-a.kits, round(a.alto_max, 6), ORIENTACIONES.index(a.orientacion)))
+    if elegido.kits == 0:
+        raise ValueError("ningún kit entra en la caja de envío, ni acostado ni de canto")
+    return Eleccion(elegido, candidatos)
+
+
+def cajas_por_palet(palet: tuple[float, float], caja: Medidas, luz: float, capas: int) -> int:
+    nx, ny = (int((p + luz + EPS) // (c + luz)) for p, c in zip(palet, caja))
+    return nx * ny * capas
+
+
+def paso_entre_lugares(lugares: dict[str, float]) -> float:
+    """m entre dos ventosas seguidas. Tienen que estar todas a la misma distancia."""
+    x = sorted(lugares.values())
+    pasos = [b - a for a, b in zip(x, x[1:])]
+    if not pasos:
+        return math.inf
+    if max(pasos) - min(pasos) > 1e-6:
+        raise ValueError("los lugares del kit no están a la misma distancia: no se pueden intercalar")
+    return pasos[0]
