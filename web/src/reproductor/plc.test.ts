@@ -1,6 +1,8 @@
-// Los valores del tiempo de máquina salen de sim/linea/plc/emergencia.py con las mismas paradas.
+// Los valores del tiempo de máquina salen de sim/linea/plc/emergencia.py; sim/tests/test_f3.py
+// controla que sigan al día.
 
 import { describe, expect, it } from 'vitest';
+import datos from './datos/tiempo-maquina.json';
 import type { PlcGuion } from './guion';
 import { activa, estados, pasoEn, tiempoMaquina } from './plc';
 
@@ -14,10 +16,11 @@ const plc: PlcGuion = {
 
 describe('tiempo de máquina', () => {
   it('da lo mismo que Python', () => {
-    const tabla: [number, number, string][] = [[5, 5, 'marcha'], [10, 10, 'frenando'], [10.25, 10.1875, 'frenando'], [10.5, 10.25, 'parada'], [12, 10.25, 'liberada'], [14, 10.25, 'arrancando'], [14.2, 10.29, 'arrancando'], [14.5, 10.5, 'marcha'], [18, 14, 'marcha'], [20.1, 16.09, 'frenando'], [21.5, 16.25, 'liberada'], [23.3, 16.34, 'arrancando'], [30, 23, 'marcha']];
-    for (const [t, tau, paso] of tabla) {
-      expect(tiempoMaquina(plc, t)).toBeCloseTo(tau, 8);
-      expect(pasoEn(plc, t)).toBe(paso);
+    const deMaquina = { ...plc, paradas: datos.paradas as PlcGuion['paradas'], rampa_s: datos.rampa_s };
+    expect(datos.casos.length).toBeGreaterThan(100);
+    for (const [t, tau, paso] of datos.casos as [number, number, string][]) {
+      expect(tiempoMaquina(deMaquina, t)).toBeCloseTo(tau, 8);
+      expect(pasoEn(deMaquina, t)).toBe(paso);
     }
   });
 
