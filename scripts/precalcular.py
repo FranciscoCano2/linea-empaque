@@ -30,7 +30,7 @@ def catalogo(salidas: Path) -> None:
         ruta = salidas / f"{c['nombre']}.guion"
         if ruta.exists():
             enc = Guion.de_bytes(ruta.read_bytes()).encabezado
-            out.append({**c, "descripcion": enc["config"]["descripcion"], "duracion_s": enc["duracion_s"]})
+            out.append({**c, "descripcion": c.get("descripcion", enc["config"]["descripcion"]), "duracion_s": enc["duracion_s"]})
     (salidas / "catalogo.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 

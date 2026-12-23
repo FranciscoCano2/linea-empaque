@@ -45,13 +45,13 @@ export class Escena {
   private readonly uno = new THREE.Vector3(1, 1, 1);
   visibles = 0;
 
-  constructor(contenedor: HTMLElement, private readonly guion: Guion) {
+  constructor(contenedor: HTMLElement, private readonly guion: Guion, fondo?: number) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     contenedor.appendChild(this.renderer.domElement);
 
-    this.escena.background = new THREE.Color(0x15181c);
+    this.escena.background = new THREE.Color(fondo ?? 0x15181c);
     this.camara = new THREE.PerspectiveCamera(40, 1, 0.05, 50);
     this.camara.up.set(0, 0, 1);
     // encuadre desde las medidas de la escena fija (sin el piso)
@@ -86,7 +86,65 @@ export class Escena {
     this.armarRobots();
     this.armarPiezas();
     this.redimensionar();
-    window.addEventListener('resize', () => this.redimensionar());
+    if (fondo === undefined) window.addEventListener('resize', () => this.redimensionar());
+    else {
+      this.encuadrar();
+      new ResizeObserver(() => {
+        this.redimensionar();
+        if (!this.movida) this.encuadrar();
+      }).observe(contenedor);
+      this.controles.addEventListener('start', () => (this.movida = true));
+    }
+  }
+
+  private movida = false; // el visitante ya eligió su vista
+
+  /** Acerca o aleja la cámara hasta que la línea entera entre en el cuadro. En vertical la mira a lo
+   * largo, para aprovechar el alto. */
+  private encuadrar(): void {
+    const puntos: THREE.Vector3[] = [];
+    for (const g of this.guion.encabezado.escena) {
+      if (g.tipo === 'plano') continue;
+      const q = new THREE.Quaternion(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
+      const m = g.tipo === 'cilindro' ? [g.medias[0], g.medias[0], g.medias[1]] : g.medias;
+      for (let k = 0; k < 8; k++)
+        puntos.push(new THREE.Vector3(k & 1 ? m[0] : -m[0], k & 2 ? m[1] : -m[1], k & 4 ? m[2] : -m[2]).applyQuaternion(q).add(new THREE.Vector3(...g.pos)));
+    }
+    const caja = new THREE.Box3().setFromPoints(puntos);
+    const objetivo = caja.getCenter(new THREE.Vector3());
+    const completa = !!this.guion.encabezado.robots?.length;
+    const lado = completa ? 1 : -1;
+    const dir = (this.camara.aspect < 1 ? new THREE.Vector3(-1, 0.42 * lado, 1.25) : new THREE.Vector3(-0.42, lado, 0.85)).normalize();
+    const entra = { x: 0.95, arriba: 0.94, abajo: 0.97 };
+    const v = new THREE.Vector3();
+    for (let pasada = 0; pasada < 4; pasada++) {
+      let d = 1;
+      for (; d < 30; d *= 1.02) {
+        this.camara.position.copy(objetivo).addScaledVector(dir, d);
+        this.camara.lookAt(objetivo);
+        this.camara.updateMatrixWorld();
+        const r = { x0: 9, x1: -9, y0: 9, y1: -9 };
+        for (const p of puntos) {
+          v.copy(p).project(this.camara);
+          r.x0 = Math.min(r.x0, v.x);
+          r.x1 = Math.max(r.x1, v.x);
+          r.y0 = Math.min(r.y0, v.y);
+          r.y1 = Math.max(r.y1, v.y);
+        }
+        if (r.x1 - r.x0 <= 2 * entra.x && r.y1 - r.y0 <= entra.arriba + entra.abajo) {
+          // centra lo que se ve y vuelve a probar
+          const alto = d * Math.tan(THREE.MathUtils.degToRad(this.camara.fov / 2));
+          const cx = ((r.x0 + r.x1) / 2) * alto * this.camara.aspect;
+          const cy = ((r.y0 + r.y1) / 2 - (entra.arriba - entra.abajo) / 2) * alto;
+          objetivo.addScaledVector(v.setFromMatrixColumn(this.camara.matrixWorld, 0), cx);
+          objetivo.addScaledVector(v.setFromMatrixColumn(this.camara.matrixWorld, 1), cy);
+          break;
+        }
+      }
+      this.camara.position.copy(objetivo).addScaledVector(dir, d);
+    }
+    this.controles.target.copy(objetivo);
+    this.controles.update();
   }
 
   private armarFijos(): void {

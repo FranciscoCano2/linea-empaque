@@ -1,5 +1,7 @@
 import './estilo.css';
 import { Controles } from './hmi/controles';
+import './hmi/mesa.css';
+import { Mesa } from './hmi/mesa';
 import { Escena } from './render/escena';
 import { abrirGuion } from './reproductor/guion';
 import { contadores } from './reproductor/movimientos';
@@ -16,9 +18,12 @@ async function iniciar(): Promise<void> {
   if (!resp.ok) throw new Error(`no se pudo cargar el guion ${nombre} (${resp.status})`);
   const guion = await abrirGuion(await resp.arrayBuffer());
 
-  const escena = new Escena(app, guion);
   const reloj = new Reloj(guion.encabezado.duracion_s);
-  const controles = new Controles(
+  // la HMI propuesta se mira aparte hasta que quede aprobada
+  const nueva = new URLSearchParams(location.search).get('hmi') === 'nueva' && !!guion.encabezado.plc;
+  const mesa = nueva ? new Mesa(app, reloj, guion.encabezado, guion.bytes) : null;
+  const escena = new Escena(mesa?.escena ?? app, guion, nueva ? 0xb9c1c4 : undefined);
+  const controles = mesa ?? new Controles(
     app,
     reloj,
     guion.encabezado.universo,
