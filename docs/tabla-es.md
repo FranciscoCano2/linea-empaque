@@ -2,7 +2,7 @@
 
 Generada desde `sim/linea/plc/senales.py` con `scripts/tabla_es.py`. No editar a mano.
 
-Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica, **CNT** encoder, **M** marca interna. El guion graba los flancos de las digitales y las marcas.
+Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica, **CNT** encoder, **M** marca interna. El guion graba los flancos de las digitales y las marcas, salvo `camara3`: es una imagen cada 50 ms.
 
 ## General
 

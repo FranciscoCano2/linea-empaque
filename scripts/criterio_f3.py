@@ -28,11 +28,13 @@ sys.path.insert(0, str(RAIZ / "sim"))
 sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f1 import clasificacion  # noqa: E402
+from linea.escena import disposicion  # noqa: E402
+from linea.escena.abastecimiento import PLANCHA  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.plc.emergencia import RAMPA, Parada  # noqa: E402
-from linea.plc.estaciones import FALLA, PARADA, TRABAJANDO  # noqa: E402
+from linea.plc.estaciones import FALLA, PARADA, REFRESCO, TRABAJANDO  # noqa: E402
 
 ASIENTO = 1.0                # s después de frenar en que las cajas tienen que estar quietas
 QUIETA = 1e-3                # m/s
@@ -43,7 +45,7 @@ ANOMALIAS = ("perdidas", "disparos_perdidos", "plc_sin_confirmar", "plc_sin_form
              "final_tomas_fallidas", "final_paletizador_fallidas", "final_formadora_fallidas", "final_cajas_incompletas",
              "final_bandejas_con_resto", "rechazadas_retiradas", "aceptadas_en_tolva")
 MAQUINAS = ("delta_plataforma", "scara_herramienta", "paletizador_herramienta", "empujador", "empujador_desvio",
-            "empujador_reingreso", "compuerta", "elevador_baja", "elevador_sube", "carro", "palet_0", "palet_1")
+            "empujador_reingreso", "compuerta", "elevador_baja", "elevador_sube", "carro", *(f"palet_{k}" for k in range(8)))
 
 
 class Quietud:
@@ -58,7 +60,7 @@ class Quietud:
         self._cuerpos = None
         self._pos = {}
 
-    def __call__(self, t, m, d, activas) -> None:
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
         p = next((p for p in self.paradas if p.t + RAMPA < t <= p.marcha), None)
         if p is None:
             self._pos = {}
@@ -71,9 +73,9 @@ class Quietud:
             e = 1000 * float(np.linalg.norm(x - self._pos.setdefault(n, x)))
             if e > self.maquinas_mm:
                 self.maquinas_mm, self.cual = e, n
-        for a in activas:
+        for a in (*activas, *soportes):
             x = d.xpos[a.cuerpo.body].copy()
-            self.corrida_mm = max(self.corrida_mm, 1000 * float(np.linalg.norm(x - self._pos.setdefault(a.pieza.caja.id, x))))
+            self.corrida_mm = max(self.corrida_mm, 1000 * float(np.linalg.norm(x - self._pos.setdefault(a.cuerpo.body, x))))
             if t > p.t + RAMPA + ASIENTO:
                 self.cajas = max(self.cajas, float(np.linalg.norm(d.qvel[a.cuerpo.dof:a.cuerpo.dof + 3])))
 
@@ -82,40 +84,115 @@ def estado_en(cambios, t: float) -> str:
     return cambios[max(bisect.bisect_right([c[0] for c in cambios], t + 1e-9) - 1, 0)][1]
 
 
-def movimientos_sin_trabajar(u, r) -> dict[str, list[float]]:
-    """Por estación, los instantes en que algo suyo se movió sin estar "trabajando". No cuentan el
-    frenado de una parada ni las cintas de marcha continua."""
-    por = {e.nombre: e.cambios for e in r.estaciones}
-    pasos = {}
-    if r.delta_pasos is not None and len(r.delta_pasos):
-        pasos["delta"] = (r.delta_pasos, r.delta_q)
-    for rob in (r.final.robots if r.final is not None else ()):
-        pasos[rob.nombre] = (rob.pasos, rob.q)
-    # lo que cambió en el paso k se movió entre k - 1 y k: se mira el estado a mitad de camino
-    mueve = {n: (k[1:][np.abs(np.diff(q, axis=0)).max(axis=1) > 1e-9] - 0.5) * u.paso for n, (k, q) in pasos.items()}
-    # las indexadas y los mecanismos, por sus perfiles: cada 5 ms de tiempo de máquina
-    from linea.escena.indexada import PerfilIndexado
-    for c in ("c2", "c3"):
-        dur = PerfilIndexado(u.cintas[c].indexado).duracion
-        mueve[c] = np.array([r.reloj.real(t0 + x) for t0 in r.inicios_indexado.get(c, []) for x in np.arange(0.005, dur - 0.005, 0.005)
-                             if t0 + x < r.reloj.de(u.duracion)])
-    if r.final is not None:
-        est_de = {"elevador_baja": "c2", "carro": "formadora"}
-        for n, _, _, t_mov, _, movs in r.final.mecanismos:
-            if n in est_de:
-                ts = [r.reloj.real(t0 + x) for t0, _ in movs for x in np.arange(0.005, t_mov - 0.005, 0.005)
-                      if t0 + x < r.reloj.de(u.duracion)]
-                mueve[est_de[n]] = np.concatenate([mueve.get(est_de[n], np.zeros(0)), ts])
-    out = {}
-    for n, ts in mueve.items():
-        mal = [float(t) for t in ts if (e := estado_en(por[n], t)) != TRABAJANDO
-               and not (e == PARADA and any(p.t <= t <= p.t + RAMPA + 1e-9 for p in u.paradas))]
-        if mal:
-            out[n] = mal
-    return out
+class Movimiento:
+    """Qué estaciones tienen algo en movimiento, mirando los cuerpos de la simulación y no el PLC.
+    Cada `CADA` pasos compara la posición de cada máquina, caja, bandeja y plancha con la anterior.
+
+    Las cajas cuentan para la entrada entre la compuerta y C1, y para C1 desde que terminan de pasar
+    por s3. En el aire, dentro de otra caja o cayendo no son de ninguna estación."""
+
+    CADA = 10
+    MAQUINA, CAJA = 1e-3, 5e-3           # m/s desde los que algo se mueve (una caja apoyada vibra)
+    ASENTARSE = 1e-3                     # m que puede correrse una caja al asentarse, con la máquina ya quieta
+    DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1",
+          "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara",
+          "carro": "formadora", "paletizador_herramienta": "paletizador"}
+
+    def __init__(self, u):
+        self.u, self.disp = u, disposicion.cargar(u.disposicion)
+        self.k = 0
+        self.previas: dict[int, np.ndarray] = {}
+        self.maquinas = None
+        # estación -> [fin del intervalo, cuánto se movió (m; infinito si fue una máquina)]
+        self.tramos: dict[str, list[tuple[float, float]]] = {}
+        self.asentadas = 0.0                             # m, lo más que se corrió algo al asentarse
+        s0, s3 = (self.disp.sensores[n].pos[0] if n in self.disp.sensores else math.nan for n in ("s0", "s3"))
+        self.s0, self.s3 = (0.0 if math.isnan(s0) else s0), (math.inf if math.isnan(s3) else s3)
+        # sin zonas de acumulación, C1 no es una estación
+        self.c1 = self.disp.recta("c1") if self.disp.acumuladoras else None
+
+    def _de_caja(self, a, p) -> str | None:
+        if a.estado != "linea" or abs(p[2] - self.disp.z_cinta) > 0.05:
+            return None
+        medio = self.u.formatos[a.cuerpo.formato].medias[0]
+        if abs(p[1]) > self.disp.cintas["salida"].ancho / 2:
+            return "c1" if self.disp.retorno is not None and p[0] > self.s3 else None
+        if p[0] - medio >= self.s3:
+            return "c1" if self.c1 is not None else None
+        return "entrada" if p[0] + medio >= self.s0 else None
+
+    def _de_soporte(self, a, p) -> str | None:
+        forma = a.pieza.forma
+        if forma == "bandeja":
+            return "c2"
+        if forma == PLANCHA:
+            return "formadora"
+        c3 = self.disp.cintas["c3"]
+        en_c3 = 0 <= c3.avance(p) <= c3.largo and abs(p[1] - c3.desde[1]) < c3.ancho / 2 and p[2] < self.disp.z_cinta + 0.06
+        return "c3" if en_c3 and a.estado == "linea" else None
+
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
+        self.k += 1
+        if self.k % self.CADA:
+            return
+        if self.maquinas is None:
+            nombre = lambda b: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or ""
+            self.maquinas = {b: self.DE.get(nombre(b), "palets" if nombre(b).startswith("palet_") else None) for b in range(m.nbody)}
+            self.maquinas = {b: e for b, e in self.maquinas.items() if e}
+        dt = self.CADA * self.u.paso
+        ahora, mueve = {}, {}
+
+        def mirar(clave, x, estacion, v):
+            ahora[clave] = x
+            antes = self.previas.get(clave)
+            if estacion is not None and antes is not None and (dx := float(np.abs(x - antes).max())) > v * dt:
+                mueve[estacion] = max(mueve.get(estacion, 0.0), math.inf if v == self.MAQUINA else dx)
+        for b, e in self.maquinas.items():
+            mirar(b, d.xpos[b].copy(), e, self.MAQUINA)
+        for a in activas:
+            p = d.xpos[a.cuerpo.body]
+            mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_caja(a, p), self.CAJA)
+        for a in soportes:
+            p = d.xpos[a.cuerpo.body]
+            mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_soporte(a, p), self.CAJA)
+        self.previas = ahora
+        for e, dx in mueve.items():
+            self.tramos.setdefault(e, []).append((t, dx))
+
+    def sin_trabajar(self, r) -> dict[str, list[float]]:
+        """Por estación, cuándo se movió algo suyo sin que estuviera "trabajando" en ningún momento
+        de los 10 ms que se miran (más lo que tarda en refrescarse el tablero). No cuenta el frenado
+        de una parada, ni lo que una caja se corre al asentarse (menos de `ASENTARSE` en total)."""
+        por, dt = {e.nombre: e.cambios for e in r.estaciones}, self.CADA * self.u.paso
+        out = {}
+        for n, ts in self.tramos.items():
+            if n not in por:
+                continue
+            ini = [c[0] for c in por[n]]
+            mal, corrida, previo = [], 0.0, -math.inf
+            for t, dx in ts:
+                a, b = (max(bisect.bisect_right(ini, x) - 1, 0) for x in (t - dt - REFRESCO, t + REFRESCO))
+                if any(por[n][k][1] == TRABAJANDO for k in range(a, b + 1)):
+                    continue
+                if any(p.t <= t <= p.t + RAMPA + ASIENTO for p in self.u.paradas):
+                    continue
+                corrida, previo = (corrida + dx if t - previo < 5 * dt else dx), t
+                if corrida >= self.ASENTARSE:
+                    mal.append(t)
+                else:
+                    self.asentadas = max(self.asentadas, corrida)
+            if mal:
+                out[n] = mal
+        # lo que no se ve moverse: la cerradora durante cada cierre
+        if r.final is not None:
+            for t, *_ in r.final.cierres:
+                t0 = r.reloj.real(max(r.reloj.de(t) - self.u.encajonado.t_cierre, 0.0))
+                if any(estado_en(por["cerradora"], x) not in (TRABAJANDO, PARADA) for x in (t0 + 0.01, (t0 + t) / 2, t - 0.01)):
+                    out.setdefault("cerradora", []).append(t)
+        return out
 
 
-def main() -> None:
+def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("universo")
@@ -128,9 +205,13 @@ def main() -> None:
         u = dataclasses.replace(u, duracion=args.duracion)
     if args.parada is not None:
         u = dataclasses.replace(u, paradas=(Parada(args.parada, args.parada + 2, args.parada + 3, args.parada + 4),))
-    q = Quietud(u.paradas)
+    q, mov = Quietud(u.paradas), Movimiento(u)
+
+    def mirar(*x):
+        q(*x)
+        mov(*x)
     t0 = time.perf_counter()
-    r = correr_linea(u, observador=q if u.paradas else None)
+    r = correr_linea(u, observador=mirar)
     reloj = time.perf_counter() - t0
     datos = armar_linea(r).a_bytes()
     sha = hashlib.sha256(datos).hexdigest()
@@ -144,7 +225,8 @@ def main() -> None:
     sin_kit = [t for t in inicios if not any(abs(k["t"] - t) < 2 * u.paso and sorted(c["formato"] for c in k["cajas"]) == sorted(u.formatos)
                                              for k in r.kits)]
     fallas = [(e.nombre, t, m) for e in r.estaciones for t, est, m in e.cambios if est == FALLA]
-    mal = movimientos_sin_trabajar(u, r)
+    mal = mov.sin_trabajar(r)
+    quietas = [e.nombre for e in r.estaciones if e.nombre not in mov.tramos]
     anom = {k: r.contadores[k] for k in ANOMALIAS if r.contadores.get(k)}
     mal_clas = clasificacion(u, r)["mal_clasificadas"]
     en_kit = [c for k in r.kits for c in k["cajas"]]
@@ -153,7 +235,7 @@ def main() -> None:
     mb = len(datos) / 1e6 / (u.duracion / 60)
     filas = [
         ("C2 avanza solo con el kit completo", f"{len(inicios)} avances, {len(sin_kit)} sin kit", bool(inicios) and not sin_kit),
-        ("Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {f(v[0], 3)} s)" for n, v in mal.items()) or "ninguno", not mal),
+        ("Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {f(v[0], 3)} s)" for n, v in mal.items()) or f"ninguna de {len(mov.tramos)} estaciones con movimiento; las cajas se asientan {f(mov.asentadas * 1000)} mm", not mal),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
         ("Ninguna caja mal clasificada", str(len(mal_clas)), not mal_clas),
         ("Kits en su lugar (< 2 mm, < 1°)", f"{len(r.kits)} kits, {f(err)} mm, {f(giro)}°", err < 2 and giro < 1),
@@ -163,17 +245,26 @@ def main() -> None:
     if u.paradas:
         p = u.paradas[-1]
         despues = [k for k in r.kits if k["t"] > p.marcha]
-        sueltas = [ev for ev in r.eventos_delta if ev["tipo"] == "suelta" and any(x.t + RAMPA < ev["t"] < x.marcha for x in u.paradas)]
+        eventos = [(ev["t"], ev["tipo"]) for ev in r.eventos_delta] + [(t, tipo) for rob in r.final.robots for t, tipo, _ in rob.eventos]
+        # en el frenado la máquina sigue su trayectoria: si justo estaba por apoyar una caja, la apoya en su lugar
+        sueltas = [t for t, tipo in eventos if tipo == "suelta" and any(x.t + RAMPA < t < x.marcha for x in u.paradas)]
+        al_frenar = [t for t, tipo in eventos if tipo == "suelta" and any(x.t < t <= x.t + RAMPA for x in u.paradas)]
+        cargados = sorted({n for n, evs in {"delta": [(ev["t"], ev["tipo"]) for ev in r.eventos_delta],
+                                            **{rob.nombre: [(t, tipo) for t, tipo, _ in rob.eventos] for rob in r.final.robots}}.items()
+                           if [tipo for t, tipo in evs if t <= p.t][-1:] == ["toma"]})
+        cortadas = {ev["id"] for ev in r.eventos if ev["tipo"] == "pesaje" and ev.get("interrumpida")}
+        fuera = [x.caja.id for x in r.piezas if x.caja.id in cortadas and x.destino != "rechazo"]
         filas += [
             ("Parada: las máquinas, quietas a los 0,5 s", f"{f(q.maquinas_mm, 4)} mm {q.cual}", q.maquinas_mm < QUIETA_MM),
             ("Parada: las cajas, quietas 1 s después (< 1 mm/s)", f"{f(q.cajas * 1000, 3)} mm/s; se corren {f(q.corrida_mm)} mm al asentarse", q.cajas < QUIETA),
-            ("Parada: la ventosa no suelta nada", str(len(sueltas)), not sueltas),
+            ("Parada: las ventosas no sueltan nada", f"{len(sueltas)}; {len(al_frenar)} apoyadas al frenar; en la última, cargados: {', '.join(cargados) or 'ninguno'}", not sueltas and len(cargados) >= 2),
+            ("Parada: la caja que se pesaba va a la tolva", f"{len(cortadas)} interrumpidas, {len(fuera)} fuera de la tolva", not fuera if cortadas else None),
             ("Después del reinicio salen kits completos", f"{len(despues)} kits", len(despues) > 0),
         ]
     print(f"{u.nombre}, {f(u.duracion, 0)} s, {reloj:.0f} s de reloj\n\n| Criterio | Medido | ¿Cumple? |\n| --- | --- | --- |")
     for a, b, ok in filas:
         print(f"| {a} | {b} | {'sin medir' if ok is None else 'sí' if ok else '**no**'} |")
-    print("\nPesajes interrumpidos:", r.contadores["plc_pesaje_interrumpido"])
+    print("\nPesajes interrumpidos:", r.contadores["plc_pesaje_interrumpido"], "· estaciones sin movimiento:", ", ".join(quietas) or "ninguna")
     for e in r.estaciones:
         tot = {}
         for (t, est, _), sig in zip(e.cambios, [c[0] for c in e.cambios[1:]] + [u.duracion]):
@@ -182,7 +273,8 @@ def main() -> None:
     sal = RAIZ / "salidas" / "criterio" / f"{u.nombre}-f3{'-corta' if corta else ''}.json"
     sal.write_text(json.dumps({"criterio": filas, "fallas": fallas, "sin_trabajar": mal, "contadores": r.contadores},
                               indent=1, ensure_ascii=False, default=float), encoding="utf-8")
+    return 0 if all(ok or ok is None for _, _, ok in filas) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

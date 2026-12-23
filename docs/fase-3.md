@@ -35,7 +35,7 @@ Criterio del anteproyecto: C2 indexa solo con el kit completo y la HMI refleja c
 3. **Los estados se agregan sin cambiar los movimientos.** El ciclo de scan sigue siendo de 1 ms, el paso de la simulación. En los universos actuales, las claves de cajas y robots tienen que salir idénticas a las de hoy: es la prueba de que ordenar el PLC no rompió nada.
 
 4. **Parada de emergencia: todo frena junto, sobre su trayectoria, en 0,5 s.** Equivale a una parada controlada: los motores frenan en rampa y recién después se corta la potencia.
-   - Las ventosas mantienen el vacío, así no se cae ninguna caja.
+   - Las ventosas mantienen el vacío, así no se cae ninguna caja. Si la parada llega cuando un robot está por apoyar una caja, la apoya en su lugar durante el frenado.
    - La compuerta y los empujadores quedan donde están.
    - Las cajas siguen en la simulación física: si algo resbala al frenar, se ve.
    - **Cómo:** el PLC y los perfiles usan un "tiempo de máquina" que se detiene en rampa, mientras el tiempo real sigue. La alternativa, que cada estación frene y replanifique por su cuenta, obliga a reescribir todas las trayectorias.
@@ -121,7 +121,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 2. **Auditoría** por un subagente que no escribió el código (opus). Cubre también el PLC del final de la línea, que todavía no se auditó.
 3. **Criterio de cierre**, sobre `linea-suelto` y `linea-emergencia`:
    - Cada indexado de C2 tiene antes su aviso de kit completo, con las tres cajas en la bandeja.
-   - Ninguna estación se mueve sin estar en "trabajando", salvo durante el frenado de una parada. No cuentan las cintas de marcha continua (balanza, salida, zonas de C1), que giran siempre: en la entrada y en C1 lo que cuenta es si avanzan cajas.
+   - Ninguna estación se mueve sin estar en "trabajando", salvo durante el frenado de una parada. No cuentan las cintas de marcha continua (balanza, salida, zonas de C1), que giran siempre: en la entrada y en C1 lo que cuenta es si avanzan cajas. Las que se arriman a la cola detrás de la compuerta cerrada tampoco cuentan: la entrada está bloqueada cuando la compuerta retiene y ya no queda ninguna caja camino a C1. Con la máquina ya quieta, una caja puede correrse menos de 1 mm al asentarse.
    - En 200 instantes repartidos, lo que muestra la HMI coincide con el estado, los contadores y los pesos del guion (`web/pruebas/hmi.js`).
    - **Parada:** a los 0,5 s no se mueve ninguna máquina (menos de 0,01 mm: con cajas colgando, la unión de la ventosa cede unos micrones) y, 1 s después, ninguna caja (menos de 1 mm/s). No se cae ni se pierde ninguna caja, y después del reinicio salen kits completos y en su lugar (menos de 2 mm y 1°).
    - En los seis universos actuales, las claves salen idénticas a la referencia y se siguen cumpliendo los criterios de F1 y F2.

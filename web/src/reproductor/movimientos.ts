@@ -117,6 +117,8 @@ export interface Contadores {
   entradas: number;
   aceptadas: number;
   rechazadas: number;
+  /** Rechazadas porque una parada interrumpió su pesaje: no cuentan como defecto. */
+  interrumpidas?: number;
   ultimoPeso: { formato: string; gramos: number; aceptada: boolean } | null;
   // solo con el delta
   kits?: number;
@@ -136,6 +138,8 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
   const aceptadasHasta: number[] = [];
   let suma = 0;
   for (const p of pesajes) aceptadasHasta.push((suma += p[3]));
+  const cortadas = new Set(enc.plc?.pesajes_interrumpidos);
+  const tCortadas = pesajes.filter((p) => cortadas.has(p[4])).map((p) => p[0]);
   const tKits = (enc.kits ?? []).map((k) => k[0]);
   const delPulmon = (enc.delta?.eventos ?? []).filter((e) => e[3] === 'pulmon');
   const tPulmon = delPulmon.map((e) => e[0]);
@@ -154,10 +158,12 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
     const k = ultimoHasta(tiempos, t);
     const aceptadas = k >= 0 ? aceptadasHasta[k] : 0;
     const u = k >= 0 ? pesajes[k] : null;
+    const interrumpidas = ultimoHasta(tCortadas, t) + 1;
     return {
       entradas: ultimoHasta(camara, t) + 1,
       aceptadas,
-      rechazadas: k + 1 - aceptadas,
+      rechazadas: k + 1 - aceptadas - interrumpidas,
+      ...(tCortadas.length && { interrumpidas }),
       ultimoPeso: u ? { formato: u[1], gramos: u[2], aceptada: u[3] === 1 } : null,
       ...(enc.delta && { kits: ultimoHasta(tKits, t) + 1, enPulmon: pulmonHasta[ultimoHasta(tPulmon, t)] ?? 0 }),
       ...(fin && {

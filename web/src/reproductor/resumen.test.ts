@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Encabezado } from './guion';
+import { contadores } from './movimientos';
 import { histograma, hitos, hitoVecino, kitsUltimoMinuto } from './resumen';
 
 const enc = {
@@ -13,9 +14,11 @@ const enc = {
 describe('marcas', () => {
   it('van en orden y se salta de una a otra', () => {
     const h = hitos(enc);
-    expect(h.map((x) => x.tipo)).toEqual(['rechazo', 'rechazo', 'rechazo', 'cierre', 'parada', 'marcha', 'palet']);
+    expect(h.map((x) => x.tipo)).toEqual(['rechazo', 'rechazo', 'interrumpido', 'cierre', 'parada', 'marcha', 'palet']);
     expect(hitoVecino(h, 20, 1)?.t).toBe(30);
     expect(hitoVecino(h, 20, -1)?.t).toBe(4);
+    expect(hitoVecino(h, 31, -1)?.t).toBe(30);
+    expect(hitoVecino(h, 31, -1, 1.5)?.t).toBe(20); // reproduciendo: la de recién no cuenta
     expect(hitoVecino(h, 90, 1)).toBeNull();
     expect(hitoVecino(h, 0, -1)).toBeNull();
   });
@@ -41,5 +44,14 @@ describe('histograma', () => {
   it('una clase empieza justo en cada límite', () => {
     const h = histograma(enc)(0);
     for (const l of [-h.limite, h.limite]) expect(((l - h.desde) / h.ancho) % 1).toBe(0);
+  });
+});
+
+describe('pesajes interrumpidos', () => {
+  it('se cuentan aparte de los rechazos', () => {
+    const en = contadores(enc);
+    expect(en(2.5)).toMatchObject({ aceptadas: 1, rechazadas: 1, interrumpidas: 0 });
+    expect(en(5)).toMatchObject({ aceptadas: 1, rechazadas: 2, interrumpidas: 1 });
+    expect(contadores({ ...enc, plc: undefined })(5).interrumpidas).toBeUndefined();
   });
 });

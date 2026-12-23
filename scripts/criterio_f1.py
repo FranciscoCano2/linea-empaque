@@ -63,7 +63,7 @@ class Penetracion:
 
     NOMBRE = {0: "fijo", 1: "cinta", 2: "caja", 3: "soporte", 4: "empujador"}
 
-    def __call__(self, t, m, d, activas):
+    def __call__(self, t, m, d, activas, soportes=()):
         n = d.ncon
         if n == 0:
             return

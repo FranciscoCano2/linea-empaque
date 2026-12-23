@@ -13,8 +13,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
   --raya: #dde2e2;
   --borde: #b3babc;
   --trabajando: #1b8f59;
-  --espera: #8b9599;
-  --bloqueada: #c77f00;
+  --espera: #7f898d;
+  --bloqueada: #bd7800;
   --falla: #c8322b;
   --parada: #c8322b;
   --seta: #f6c800;
@@ -57,7 +57,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .aviso { position: absolute; top: 74px; left: 20px; background: var(--seta); padding: 10px 16px 12px 14px; border-left: 8px solid var(--parada); }
 .aviso strong { font-size: 18px; font-weight: 600; }
 .aviso ol { margin: 6px 0 0; padding: 0; list-style: none; line-height: 1.55; }
-.aviso li { padding-left: 20px; position: relative; opacity: 0.6; }
+.aviso li { padding-left: 20px; position: relative; opacity: 0.78; }
 .aviso li::before { content: ''; position: absolute; left: 0; top: 0.42em; width: 9px; height: 9px; border: 1.5px solid var(--tinta); border-radius: 50%; }
 .aviso li.hecho { opacity: 1; }
 .aviso li.hecho::before { background: var(--tinta); }
@@ -78,7 +78,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .barra input { position: absolute; inset: 14px 0 auto; width: 100%; height: 18px; margin: 0; accent-color: var(--tinta); }
 .marcas { position: absolute; left: 8px; right: 8px; top: 0; height: 13px; }
 .marca { position: absolute; bottom: 0; width: 2px; height: 7px; margin-left: -1px; background: var(--tinta-2); }
-.marca.rechazo { background: var(--rechazadas); }
+.marca.rechazo, .marca.interrumpido { background: var(--rechazadas); }
 .marca.cierre { height: 4px; }
 .marca.palet { height: 12px; width: 4px; }
 .marca.parada { height: 13px; width: 13px; margin-left: -6px; border-radius: 50%; background: var(--parada); box-shadow: 0 0 0 2px var(--seta); }
@@ -102,7 +102,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
 .senal { grid-template-columns: 1fr; padding-left: 24px; }
 .senal .nombre { font-weight: 400; font-size: 13px; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; }
 
-.pesos { margin: 0; }
+.pesos { margin: 0; width: 100%; max-width: 320px; }
 .pesos figcaption { font-weight: 600; font-size: 16px; }
 .pesos small { display: block; font-weight: 400; font-size: 13px; color: var(--tinta-2); }
 .grafico { position: relative; margin-top: 8px; }
@@ -134,6 +134,8 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
 .ayuda-pie span { flex: 1; color: var(--tinta-2); }
 #app .tecla:disabled { opacity: 0.45; cursor: default; }
 
+.solo-lector { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
 /* celular */
 @media (max-width: 760px), (max-height: 520px) {
   #app { --fila: 34px; font-size: 14px; }
@@ -144,7 +146,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .universo h1 { font-size: 21px; }
   .diagnostico { flex-direction: column-reverse; align-items: flex-end; gap: 0; top: 90px; right: 12px; font-size: 13px; }
   .cuentas { position: static; order: 2; padding: 4px 12px 8px; justify-content: space-between; gap: 8px; }
-  .cuentas .ritmo { display: none; }
+  .cuentas .extra { display: none; }
   .cuentas dd { font-size: 19px; }
   .cuentas dt { font-size: 11.5px; }
   .aviso, .diagnostico, .universo { z-index: 1; } /* la escena va después en el orden: que no los tape */
@@ -154,6 +156,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .aviso strong { font-size: 15px; }
   .aviso ol { margin: 0; }
   .aviso li:not([aria-current]) { display: none; }
+  .pesos { max-width: none; }
   .mesa { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px 12px; }
   .diagnostico output { max-width: 130px; }
   .mando { flex-wrap: wrap; gap: 6px; }

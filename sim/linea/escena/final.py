@@ -341,25 +341,25 @@ class FinalDeLinea:
             "palets": est.palets(self.transportador, self.pale),
         }
 
-    def senales(self) -> dict[str, object]:
-        """Señal de la tabla de E/S -> cómo se lee."""
+    def senales(self) -> tuple[list[str], object]:
+        """Las señales de la tabla de E/S del final de la línea, y la función que las lee."""
         sc, pa, el, fo, reg, tr = self.scara, self.pale, self.circuito.plc, self.formadora, self.reg, self.transportador
-        return {
-            "tope_baja": lambda: el.tope_baja, "tope_sube": lambda: el.tope_sube,
-            "elevadores_arriba": lambda: not el.movimientos or el.movimientos[-1][1] == 1,
-            "elevadores_listos": lambda: el.lista,
-            "kit_en_descarga": lambda: sc.e.kit, "scara_vacio": lambda: sc.vacio,
-            "scara_tomada": lambda: sc.e.tomadas == sc.ventosas, "scara_sobre_c2": lambda: sc.sobre_c2,
-            "plancha_vacio": lambda: fo.plc.vacio, "plancha_tomada": lambda: fo.ventosa.vacio,
-            "carro_al_tunel": lambda: bool(fo.plc.carro) and fo.plc.carro[-1][1] == 1,
-            "caja_armada": lambda: reg.c3[0] == "abierta", "caja_llena": lambda: self._llena,
-            "cerradora_marcha": lambda: reg.cierre_desde is not None,
-            "caja_en_descarga": lambda: pa.e.caja, "paletizador_vacio": lambda: pa.vacio,
-            "paletizador_tomada": lambda: self.ventosa_p.vacio,
-            "palet_completo": lambda: pa.en_palet == len(pa.lugares),
-            "palets_avanzar": lambda: tr.en_marcha, "salida_libre": lambda: tr.salida_libre,
-            "quedan_palets": lambda: tr.quedan > 0,
-        }
+        vp, vc = self.ventosa_p, fo.ventosa
+        nombres = ["tope_baja", "tope_sube", "elevadores_arriba", "elevadores_listos",
+                   "kit_en_descarga", "scara_vacio", "scara_tomada", "scara_sobre_c2",
+                   "plancha_vacio", "plancha_tomada", "carro_al_tunel", "caja_armada", "caja_llena",
+                   "cerradora_marcha", "caja_en_descarga", "paletizador_vacio", "paletizador_tomada", "palet_completo",
+                   "palets_avanzar", "salida_libre", "quedan_palets"]
+        n_palet = len(pa.lugares)
+
+        def leer() -> list[bool]:
+            mov, carro = el.movimientos, fo.plc.carro
+            return [el.tope_baja, el.tope_sube, not mov or mov[-1][1] == 1, el.lista,
+                    sc.e.kit, sc.vacio, sc.e.tomadas == sc.ventosas, sc.sobre_c2,
+                    fo.plc.vacio, vc.vacio, bool(carro) and carro[-1][1] == 1, reg.c3[0] == "abierta", self._llena,
+                    reg.cierre_desde is not None, pa.e.caja, pa.vacio, vp.vacio, pa.en_palet == n_palet,
+                    tr.en_marcha, tr.salida_libre, tr.quedan > 0]
+        return nombres, leer
 
     def kit_completo(self) -> None:
         self.reg.kit_completo()

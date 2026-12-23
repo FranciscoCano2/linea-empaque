@@ -40,6 +40,12 @@ class TiempoMaquina:
                 raise ValueError(f"parada a los {p.t} s: los pasos van en orden (parar, soltar, rearmar, marcha), "
                                  "el pulsador se suelta con todo quieto y la siguiente espera a que la línea arranque")
             libre = p.marcha + rampa
+        # en qué valor queda en cada parada: uno solo, sin el redondeo de restar en cada paso
+        self._quieto: list[float] = []
+        perdido = 0.0
+        for p in self.paradas:
+            self._quieto.append(p.t - perdido + rampa / 2)
+            perdido += p.marcha - p.t
 
     def _perdido(self, p: Parada, x: float) -> float:
         """Tiempo de máquina que se perdió x segundos después de empezar la parada."""
@@ -56,9 +62,11 @@ class TiempoMaquina:
     def de(self, t: float) -> float:
         """Tiempo de máquina en el tiempo real `t`."""
         tau = t
-        for p in self.paradas:
+        for p, quieto in zip(self.paradas, self._quieto):
             if t <= p.t:
                 break
+            if p.t + self.rampa <= t <= p.marcha:
+                return quieto
             tau -= self._perdido(p, t - p.t)
         return tau
 
@@ -69,10 +77,10 @@ class TiempoMaquina:
             u = t - p.t
             if u <= 0:
                 break
+            if abs(u - R / 2) < 1e-9:
+                return p.t + R
             if u < R / 2:
                 return p.t + R - math.sqrt(R * R - 2 * R * u)
-            if u == R / 2:
-                return p.t + R
             if u < R:
                 return p.marcha + math.sqrt(2 * R * (u - R / 2))
             t += p.marcha - p.t

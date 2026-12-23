@@ -14,6 +14,7 @@ import { crear, escribir, minutos } from './util';
 
 const NOMBRE_HITO: Record<TipoHito, string> = {
   rechazo: 'Caja rechazada',
+  interrumpido: 'Pesaje interrumpido por la parada',
   cierre: 'Caja de envío cerrada',
   palet: 'Palet completo',
   parada: 'Parada de emergencia',
@@ -102,7 +103,8 @@ export class Mesa {
       ['cajas pesadas', (t) => c(t).aceptadas + c(t).rechazadas],
       ['rechazadas', (t) => c(t).rechazadas],
     ];
-    if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'ritmo']);
+    if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push(['pesajes interrumpidos', (t) => c(t).interrumpidas ?? 0, 'extra']);
+    if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
     if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
     for (const [texto, valor, clase] of cuentas) {
       const el = crear('dd');
@@ -123,10 +125,17 @@ export class Mesa {
       alternar();
     });
     barra.addEventListener('input', () => reloj.saltar(Number(barra.value)));
+    const SALTOS: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }; // s
+    barra.addEventListener('keydown', (e) => {
+      const ds = SALTOS[e.key];
+      if (!ds) return;
+      e.preventDefault();
+      reloj.saltar(Math.min(Math.max(reloj.t + ds, 0), reloj.duracion));
+    });
     const lista = hitos(this.enc);
     for (const b of this.app.querySelectorAll<HTMLButtonElement>('.salto')) {
       b.addEventListener('click', () => {
-        const h = hitoVecino(lista, reloj.t, b.dataset.hacia === '1' ? 1 : -1);
+        const h = hitoVecino(lista, reloj.t, b.dataset.hacia === '1' ? 1 : -1, reloj.reproduciendo ? reloj.velocidad : undefined);
         if (h) reloj.saltar(h.t);
       });
     }
@@ -214,10 +223,8 @@ export class Mesa {
     for (const n of this.numeros) escribir(n.el, String(n.valor(t)));
     escribir(this.tiempo, `${minutos(t)} de ${minutos(reloj.duracion)}`);
     escribir(this.marcha, reloj.reproduciendo ? 'Pausar' : 'Reproducir');
-    if (Math.abs(Number(this.barra.value) - t) > 0.02) {
-      this.barra.value = String(t);
-      this.barra.setAttribute('aria-valuetext', minutos(t));
-    }
+    if (Math.abs(Number(this.barra.value) - t) > 0.02) this.barra.value = String(t);
+    if (this.barra.getAttribute('aria-valuetext') !== minutos(t)) this.barra.setAttribute('aria-valuetext', minutos(t));
     this.avisar(pasoEn(this.enc.plc, t));
     this.pesos?.actualizar(t);
     this.registrador?.actualizar(t);

@@ -4,7 +4,7 @@
 import type { Encabezado } from './guion';
 import { ultimoHasta } from './movimientos';
 
-export type TipoHito = 'rechazo' | 'cierre' | 'palet' | 'parada' | 'marcha';
+export type TipoHito = 'rechazo' | 'interrumpido' | 'cierre' | 'palet' | 'parada' | 'marcha';
 export interface Hito {
   t: number;
   tipo: TipoHito;
@@ -13,8 +13,11 @@ export interface Hito {
 /** Marcas de la línea de tiempo, en orden. El rechazo va cuando la balanza decide. */
 export function hitos(enc: Encabezado): Hito[] {
   const de = (tipo: TipoHito, ts: number[] = []): Hito[] => ts.map((t) => ({ t, tipo }));
+  const cortados = new Set(enc.plc?.pesajes_interrumpidos);
+  const rechazados = (enc.pesajes ?? []).filter((p) => !p[3]);
   return [
-    ...de('rechazo', enc.pesajes?.filter((p) => !p[3]).map((p) => p[0])),
+    ...de('rechazo', rechazados.filter((p) => !cortados.has(p[4])).map((p) => p[0])),
+    ...de('interrumpido', rechazados.filter((p) => cortados.has(p[4])).map((p) => p[0])),
     ...de('cierre', enc.final?.cierres_s),
     ...de('palet', enc.final?.palets_s),
     ...de('parada', enc.plc?.paradas.map((p) => p[0])),
@@ -22,12 +25,11 @@ export function hitos(enc: Encabezado): Hito[] {
   ].sort((a, b) => a.t - b.t);
 }
 
-const MARGEN = 0.25; // s: al retroceder, no vuelve a la marca en la que ya está parado
-
-/** La marca siguiente (hacia = 1) o la anterior (hacia = -1), o null si no hay. */
-export function hitoVecino(lista: Hito[], t: number, hacia: 1 | -1): Hito | null {
+/** La marca siguiente (hacia = 1) o la anterior (hacia = -1), o null si no hay. Al retroceder no
+ * vuelve a una marca que pasó hace menos de `margen` segundos: es la que se acaba de elegir. */
+export function hitoVecino(lista: Hito[], t: number, hacia: 1 | -1, margen = 0.25): Hito | null {
   if (hacia === 1) return lista.find((h) => h.t > t + 1e-6) ?? null;
-  return lista.filter((h) => h.t < t - MARGEN).at(-1) ?? null;
+  return lista.filter((h) => h.t < t - margen).at(-1) ?? null;
 }
 
 /** Kits completados en los últimos 60 s. */

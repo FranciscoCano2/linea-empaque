@@ -113,22 +113,31 @@ if len(POR_NOMBRE) != len(SENALES):
 
 
 class Registro:
-    """Lee las señales en cada scan y guarda sus flancos. `lectores`: señal -> función sin
-    argumentos. Cada universo conecta solo las de sus estaciones."""
+    """Lee las señales en cada scan y guarda sus flancos. `lectores`: grupos de (señales, función
+    sin argumentos que da sus valores en ese orden); se leen juntas porque son muchas y se leen
+    en cada paso. Cada universo conecta solo las de sus estaciones."""
 
-    def __init__(self, lectores: dict[str, object]):
-        for n in lectores:
+    def __init__(self, lectores: list[tuple[list[str], object]]):
+        self._nombres = [n for nombres, _ in lectores for n in nombres]
+        for n in self._nombres:
             if n not in POR_NOMBRE or POR_NOMBRE[n].clase not in GRABADAS:
                 raise ValueError(f"la señal {n!r} no está en la tabla de E/S o no se graba")
-        self.nombres = [s.nombre for s in SENALES if s.nombre in lectores]
-        self._leer = [lectores[n] for n in self.nombres]
-        self._previo = [False] * len(self.nombres)
-        self.flancos: dict[str, list[float]] = {n: [] for n in self.nombres}    # alternados, desde una subida
+        if len(set(self._nombres)) != len(self._nombres):
+            raise ValueError("hay señales conectadas dos veces")
+        for nombres, f in lectores:
+            if len(f()) != len(nombres):
+                raise ValueError(f"el lector de {nombres} no da un valor por señal")
+        self._leer = [f for _, f in lectores]
+        self._previo = [False] * len(self._nombres)
+        conectadas = set(self._nombres)
+        self.flancos: dict[str, list[float]] = {s.nombre: [] for s in SENALES if s.nombre in conectadas}    # alternados, desde una subida
 
     def scan(self, t: float) -> None:
-        ahora = [bool(f()) for f in self._leer]
+        ahora: list[bool] = []
+        for f in self._leer:
+            ahora += f()
         if ahora != self._previo:
-            for n, a, b in zip(self.nombres, ahora, self._previo):
+            for n, a, b in zip(self._nombres, ahora, self._previo):
                 if a != b:
                     self.flancos[n].append(t)
             self._previo = ahora
@@ -141,7 +150,7 @@ def tabla_md() -> str:
     out = ["# Tabla de E/S", "",
            "Generada desde `sim/linea/plc/senales.py` con `scripts/tabla_es.py`. No editar a mano.", "",
            "Clases: " + ", ".join(f"**{c}** {d}" for c, d in clases.items()) + ". "
-           "El guion graba los flancos de las digitales y las marcas."]
+           "El guion graba los flancos de las digitales y las marcas, salvo `camara3`: es una imagen cada 50 ms."]
     for est, titulo in {"general": "General", **ESTACIONES}.items():
         out += ["", f"## {titulo}", "", "| Señal | Clase | Descripción |", "| --- | --- | --- |"]
         out += [f"| `{s.nombre}` | {s.clase} | {s.descripcion} |" for s in SENALES if s.estacion == est]

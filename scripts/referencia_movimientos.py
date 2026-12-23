@@ -56,7 +56,10 @@ def main() -> int:
         estado = "sin referencia" if n not in ref else "idéntico" if ref[n] == h else "DISTINTO"
         distintos += estado == "DISTINTO"
         print(f"{n}: {estado}")
-    return 1 if distintos else 0
+    faltan = sorted(ref.keys() - huellas.keys())
+    if faltan:
+        print("faltan guiones:", ", ".join(faltan))
+    return 1 if distintos or faltan else 0
 
 
 if __name__ == "__main__":

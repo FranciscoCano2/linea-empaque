@@ -272,8 +272,8 @@ class Activa:
 
 
 def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> ResultadoLinea:
-    """`observador(t, m, d, activas)`, si se pasa, se llama en cada paso después de mj_step
-    (para experimentos y mediciones; no cambia la simulación).
+    """`observador(t, m, d, activas, soportes)`, si se pasa, se llama en cada paso después de mj_step,
+    con las cajas de producto y con lo que las lleva: bandejas, cajas de envío y planchas (para experimentos y mediciones; no cambia la simulación).
 
     `mando_delta(t, rastreo, vacio, c2_arranco)` manda el delta en cada paso: recibe lo que ve el
     PLC (el rastreo de las cajas, el sensor de vacío y si C2 arrancó) y devuelve un `OrdenDelta`
@@ -532,6 +532,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 piezas.append(p)
             encaj.reg.c2[puesto] = True
 
+    tm = 0.0
+    t = 0.0
     pasos = int(round(u.duracion / u.paso))
     cada = int(round(1.0 / (u.muestreo_hz * u.paso)))
     if cada < 1 or not math.isclose(cada * u.paso * u.muestreo_hz, 1.0, rel_tol=1e-9):
@@ -540,7 +542,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     tablero, senales = _tablero(u, plc, puerta, acum, ret, rastreo, planificador, plc_c2, encaj, perfiles, haces, camara,
                                 camara2, acu, ventosa, reloj, lambda tm_: tm_ - disparo < ciclo_emp,
                                 lambda n_, tm_: tm_ - disparos_ret[n_] < 2 * paletas[n_][2].t_salida + paletas[n_][2].t_espera,
-                                lambda: tm, lambda: t)
+                                lambda: cont["disparos_perdidos"], lambda: tm, lambda: t)
+    cada_tablero, detenida_antes = max(int(round(est.REFRESCO / u.paso)), 1), False
     v_continua = {c.nombre: c.velocidad for c in cintas.cintas}
     ritmo_previo = 1.0
 
@@ -777,7 +780,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 disparo = tm
                 disparos.append(tm)
             else:
-                cont["disparos_perdidos"] += 1     # el empujador todavía no volvió
+                cont["disparos_perdidos"] += 1     # el empujador todavía no volvió: la caja sigue
+                plc.eventos[-1]["tipo"] = "sin_empujar"
         for ev in plc.eventos[n_ev:]:
             ev["t"] = t
             if ev["tipo"] == "pesaje":
@@ -787,7 +791,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 if len(sobre) == 1:
                     ev["id"] = sobre[0].pieza.caja.id
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
-            elif ev["tipo"] in ("empujador", "sin_confirmar"):
+            elif ev["tipo"] in ("empujador", "sin_confirmar", "sin_empujar"):
                 pista_e = rastreo.empuje(ev["tipo"] == "empujador")
                 if reponer is not None and ev["tipo"] == "empujador" and pista_e is not None:
                     reponer[pista_e.formato] = reponer.get(pista_e.formato, 0) + 1
@@ -804,9 +808,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
 
         # 3c. estados y señales, con todo el PLC ya resuelto
         senales.scan(t)
-        detenida = u.paradas and reloj.detenida(t)
-        for e_ in tablero:
-            e_.scan(t, tm, detenida)
+        detenida = bool(u.paradas) and reloj.detenida(t)
+        if k % cada_tablero == 0 or detenida != detenida_antes:
+            detenida_antes = detenida
+            for e_ in tablero:
+                e_.scan(t, tm, detenida)
 
         # 4. muestreo
         if k % cada == 0:
@@ -840,7 +846,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number or np.abs(d.qvel).max() > V_MAX:
             raise RuntimeError(f"simulación inestable en t = {d.time:.3f} s")
         if observador is not None:
-            observador(d.time, m, d, activas)
+            sop = [*(v[0] for ind in indexadas.values() for v in ind["vivos"]), *(encaj.sueltas if encaj is not None else ())]
+            observador(d.time, m, d, activas, sop)
 
     for a in activas:
         a.pieza.desaparece = u.duracion
@@ -904,41 +911,51 @@ def _transito(tramos: list, u: UniversoLinea, desde, hasta) -> float:
 
 
 def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, haces, camara, camara2, acu, ventosa, reloj,
-             empujando, en_ciclo, tm, t) -> tuple[list[est.Estacion], Registro]:
+             empujando, en_ciclo, perdidos, tm, t) -> tuple[list[est.Estacion], Registro]:
     """Las estaciones y las señales que tiene este universo. `tm` y `t` dan los tiempos del scan."""
     de_entrada = [camara, *(haces[n] for n in ("sa", "s0", "s1", "s2") if n in haces)]
-    miran = {"entrada": est.entrada(plc, de_entrada, haces.get("sa"), empujando, puerta, acum)}
-    lee = {n: (lambda h=h: h.estado) for n, h in haces.items() if n in ("sa", "s0", "s1", "s2", "s3")}
-    lee |= {"camara1": lambda: camara.flanco_previo, "empujador": lambda: empujando(tm())}
+    miran = {"entrada": est.entrada(plc, de_entrada, haces.get("sa"), empujando, puerta, acum, perdidos)}
+    nombres = [n for n in haces if n in ("sa", "s0", "s1", "s2", "s3")]
+    rayos = [haces[n] for n in nombres]
+    if acum is not None:
+        nombres += [f"zona_{k + 1:02d}" for k in range(len(acu.sensores))]
+        rayos += [haces[n] for n in acu.sensores]
+    lee = [(nombres, lambda: [h.estado for h in rayos])]
     if u.paradas:
-        pasos = {"emergencia": ("frenando", "parada"), "rearme": ("rearmada",), "marcha": ("arrancando",)}
-        lee |= {n: (lambda p=p: reloj.paso(t()) in p) for n, p in pasos.items()}
+        def botones() -> list[bool]:
+            paso = reloj.paso(t())
+            return [paso in ("frenando", "parada"), paso == "rearmada", paso == "arrancando"]
+        lee.append((["emergencia", "rearme", "marcha"], botones))
     if puerta is not None:
-        lee["compuerta_abrir"] = lambda: puerta.abierta
+        lee.append((["compuerta_abrir"], lambda: [puerta.abierta]))
     if camara2 is not None:
-        lee["camara2"] = lambda: camara2.flanco_previo
+        lee.append((["camara1", "camara2"], lambda: [camara.flanco_previo, camara2.flanco_previo]))
+    else:
+        lee.append((["camara1"], lambda: [camara.flanco_previo]))
     if acum is not None:
         miran["c1"] = est.c1(acum, rastreo, ret)
-        for k, n in enumerate(acu.sensores):
-            lee[f"zona_{k + 1:02d}"] = lambda h=haces[n]: h.estado
-            lee[f"motor_{k + 1:02d}"] = lambda k=k: acum.e.marcha[k]
-        lee["permiso_c1"] = acum.permiso
+        lee += [([f"motor_{k + 1:02d}" for k in range(len(acu.sensores))], lambda: acum.e.marcha),
+                (["permiso_c1"], lambda: [acum.permiso()])]
     if ret is not None:
-        lee |= {"motor_retorno": lambda: ret.marcha, "desvio": lambda: en_ciclo("desvio", tm()),
-                "reingreso": lambda: en_ciclo("reingreso", tm())}
+        lee.append((["motor_retorno", "empujador", "desvio", "reingreso"],
+                    lambda: [ret.marcha, empujando(tm()), en_ciclo("desvio", tm()), en_ciclo("reingreso", tm())]))
+    else:
+        lee.append((["empujador"], lambda: [empujando(tm())]))
     if plan is not None:
         miran["delta"] = est.delta(plan)
-        lee |= {"delta_vacio": lambda: plan.vacio, "delta_tomada": lambda: ventosa.vacio, "kit_completo": lambda: plc_c2.kit}
+        lee.append((["delta_vacio", "delta_tomada", "kit_completo"], lambda: [plan.vacio, ventosa.vacio, plc_c2.kit]))
+    c2, c3 = perfiles["c2"], perfiles["c3"]
     if encaj is None:
-        c2 = perfiles["c2"]
         miran["c2"] = est.c2(plc_c2) if plc_c2 is not None else est.por_reloj(c2)
-        miran["c3"] = est.por_reloj(perfiles["c3"])
+        miran["c3"] = est.por_reloj(c3)
     else:
         miran |= encaj.estaciones(plc_c2)
-        lee |= encaj.senales()
-    for n in ("c2", "c3"):
-        p = perfiles[n]
-        lee |= {f"{n}_quieta": lambda p=p: not p.en_movimiento(tm()), f"{n}_indexar": lambda p=p: p.en_movimiento(tm())}
+        lee.append(encaj.senales())
+
+    def indexadas() -> list[bool]:
+        a, b = c2.en_movimiento(tm()), c3.en_movimiento(tm())
+        return [not a, a, not b, b]
+    lee.append((["c2_quieta", "c2_indexar", "c3_quieta", "c3_indexar"], indexadas))
     return [est.Estacion(n, miran[n]) for n in est.ESTACIONES if n in miran], Registro(lee)
 
 

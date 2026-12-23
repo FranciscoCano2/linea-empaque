@@ -67,6 +67,14 @@ def test_real_es_la_inversa():
     assert r.real(10.25) == pytest.approx(10 + RAMPA)        # detenida: cuándo se detuvo
 
 
+def test_detenida_el_tiempo_no_oscila():
+    r = TiempoMaquina((Parada(10.1, 12, 13, 14.3), Parada(20.7, 21.7, 22.7, 24.9)))
+    for p in r.paradas:
+        quietos = {r.de(p.t + RAMPA + 1e-6 + k * DT) for k in range(int((p.marcha - p.t - RAMPA) / DT))}
+        assert len(quietos) == 1
+        assert r.real(quietos.pop()) == pytest.approx(p.t + RAMPA, abs=1e-6)
+
+
 def test_paradas_que_no_pueden_ser():
     for mala in ((Parada(10, 10.2, 12, 13),), (Parada(10, 12, 11, 13),), (Parada(10, 12, 13, 12.5),),
                  (Parada(10, 12, 13, 14), Parada(14.2, 16, 17, 18))):
@@ -108,8 +116,8 @@ def _plc_entrada() -> Entrada:
 
 def test_estados_de_la_entrada():
     plc, haz, sa = _plc_entrada(), NS(estado=False), NS(estado=False)
-    puerta, permiso = NS(abierta=True), [True]
-    acum, empuja = NS(permiso=lambda: permiso[0], reingreso_pendiente=False), [False]
+    puerta, permiso = NS(abierta=True, dobles=0), [True]
+    acum, empuja = NS(permiso=lambda: permiso[0], reingreso_pendiente=False, en_camino=0), [False]
     m = est.entrada(plc, [haz, sa], sa, lambda t: empuja[0], puerta, acum)
     assert m(0) == (ESPERA, "sin cajas")
     haz.estado = True
@@ -122,6 +130,9 @@ def test_estados_de_la_entrada():
     sa.estado, puerta.abierta, permiso[0] = True, False, False
     assert m(6)[0] == TRABAJANDO                             # recién frena: puede ser el paso normal
     assert m(6 + est.T_RETENIDA) == (BLOQUEADA, "C1 no tiene lugar")
+    acum.en_camino = 1                                       # queda una caja pasando por la balanza
+    assert m(6.6) == (TRABAJANDO, "pesa cajas")
+    acum.en_camino = 0
     acum.reingreso_pendiente = True
     assert m(7) == (BLOQUEADA, "vuelve una caja del retorno")
     permiso[0] = True
@@ -138,6 +149,15 @@ def test_fallas_de_la_entrada(cuenta, motivo):
     assert m(1 + T_FALLA)[0] == ESPERA
 
 
+def test_falla_si_el_empujador_no_habia_vuelto_o_pasan_dos_cajas():
+    n, puerta = [0], NS(abierta=True, dobles=0)
+    m = est.entrada(_plc_entrada(), [], NS(estado=False), lambda t: False, puerta, None, lambda: n[0])
+    n[0] = 1
+    assert m(1) == (FALLA, "el empujador no había vuelto")
+    puerta.dobles = 1
+    assert m(5) == (FALLA, "la compuerta dejó pasar dos cajas")
+
+
 def _c1():
     pos = tuple(0.17 + 0.2 * k for k in range(12))
     return Acumulacion(0.2, pos, 0.25, 2.5), NS(sin_pista=0, otro_formato=0)
@@ -145,7 +165,7 @@ def _c1():
 
 def test_estados_de_c1():
     a, ras = _c1()
-    ret = NS(zonas_frenadas=False, t_desvio=-math.inf, ciclo_desvio=0.7)
+    ret = NS(zonas_frenadas=False, t_desvio=-math.inf, ciclo_desvio=0.7, marcha=False, vel=0.0)
     m = est.c1(a, ras, ret)
     assert m(0) == (ESPERA, "sin cajas")
     a.e.cuenta[3] = 1
@@ -154,6 +174,8 @@ def test_estados_de_c1():
     assert m(2)[0] == TRABAJANDO and m(2 + est.T_RETENIDA) == (BLOQUEADA, "espera que el delta tome")
     ret.t_desvio = 3
     assert m(3.5) == (TRABAJANDO, "manda una caja al retorno") and m(3.8)[0] == BLOQUEADA
+    ret.vel = 0.1
+    assert m(3.9) == (TRABAJANDO, "acomoda el retorno")
     ret.zonas_frenadas = True
     assert m(4) == (TRABAJANDO, "vuelve una caja del retorno")
 
@@ -402,14 +424,15 @@ def test_tabla_de_es_al_dia():
 
 def test_registro_guarda_flancos_y_rechaza_lo_que_no_esta():
     v = [False]
-    r = Registro({"s0": lambda: v[0]})
+    r = Registro([(["s0", "s1"], lambda: [v[0], False])])
     for t, x in enumerate((False, True, True, False, True)):
         v[0] = x
         r.scan(t)
-    assert r.flancos == {"s0": [1, 3, 4]}
-    for mala in ("inventada", "celda_carga"):
+    assert r.flancos == {"s0": [1, 3, 4], "s1": []}
+    uno = lambda: [False]
+    for mala in ([(["inventada"], uno)], [(["celda_carga"], uno)], [(["s0"], uno), (["s0"], uno)], [(["s0", "s1"], uno)]):
         with pytest.raises(ValueError):
-            Registro({mala: lambda: False})
+            Registro(mala)
 
 
 # --- la línea simulada, con tres paradas -----------------------------------------------------------------------

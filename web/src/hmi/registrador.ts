@@ -5,7 +5,7 @@
 import type { PlcGuion } from '../reproductor/guion';
 import { ultimoHasta } from '../reproductor/movimientos';
 import { activa, estados, type Estado } from '../reproductor/plc';
-import { crear } from './util';
+import { crear, escribir } from './util';
 
 const NOMBRE: Record<Estado, string> = { trabajando: 'Trabajando', espera: 'Espera', bloqueada: 'Bloqueada', falla: 'Falla', parada: 'Parada' };
 /** Alto de la franja, en partes de la fila: el estado se distingue también sin el color. */
@@ -23,7 +23,7 @@ export class Registrador {
   private readonly lienzo = crear('canvas');
   private readonly papel = crear('div', 'papel');
   private readonly filas: (Fila & { estado: HTMLElement; motivo: HTMLElement; inicios: number[] })[] = [];
-  private readonly senales: (Fila & { estacion: string; flancos: number[] })[] = [];
+  private readonly senales: (Fila & { estacion: string; flancos: number[]; valor: HTMLElement })[] = [];
   private readonly estadosEn;
   private readonly colores: Record<string, string> = {};
   private abierta: string | null = null;
@@ -50,12 +50,13 @@ export class Registrador {
         const f = crear('div', 'fila senal');
         f.hidden = true;
         f.title = s.descripcion;
-        f.append(crear('span', 'nombre', s.descripcion));
+        const valor = crear('span', 'solo-lector');
+        f.append(crear('span', 'nombre', s.descripcion), valor);
         lista.append(f);
-        this.senales.push({ el: f, y: 0, alto: 0, estacion: e.nombre, flancos: s.flancos });
+        this.senales.push({ el: f, y: 0, alto: 0, estacion: e.nombre, flancos: s.flancos, valor });
       }
     }
-    this.lienzo.setAttribute('aria-hidden', 'true'); // lo mismo está en las filas, con texto
+    this.lienzo.setAttribute('aria-hidden', 'true'); // el valor actual está en las filas, con texto
     this.papel.append(this.lienzo);
     this.raiz.append(lista, this.papel);
     new ResizeObserver(() => this.medir()).observe(this.papel);
@@ -95,7 +96,9 @@ export class Registrador {
         f.motivo.textContent = e.motivo;
       });
     }
-    if (t !== this.dibujado && this.ancho > 0) {
+    if (t === this.dibujado) return;
+    for (const s of this.senales) if (s.estacion === this.abierta) escribir(s.valor, activa(s.flancos, t) ? ': activa' : ': inactiva');
+    if (this.ancho > 0) {
       this.dibujado = t;
       this.dibujar(t);
     }

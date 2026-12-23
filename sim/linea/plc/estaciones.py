@@ -10,7 +10,10 @@ Cada estación está, en cada scan, en uno de cinco estados, con un motivo corto
 `Estacion` es común a todas. Lo que cambia es la función que mira la lógica de cada una y dice
 en qué está (`entrada`, `c1`, `delta`...): no decide nada, así que no puede cambiar cómo se
 mueve la línea. Las cintas de marcha continua giran siempre; para la entrada y C1 lo que cuenta
-es si avanzan cajas.
+es si avanzan cajas: la entrada está bloqueada cuando la compuerta retiene y no queda ninguna
+caja camino a C1; las que se siguen arrimando a la cola, detrás de la compuerta, no cuentan.
+
+El tablero se refresca cada `REFRESCO`: es lo que ve la HMI, no lo que mueve la línea.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from .senales import ESTACIONES
 
 TRABAJANDO, ESPERA, BLOQUEADA, FALLA, PARADA = "trabajando", "espera", "bloqueada", "falla", "parada"
 ESTADOS = (TRABAJANDO, ESPERA, BLOQUEADA, FALLA, PARADA)
+REFRESCO = 0.005         # s
 T_FALLA = 3.0            # s que se muestra una falla que no detiene a la estación
 T_SIN_CAJAS = 3.0        # s sin que ningún haz de la entrada vea una caja
 T_RETENIDA = 0.5         # s con las cajas paradas para darla por bloqueada: menos es el paso normal
@@ -81,13 +85,15 @@ def lista(formatos) -> str:
 
 # --- cómo se mira cada estación ----------------------------------------------------------------
 
-def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None):
+def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=lambda: 0):
     """`plc`: `Entrada`; `haces`: los de la entrada; `sa`: el de la compuerta; `empujando(t)`:
-    si el empujador está en su ciclo."""
+    si el empujador está en su ciclo; `perdidos()`: disparos con el empujador todavía afuera."""
     c = plc.contadores
     falla = Vigia(("una rechazada no se confirmó y siguió", lambda: c["sin_confirmar"]),
                   ("la cámara 1 no informó el formato", lambda: c["sin_formato"]),
-                  ("dos cajas sobre la balanza", lambda: c["ventana_invadida"]))
+                  ("dos cajas sobre la balanza", lambda: c["ventana_invadida"]),
+                  ("el empujador no había vuelto", perdidos),
+                  ("la compuerta dejó pasar dos cajas", lambda: puerta.dobles if puerta is not None else 0))
     retenida = _Sostenida()
     visto = -math.inf
 
@@ -101,6 +107,8 @@ def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None):
         frena = retenida(t, frena)
         if empujando(t):
             return TRABAJANDO, "rechaza una caja"
+        if acum is not None and acum.en_camino > 0:
+            return TRABAJANDO, "pesa cajas"
         if frena:
             return BLOQUEADA, ("vuelve una caja del retorno" if acum.reingreso_pendiente else "C1 no tiene lugar")
         if t - visto < T_SIN_CAJAS:
@@ -128,6 +136,8 @@ def c1(acum, rastreo, ret=None):
                 return TRABAJANDO, "vuelve una caja del retorno"
             if t < ret.t_desvio + ret.ciclo_desvio:
                 return TRABAJANDO, "manda una caja al retorno"
+            if ret.marcha or ret.vel > 0:
+                return TRABAJANDO, "acomoda el retorno"
         if not hay:
             return ESPERA, "sin cajas"
         return (BLOQUEADA, "espera que el delta tome") if paradas else (TRABAJANDO, "acerca cajas al delta")

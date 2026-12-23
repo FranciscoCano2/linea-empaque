@@ -61,7 +61,7 @@ class Solapes(Penetracion):
         self.plataforma: dict = {"mm": 0.0}
         self.k = 0
 
-    def __call__(self, t, m, d, activas):
+    def __call__(self, t, m, d, activas, soportes=()):
         super().__call__(t, m, d, activas)
         pegada = next((a.cuerpo for a in activas if a.estado == "pegada"), None)
         n = d.ncon
