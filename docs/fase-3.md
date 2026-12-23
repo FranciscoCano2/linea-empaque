@@ -100,9 +100,9 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Tiempo de máquina, parada y reinicio; universo `linea-emergencia` (agente: opus)
 - [x] Sección `plc` y catálogo de universos en el precálculo (agente: sonnet)
 - [x] Lector de `plc` en el reproductor, con el mismo tiempo de máquina que Python (agente: sonnet)
-- [ ] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera
-- [ ] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
-- [ ] Versión para el celular en vertical (agente: sonnet)
+- [x] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera. Aprobada por el autor; las capturas están en `docs/capturas-f3/`. La skill no llegó a cargarse en la sesión: se siguieron sus pautas desde el repositorio público
+- [x] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
+- [x] Versión para el celular en vertical (agente: sonnet). También acostado
 - [x] `docs/tabla-es.md` generada desde el código (agente: haiku)
 - [x] `scripts/criterio_f3.py` (agente: sonnet)
 
@@ -120,7 +120,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 3. **Criterio de cierre**, sobre `linea-suelto` y `linea-emergencia`:
    - Cada indexado de C2 tiene antes su aviso de kit completo, con las tres cajas en la bandeja.
    - Ninguna estación se mueve sin estar en "trabajando", salvo durante el frenado de una parada. No cuentan las cintas de marcha continua (balanza, salida, zonas de C1), que giran siempre: en la entrada y en C1 lo que cuenta es si avanzan cajas.
-   - En 200 instantes repartidos, lo que muestra la HMI coincide con el estado, los contadores y los pesos del guion.
+   - En 200 instantes repartidos, lo que muestra la HMI coincide con el estado, los contadores y los pesos del guion (`web/pruebas/hmi.js`).
    - **Parada:** a los 0,5 s no se mueve ninguna máquina (menos de 0,01 mm: con cajas colgando, la unión de la ventosa cede unos micrones) y, 1 s después, ninguna caja (menos de 1 mm/s). No se cae ni se pierde ninguna caja, y después del reinicio salen kits completos y en su lugar (menos de 2 mm y 1°).
    - En los seis universos actuales, las claves salen idénticas a la referencia y se siguen cumpliendo los criterios de F1 y F2.
    - Ninguna falla registrada en los universos sin fallas y ninguna caja mal clasificada.

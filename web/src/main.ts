@@ -1,10 +1,7 @@
 import './estilo.css';
-import { Controles } from './hmi/controles';
-import './hmi/mesa.css';
 import { Mesa } from './hmi/mesa';
 import { Escena } from './render/escena';
 import { abrirGuion } from './reproductor/guion';
-import { contadores } from './reproductor/movimientos';
 import { Reloj } from './reproductor/reloj';
 
 // ?guion=<nombre> elige el guion; por defecto, la línea completa
@@ -19,27 +16,19 @@ async function iniciar(): Promise<void> {
   const guion = await abrirGuion(await resp.arrayBuffer());
 
   const reloj = new Reloj(guion.encabezado.duracion_s);
-  // la HMI propuesta se mira aparte hasta que quede aprobada
-  const nueva = new URLSearchParams(location.search).get('hmi') === 'nueva' && !!guion.encabezado.plc;
-  const mesa = nueva ? new Mesa(app, reloj, guion.encabezado, guion.bytes) : null;
-  const escena = new Escena(mesa?.escena ?? app, guion, nueva ? 0xb9c1c4 : undefined);
-  const controles = mesa ?? new Controles(
-    app,
-    reloj,
-    guion.encabezado.universo,
-    guion.bytes,
-    guion.encabezado.pesajes ? contadores(guion.encabezado) : undefined,
-  );
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) reloj.reproduciendo = false;
+  const mesa = new Mesa(app, reloj, guion.encabezado, guion.bytes);
+  const escena = new Escena(mesa.escena, guion);
 
   // para medir desde Playwright / DevTools
-  Object.assign(window, { linea: { reloj, controles, escena, guion } });
+  Object.assign(window, { linea: { reloj, mesa, escena, guion } });
 
   let antes = performance.now();
   const cuadro = (ahora: number) => {
     reloj.avanzar((ahora - antes) / 1000);
     antes = ahora;
     escena.dibujar(reloj.t);
-    controles.actualizar(ahora, escena.visibles);
+    mesa.actualizar(ahora, escena.visibles);
     requestAnimationFrame(cuadro);
   };
   requestAnimationFrame(cuadro);

@@ -43,33 +43,26 @@ export class Escena {
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
   private readonly uno = new THREE.Vector3(1, 1, 1);
+  private movida = false; // el visitante ya eligió su vista
   visibles = 0;
 
-  constructor(contenedor: HTMLElement, private readonly guion: Guion, fondo?: number) {
+  constructor(contenedor: HTMLElement, private readonly guion: Guion) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     contenedor.appendChild(this.renderer.domElement);
 
-    this.escena.background = new THREE.Color(fondo ?? 0x15181c);
+    this.escena.background = new THREE.Color(0xb9c1c4);
     this.camara = new THREE.PerspectiveCamera(40, 1, 0.05, 50);
     this.camara.up.set(0, 0, 1);
-    // encuadre desde las medidas de la escena fija (sin el piso)
+    // medidas de la escena fija, sin el piso
     const caja = new THREE.Box3();
     for (const g of guion.encabezado.escena) {
       if (g.tipo !== 'plano') caja.expandByPoint(new THREE.Vector3(...g.pos));
     }
     const centro = caja.getCenter(new THREE.Vector3());
     const tam = Math.max(caja.max.x - caja.min.x, caja.max.y - caja.min.y, 1);
-    this.camara.position.set(centro.x - 0.25 * tam, centro.y - 1.15 * tam, 0.8 + 0.95 * tam);
     this.controles = new OrbitControls(this.camara, this.renderer.domElement);
-    this.controles.target.set(centro.x, centro.y, 0.7);
-    if (guion.encabezado.robots?.length) {
-      // línea completa: desde el lado del palet se ven las tres cintas y los tres robots
-      this.camara.position.set(centro.x - 0.72 * tam, centro.y + 1.3 * tam, 0.6 + 0.95 * tam);
-      this.controles.target.set(centro.x + 0.17 * tam, centro.y + 0.12 * tam, 0.55);
-    }
-    this.controles.update();
 
     this.escena.add(new THREE.HemisphereLight(0xdfe6ee, 0x2a2d31, 1.6));
     const sol = new THREE.DirectionalLight(0xffffff, 2.0);
@@ -86,18 +79,13 @@ export class Escena {
     this.armarRobots();
     this.armarPiezas();
     this.redimensionar();
-    if (fondo === undefined) window.addEventListener('resize', () => this.redimensionar());
-    else {
-      this.encuadrar();
-      new ResizeObserver(() => {
-        this.redimensionar();
-        if (!this.movida) this.encuadrar();
-      }).observe(contenedor);
-      this.controles.addEventListener('start', () => (this.movida = true));
-    }
+    this.encuadrar();
+    new ResizeObserver(() => {
+      this.redimensionar();
+      if (!this.movida) this.encuadrar();
+    }).observe(contenedor);
+    this.controles.addEventListener('start', () => (this.movida = true));
   }
-
-  private movida = false; // el visitante ya eligió su vista
 
   /** Acerca o aleja la cámara hasta que la línea entera entre en el cuadro. En vertical la mira a lo
    * largo, para aprovechar el alto. */
