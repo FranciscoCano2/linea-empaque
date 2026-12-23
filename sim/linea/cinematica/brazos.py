@@ -133,12 +133,39 @@ def duracion_quintica(d: float, v: float, a: float) -> float:
     return max(1.875 * d / v, math.sqrt(10 / math.sqrt(3) * d / a))
 
 
+@dataclass(frozen=True)
+class LimitesEjes:
+    """Límites de las cuatro articulaciones: velocidad (rad/s, m/s), aceleración y recorrido total.
+    `centro`: el medio del recorrido, o None si la base o la herramienta se montan orientadas para
+    que lo que hace falta caiga adentro."""
+    v: tuple[float, float, float, float]
+    a: tuple[float, float, float, float]
+    recorrido: tuple[float, float, float, float]
+    centro: tuple[float | None, ...] = (None, None, None, None)
+
+    def fuera_de_recorrido(self, q: np.ndarray) -> str | None:
+        """Qué eje se pasa de su recorrido en las poses `q` (n, 4), o None."""
+        for k, (lo, hi, rec, c) in enumerate(zip(q.min(axis=0), q.max(axis=0), self.recorrido, self.centro)):
+            if hi - lo > rec + 1e-9 or (c is not None and max(hi - c, c - lo) > rec / 2 + 1e-9):
+                return f"eje {k + 1}: de {lo:.3f} a {hi:.3f}, con {rec:.3f} de recorrido"
+        return None
+
+
+MUESTRAS_EJES = 201      # puntos de cada movimiento en los que se miran los ejes
+
+
+def quintica(u):
+    return u * u * u * (10 - 15 * u + 6 * u * u)
+
+
 class Recorrido:
     """Movimientos de quieto a quieto entre puntos (r, φ, z, giro), con todos los ejes
-    sincronizados. Un punto a la vez: `ir` encadena desde donde termina el anterior."""
+    sincronizados. Un punto a la vez: `ir` encadena desde donde termina el anterior. Con `ejes`,
+    un movimiento que pasaría la velocidad o la aceleración de una articulación se alarga."""
 
-    def __init__(self, brazo, limites: LimitesBrazo, reposo: tuple[float, float, float, float]):
-        self.brazo, self.lim = brazo, limites
+    def __init__(self, brazo, limites: LimitesBrazo, reposo: tuple[float, float, float, float],
+                 ejes: LimitesEjes | None = None):
+        self.brazo, self.lim, self.ejes = brazo, limites, ejes
         self.a = self.b = tuple(map(float, reposo))
         self.t0 = self.t1 = 0.0
 
@@ -148,8 +175,21 @@ class Recorrido:
             raise RuntimeError("el brazo todavía se está moviendo")
         self.a, self.b, self.t0 = self.b, tuple(map(float, destino)), t
         T = max(duracion_quintica(abs(y - x), v, a) for x, y, v, a in zip(self.a, self.b, self.lim.v, self.lim.a))
+        if self.ejes is not None and T > 0:
+            T *= self._alargar(T)
         self.t1 = t + T
         return self.t1
+
+    def _alargar(self, T: float) -> float:
+        """Por cuánto hay que multiplicar la duración para que ninguna articulación pase sus
+        límites. Con la misma curva, la velocidad baja con T y la aceleración, con T²."""
+        u = np.linspace(0.0, 1.0, MUESTRAS_EJES)
+        puntos = np.array(self.a) + quintica(u)[:, None] * (np.array(self.b) - np.array(self.a))
+        q = np.array([self.brazo.ik(*p) for p in puntos.tolist()])
+        du = u[1]
+        v = np.abs(np.diff(q, axis=0)).max(axis=0) / (du * T)
+        a = np.abs(np.diff(q, 2, axis=0)).max(axis=0) / (du * T) ** 2
+        return max(1.0, float(np.max(v / self.ejes.v)), math.sqrt(float(np.max(a / self.ejes.a))))
 
     def quieto(self, t: float) -> bool:
         return t >= self.t1
@@ -160,7 +200,7 @@ class Recorrido:
         if t >= self.t1 or T <= 0:
             return list(self.b), [0.0] * 4
         s = max((t - self.t0) / T, 0.0)
-        f = s * s * s * (10 - 15 * s + 6 * s * s)
+        f = quintica(s)
         g = 30 * s * s * (1 - s) ** 2 / T
         return ([x + f * (y - x) for x, y in zip(self.a, self.b)], [g * (y - x) for x, y in zip(self.a, self.b)])
 

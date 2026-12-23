@@ -220,7 +220,8 @@ PASOS_SCARA = {
     "espera": (ESPERA, "falta un kit"),
     "tomando": (TRABAJANDO, "toma el kit"),
     "espera_caja": (BLOQUEADA, "falta una caja de envío vacía"),
-    "encajonando": (TRABAJANDO, "deja el kit en la caja"),
+    "encajonando": (TRABAJANDO, "lleva el kit a la caja"),
+    "apoyando": (TRABAJANDO, "apoya las cajas en la caja de envío"),
     "volviendo": (TRABAJANDO, "vuelve a buscar otro kit"),
 }
 PASOS_FORMADORA = {

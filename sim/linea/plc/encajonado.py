@@ -5,9 +5,10 @@ un movimiento y el siguiente se consultan las señales. Los movimientos son de q
 (`Recorrido`), en coordenadas cilíndricas alrededor de la base de cada robot.
 
 - **SCARA:** espera un kit en la última bandeja de C2, baja con una ventosa por caja del kit,
-  lo sube entero, lo lleva y lo deja en la caja de envío. Los kits van de a dos por capa; las
-  capas impares van giradas 180°, así la caja más alta cae sobre la más baja y cada par de
-  capas queda parejo.
+  lo sube entero, lo lleva y lo deja en la caja de envío. Para dejarlo, cada ventosa baja con su
+  propio cilindro hasta que su caja apoya (las de abajo tienen alturas distintas) y recién con
+  todas apoyadas se corta el vacío. Los kits van de a dos por capa; las capas impares van
+  giradas 180°, así la caja más alta queda sobre la más baja y cada par de capas, parejo.
 - **C2** no indexa mientras haya un kit sin tomar en la última bandeja o el SCARA esté abajo.
 - **C3** indexa cuando la caja de envío está llena, la siguiente ya está armada, la cerradora
   terminó y el último puesto está libre.
@@ -24,19 +25,57 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..cinematica.brazos import LimitesBrazo, Recorrido
+from ..cinematica.brazos import LimitesBrazo, LimitesEjes, Recorrido
 from .abastecimiento import T_VACIO, Secuencia
 
 SUELTA_SOBRE = 0.001     # m entre la caja y donde apoya, al soltarla
 # (r, φ, z, giro): m/s y rad/s; m/s² y rad/s²
 LIMITES_SCARA = LimitesBrazo((1.5, 6.0, 0.8, 8.0), (12.0, 30.0, 10.0, 60.0))
+# articulaciones del SCARA: valores propios, por debajo de lo que publican los comerciales de unos 500 mm de
+# alcance (±132 a ±140° y 415 °/s en el hombro, ±150° en el codo, 1 m/s en altura, 2400 °/s en el giro)
+EJES_SCARA = LimitesEjes(v=(np.radians(400), np.radians(600), 1.0, np.radians(1000)), a=(25.0, 40.0, 10.0, 60.0),
+                         recorrido=(np.radians(270), np.radians(290), 0.20, np.radians(720)), centro=(None, 0.0, None, None))
+V_CILINDRO, A_CILINDRO = 0.14, 3.0       # m/s y m/s²: ninguna caja tiene que apoyar a más de 0,15 m/s
+CARRERA = 0.025                          # m, de cada cilindro
 LIMITES_PALETIZADOR = LimitesBrazo((1.2, 1.6, 0.8, 2.5), (3.0, 4.0, 4.0, 8.0))
 
 
+class Cilindro:
+    """Cilindro neumático de una ventosa: 0 adentro, `CARRERA` afuera. Arranca con rampa y se frena
+    en seco, al apoyar la caja o al llegar a la punta. `movimientos`: [t, desde, hasta]; con eso solo
+    se sabe la posición en cualquier instante (el reproductor hace la misma cuenta)."""
+
+    def __init__(self):
+        self.movimientos: list[list[float]] = []
+
+    def estado(self, t: float) -> tuple[float, float]:
+        """(posición, velocidad)."""
+        if not self.movimientos:
+            return 0.0, 0.0
+        t0, a, b = self.movimientos[-1]
+        tau, tr = max(t - t0, 0.0), V_CILINDRO / A_CILINDRO
+        s = A_CILINDRO * tau * tau / 2 if tau < tr else V_CILINDRO * (tau - tr / 2)
+        if s >= abs(b - a):
+            return b, 0.0
+        sentido = 1.0 if b > a else -1.0
+        return a + sentido * s, sentido * min(A_CILINDRO * tau, V_CILINDRO)
+
+    def quieto(self, t: float) -> bool:
+        return not self.movimientos or self.estado(t)[0] == self.movimientos[-1][2]
+
+    def ir(self, t: float, hasta: float) -> None:
+        if (desde := self.estado(t)[0]) != hasta:
+            self.movimientos.append([t, desde, hasta])
+
+    def frenar(self, t: float) -> None:
+        if not self.quieto(t):
+            self.movimientos[-1][2] = self.estado(t)[0]
+
+
 class _Robot(Secuencia):
-    def __init__(self, brazo, limites: LimitesBrazo, reposo):
+    def __init__(self, brazo, limites: LimitesBrazo, reposo, ejes: LimitesEjes | None = None):
         super().__init__()
-        self.rec = Recorrido(brazo, limites, reposo)
+        self.rec = Recorrido(brazo, limites, reposo, ejes)
         self.vacio = False
 
     def _mover(self, r=None, phi=None, z=None, giro=None):
@@ -60,20 +99,24 @@ class SenalesScara:
     kit: bool = False            # hay un kit en la última bandeja y C2 está quieta
     caja: bool = False           # hay una caja abierta en su puesto y C3 está quieta
     tomadas: int = 0             # ventosas con vacío
+    apoyadas: list[bool] = field(default_factory=list)      # por ventosa: su caja apoyó
 
 
 class Encajonador(_Robot):
     """`lugares`: dónde queda el TCP al soltar cada kit de una caja, en orden."""
 
     def __init__(self, brazo, toma: Lugar, lugares: list[Lugar], z_alto: float, ventosas: int):
-        super().__init__(brazo, LIMITES_SCARA, (toma.r, toma.phi, z_alto, toma.giro))
+        super().__init__(brazo, LIMITES_SCARA, (toma.r, toma.phi, z_alto, toma.giro), EJES_SCARA)
         self.toma, self.lugares, self.z_alto, self.ventosas = toma, lugares, z_alto, ventosas
-        self.e = SenalesScara()
+        self.e = SenalesScara(apoyadas=[False] * ventosas)
+        self.cilindros = [Cilindro() for _ in range(ventosas)]
+        self.bajar = False               # orden: cilindros afuera
         self.en_caja = 0                 # kits en la caja actual
         self.llena = False               # caja completa y el SCARA afuera: C3 puede indexar
         self.sobre_c2 = False
         self.kits = 0
         self.tomas_fallidas = 0
+        self.sin_apoyo = 0
         self.dejadas: list[tuple[float, int]] = []
 
     def ciclo(self):
@@ -99,8 +142,12 @@ class Encajonador(_Robot):
             p = self.lugares[self.en_caja]
             yield from self._mover(p.r, p.phi, None, p.giro)
             yield from self._mover(z=p.z)
+            yield from self._apoyar()
             self.vacio = False
             yield from self._esperar(T_VACIO)
+            self.bajar = False
+            for c in self.cilindros:                         # suben mientras el SCARA se va
+                c.ir(self.t, 0.0)
             yield from self._mover(z=self.z_alto)
             self.en_caja += 1
             self.kits += 1
@@ -109,6 +156,37 @@ class Encajonador(_Robot):
                 self.llena, self.en_caja = True, 0
             self._pasar("volviendo")
             yield from self._mover(self.toma.r, self.toma.phi, None, self.toma.giro)
+
+    def _apoyar(self):
+        """Los cilindros bajan y cada uno frena cuando su caja apoya. No sigue, y no suelta nada,
+        hasta que apoyaron todas. Si una llega a la punta sin apoyar, falla; al rearmarla, sube los
+        cilindros y prueba de nuevo."""
+        self._pasar("apoyando")
+        while True:
+            self.bajar = True
+            for c in self.cilindros:
+                c.ir(self.t, CARRERA)
+            faltan = set(range(self.ventosas))
+            while faltan:
+                yield
+                for k in sorted(faltan):
+                    if self.e.apoyadas[k]:
+                        self.cilindros[k].frenar(self.t)
+                        faltan.remove(k)
+                if faltan and all(self.cilindros[k].quieto(self.t) for k in faltan):
+                    break
+            if not faltan:
+                return
+            self.sin_apoyo += 1
+            yield from self._fallar("una ventosa llegó al final de su carrera sin apoyar la caja")
+            yield from self._subir_cilindros()
+
+    def _subir_cilindros(self):
+        self.bajar = False
+        for c in self.cilindros:
+            c.ir(self.t, 0.0)
+        while not all(c.quieto(self.t) for c in self.cilindros):
+            yield
 
     def c3_indexo(self) -> None:
         self.llena = False

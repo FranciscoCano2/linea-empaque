@@ -90,6 +90,10 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `scara_vacio` | DO | Vacío de las tres ventosas del SCARA |
 | `scara_tomada` | DI | Vacuostatos del SCARA: las tres ventosas tienen su caja |
 | `scara_sobre_c2` | M | El SCARA está abajo, sobre la última bandeja |
+| `scara_bajar` | DO | Cilindros de las ventosas afuera |
+| `scara_apoyo_1` | DI | La ventosa 1 dejó de bajar: su caja apoyó |
+| `scara_apoyo_2` | DI | La ventosa 2 dejó de bajar: su caja apoyó |
+| `scara_apoyo_3` | DI | La ventosa 3 dejó de bajar: su caja apoyó |
 
 ## Formadora
 

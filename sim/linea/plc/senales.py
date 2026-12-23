@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 ZONAS_C1 = 12
+VENTOSAS_SCARA = 3
 GRABADAS = ("DI", "DO", "M")
 
 
@@ -85,7 +86,9 @@ SENALES: tuple[Senal, ...] = tuple([
         ("kit_en_descarga", "M", "Hay un kit en la última bandeja y C2 está quieta"),
         ("scara_vacio", "DO", "Vacío de las tres ventosas del SCARA"),
         ("scara_tomada", "DI", "Vacuostatos del SCARA: las tres ventosas tienen su caja"),
-        ("scara_sobre_c2", "M", "El SCARA está abajo, sobre la última bandeja")),
+        ("scara_sobre_c2", "M", "El SCARA está abajo, sobre la última bandeja"),
+        ("scara_bajar", "DO", "Cilindros de las ventosas afuera"),
+        *((f"scara_apoyo_{k + 1}", "DI", f"La ventosa {k + 1} dejó de bajar: su caja apoyó") for k in range(VENTOSAS_SCARA))),
     *_s("formadora",
         ("plancha_vacio", "DO", "Vacío del carro de la formadora"),
         ("plancha_tomada", "DI", "Vacuostato del carro: tiene una plancha"),

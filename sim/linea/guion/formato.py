@@ -318,7 +318,9 @@ def armar_linea(r) -> Guion:
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
     - con el final de la línea, `robots` (SCARA y paletizador: medidas, piezas, estados y claves; las cajas que llevan
-      usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets);
+      usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets). El SCARA suma
+      `ventosas`: por cilindro, su pieza, dónde está adentro (en el marco de la herramienta) y sus
+      movimientos [t, desde, hasta] hacia abajo, en m;
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida;
     - `plc`: por estación, sus cambios de estado (t, estado, motivo); por señal de la tabla de
@@ -329,6 +331,7 @@ def armar_linea(r) -> Guion:
     """
     from ..escena.indexada import PerfilIndexado
     from ..escena.linea import ResultadoLinea
+    from ..plc.encajonado import A_CILINDRO, V_CILINDRO
 
     assert isinstance(r, ResultadoLinea)
     u, m = r.universo, r.modelo
@@ -523,6 +526,11 @@ def armar_linea(r) -> Guion:
                                 "color": _r(g["color"], 3)} for g in gs] for n, gs in rob.piezas.items()},
                 "estados": [[_r(t), e] for t, e in rob.estados],
             })
+            if rob.ventosas:
+                extra["robots"][-1]["ventosas"] = {
+                    "velocidad_m_s": V_CILINDRO, "aceleracion_m_s2": A_CILINDRO,
+                    "cilindros": [{"pieza": n, "pos": _r(pos), "movimientos": [[_r(x) for x in mv] for mv in movs]}
+                                  for n, pos, movs in rob.ventosas]}
         extra["final"] = {
             "kits_por_caja": u.encajonado.kits_por_caja,
             "encajonados_s": [_r(t) for t, _ in r.final.encajonados],
