@@ -7,6 +7,7 @@ import { contadores } from '../reproductor/movimientos';
 import { pasoEn } from '../reproductor/plc';
 import type { Reloj } from '../reproductor/reloj';
 import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproductor/resumen';
+import { Ayuda } from './ayuda';
 import { Pesos } from './pesos';
 import { Registrador } from './registrador';
 import { crear, escribir, minutos } from './util';
@@ -44,6 +45,7 @@ export class Mesa {
   private readonly tiempo: HTMLElement;
   private readonly aviso: HTMLElement;
   private readonly diagnostico: HTMLElement;
+  private readonly ayuda: Ayuda;
   private paso = 'marcha';
   private cuadros = 0;
   private desde = performance.now();
@@ -85,6 +87,8 @@ export class Mesa {
     this.armarMando();
     this.armarSolapas();
     this.armarDiagnostico();
+    this.ayuda = new Ayuda(app, (cual) => this.ver(cual));
+    this.$('.universo ul').before(this.ayuda.boton);
     this.armarUniversos().catch(() => undefined); // sin catálogo queda el nombre del guion
   }
 
@@ -145,18 +149,19 @@ export class Mesa {
     if (!paneles.length) return;
     paneles.push(['nada', 'Solo la línea']);
     const nav = this.$('.solapas');
-    const ver = (cual: string): void => {
-      this.app.dataset.ver = cual;
-      for (const b of nav.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.ver === cual));
-    };
     for (const [clave, texto] of paneles) {
       const b = crear('button', '', texto);
       b.type = 'button';
       b.dataset.ver = clave;
-      b.addEventListener('click', () => ver(clave));
+      b.addEventListener('click', () => this.ver(clave));
       nav.append(b);
     }
-    ver(paneles[0][0]);
+    this.ver(paneles[0][0]);
+  }
+
+  private ver(cual: string): void {
+    this.app.dataset.ver = cual;
+    for (const b of this.app.querySelectorAll<HTMLElement>('.solapas button')) b.setAttribute('aria-pressed', String(b.dataset.ver === cual));
   }
 
   private armarDiagnostico(): void {
@@ -216,6 +221,7 @@ export class Mesa {
     this.avisar(pasoEn(this.enc.plc, t));
     this.pesos?.actualizar(t);
     this.registrador?.actualizar(t);
+    this.ayuda.actualizar();
 
     this.cuadros++;
     if (ahora - this.desde >= 500) {

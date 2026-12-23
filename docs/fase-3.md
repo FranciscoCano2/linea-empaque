@@ -77,6 +77,7 @@ Criterio del anteproyecto: C2 indexa solo con el kit completo y la HMI refleja c
 - **Aviso de parada,** con el paso del reinicio en curso.
 - **Celular en vertical:** la línea entera entra en el encuadre inicial y los paneles se pueden plegar, para que no tapen la escena.
 - El contador de fps y el tamaño del guion pasan a un panel de diagnóstico, oculto por defecto.
+- **Ayuda guiada** (pedida por el autor antes del cierre): un recorrido que marca cada parte de la pantalla, dice para qué sirve y qué se puede cambiar desde ahí. La pantalla sigue funcionando mientras tanto.
 
 ### Fuera de alcance
 
@@ -103,6 +104,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Instalar la skill `frontend-design` (la instala el autor) y proponer el diseño de la HMI con una captura, antes de armarla entera. Aprobada por el autor; las capturas están en `docs/capturas-f3/`. La skill no llegó a cargarse en la sesión: se siguieron sus pautas desde el repositorio público
 - [x] HMI: selector, línea de tiempo, estaciones, contadores, histograma y aviso de parada (agente: sonnet)
 - [x] Versión para el celular en vertical (agente: sonnet). También acostado
+- [x] Ayuda guiada, con su prueba en `web/pruebas/ayuda.js`
 - [x] `docs/tabla-es.md` generada desde el código (agente: haiku)
 - [x] `scripts/criterio_f3.py` (agente: sonnet)
 
