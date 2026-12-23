@@ -142,6 +142,9 @@ class LimitesEjes:
     a: tuple[float, float, float, float]
     recorrido: tuple[float, float, float, float]
     centro: tuple[float | None, ...] = (None, None, None, None)
+    # s que tarda una parada de emergencia en frenar todo: con ella, la aceleración deja lugar para
+    # la del frenado, que se suma en el peor instante del movimiento
+    rampa: float = math.inf
 
     def fuera_de_recorrido(self, q: np.ndarray) -> str | None:
         """Qué eje se pasa de su recorrido en las poses `q` (n, 4), o None."""
@@ -182,14 +185,18 @@ class Recorrido:
 
     def _alargar(self, T: float) -> float:
         """Por cuánto hay que multiplicar la duración para que ninguna articulación pase sus
-        límites. Con la misma curva, la velocidad baja con T y la aceleración, con T²."""
+        límites, ni siquiera si la frenan a mitad de camino. Con la misma curva, si la duración
+        crece `s` veces la velocidad baja con s y la aceleración, con s²."""
         u = np.linspace(0.0, 1.0, MUESTRAS_EJES)
         puntos = np.array(self.a) + quintica(u)[:, None] * (np.array(self.b) - np.array(self.a))
         q = np.array([self.brazo.ik(*p) for p in puntos.tolist()])
         du = u[1]
-        v = np.abs(np.diff(q, axis=0)).max(axis=0) / (du * T)
-        a = np.abs(np.diff(q, 2, axis=0)).max(axis=0) / (du * T) ** 2
-        return max(1.0, float(np.max(v / self.ejes.v)), math.sqrt(float(np.max(a / self.ejes.a))))
+        v = np.abs(np.diff(q, axis=0)) / (du * T)
+        a = np.abs(np.diff(q, 2, axis=0)) / (du * T) ** 2
+        # en cada punto, a / s² + v / (rampa · s) <= límite: la mayor raíz en s
+        frena, tope = np.maximum(v[1:], v[:-1]) / self.ejes.rampa, np.array(self.ejes.a)
+        s = (frena + np.sqrt(frena ** 2 + 4 * a * tope)) / (2 * tope)
+        return max(1.0, float(np.max(v / self.ejes.v)), float(s.max()))
 
     def quieto(self, t: float) -> bool:
         return t >= self.t1

@@ -27,6 +27,7 @@ import numpy as np
 
 from ..cinematica.brazos import LimitesBrazo, LimitesEjes, Recorrido
 from .abastecimiento import T_VACIO, Secuencia
+from .emergencia import RAMPA
 
 SUELTA_SOBRE = 0.001     # m entre la caja y donde apoya, al soltarla
 # (r, φ, z, giro): m/s y rad/s; m/s² y rad/s²
@@ -34,9 +35,11 @@ LIMITES_SCARA = LimitesBrazo((1.5, 6.0, 0.8, 8.0), (12.0, 30.0, 10.0, 60.0))
 # articulaciones del SCARA: valores propios, por debajo de lo que publican los comerciales de unos 500 mm de
 # alcance (±132 a ±140° y 415 °/s en el hombro, ±150° en el codo, 1 m/s en altura, 2400 °/s en el giro)
 EJES_SCARA = LimitesEjes(v=(np.radians(400), np.radians(600), 1.0, np.radians(1000)), a=(25.0, 40.0, 10.0, 60.0),
-                         recorrido=(np.radians(270), np.radians(290), 0.20, np.radians(720)), centro=(None, 0.0, None, None))
+                         recorrido=(np.radians(270), np.radians(290), 0.20, np.radians(720)), centro=(None, 0.0, None, None),
+                         rampa=RAMPA)
 V_CILINDRO, A_CILINDRO = 0.14, 3.0       # m/s y m/s²: ninguna caja tiene que apoyar a más de 0,15 m/s
 CARRERA = 0.025                          # m, de cada cilindro
+T_APOYO = 0.05                           # s que se espera la señal de apoyo con el cilindro en la punta
 LIMITES_PALETIZADOR = LimitesBrazo((1.2, 1.6, 0.8, 2.5), (3.0, 4.0, 4.0, 8.0))
 
 
@@ -158,25 +161,26 @@ class Encajonador(_Robot):
             yield from self._mover(self.toma.r, self.toma.phi, None, self.toma.giro)
 
     def _apoyar(self):
-        """Los cilindros bajan y cada uno frena cuando su caja apoya. No sigue, y no suelta nada,
-        hasta que apoyaron todas. Si una llega a la punta sin apoyar, falla; al rearmarla, sube los
-        cilindros y prueba de nuevo."""
+        """Los cilindros bajan y cada uno frena cuando su caja apoya; si pierde el apoyo, sigue
+        bajando. No suelta nada hasta que las tres señales están juntas. Si una ventosa se queda en
+        la punta sin apoyar, falla; al rearmarla, sube los cilindros y prueba de nuevo."""
         self._pasar("apoyando")
         while True:
             self.bajar = True
-            for c in self.cilindros:
-                c.ir(self.t, CARRERA)
-            faltan = set(range(self.ventosas))
-            while faltan:
+            en_punta = None                                  # desde cuándo no queda ninguno por bajar
+            while en_punta is None or self.t - en_punta < T_APOYO:
+                for c, apoyo in zip(self.cilindros, self.e.apoyadas):
+                    if apoyo:
+                        c.frenar(self.t)
+                    elif c.quieto(self.t):
+                        c.ir(self.t, CARRERA)
                 yield
-                for k in sorted(faltan):
-                    if self.e.apoyadas[k]:
-                        self.cilindros[k].frenar(self.t)
-                        faltan.remove(k)
-                if faltan and all(self.cilindros[k].quieto(self.t) for k in faltan):
-                    break
-            if not faltan:
-                return
+                if all(self.e.apoyadas):
+                    for c in self.cilindros:
+                        c.frenar(self.t)
+                    return
+                bajando = any(not a and not c.quieto(self.t) for c, a in zip(self.cilindros, self.e.apoyadas))
+                en_punta = None if bajando else self.t if en_punta is None else en_punta
             self.sin_apoyo += 1
             yield from self._fallar("una ventosa llegó al final de su carrera sin apoyar la caja")
             yield from self._subir_cilindros()

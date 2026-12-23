@@ -54,6 +54,8 @@ class Secuencia:
         raise NotImplementedError
 
     def scan(self, t: float) -> None:
+        if self._ciclo is not None and t <= self.t:
+            return                                           # línea detenida: la secuencia tampoco avanza, ni corta un vacío
         self.t = t
         if self._ciclo is None:
             self._ciclo = self.ciclo()

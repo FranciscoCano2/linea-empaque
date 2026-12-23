@@ -27,7 +27,7 @@ from linea.escena.linea import _lugares_kit, armar_modelo, correr_linea
 from linea.escena.universo import RAIZ, cargar
 from linea.guion.formato import CLAVE, CLAVE_DELTA, RES_EJE, RES_POS, VERSION_LINEA, Guion, armar_linea
 from linea.plc import estaciones as est
-from linea.plc.emergencia import RAMPA, Parada
+from linea.plc.emergencia import RAMPA, Parada, TiempoMaquina
 from linea.plc.encajonado import (A_CILINDRO, CARRERA, EJES_SCARA, LIMITES_SCARA, V_CILINDRO, Cilindro, Encajonador,
                                   Lugar)
 from linea.plc.estaciones import FALLA, TRABAJANDO
@@ -191,10 +191,12 @@ def test_un_guion_de_f3_se_sigue_leyendo(disp, u):
 
 # --- límites por articulación ----------------------------------------------------------------------
 
-def _picos(rec: Recorrido) -> tuple[np.ndarray, np.ndarray]:
-    t = np.arange(rec.t0, rec.t1, 2e-4)
-    q = np.array([rec.brazo.ik(*rec.estado(x)[0]) for x in t])
-    return np.abs(np.diff(q, axis=0)).max(axis=0) / 2e-4, np.abs(np.diff(q, 2, axis=0)).max(axis=0) / 4e-8
+def _picos(rec: Recorrido, reloj=lambda t: t, hasta: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Velocidad y aceleración mayores de cada eje, y la aceleración sumando la de frenar en el peor momento."""
+    dt = 1e-3
+    q = np.array([rec.brazo.ik(*rec.estado(reloj(x))[0]) for x in np.arange(rec.t0, hasta or rec.t1, dt)])
+    v, a = np.abs(np.diff(q, axis=0)) / dt, np.abs(np.diff(q, 2, axis=0)) / dt ** 2
+    return v.max(axis=0), a.max(axis=0), (a + v[1:] / RAMPA).max(axis=0)
 
 
 def test_ningun_movimiento_pasa_los_limites_de_los_ejes(disp):
@@ -207,14 +209,30 @@ def test_ningun_movimiento_pasa_los_limites_de_los_ejes(disp):
                   float(rng.uniform(-math.pi, math.pi))) for _ in range(2))
         libre, rec = Recorrido(s, LIMITES_SCARA, a), Recorrido(s, LIMITES_SCARA, a, EJES_SCARA)
         T0, T = libre.ir(0, b), rec.ir(0, b)
-        v, ac = _picos(rec)
-        assert (v <= np.array(EJES_SCARA.v) * 1.002).all() and (ac <= np.array(EJES_SCARA.a) * 1.01).all()
+        v, ac, con_freno = _picos(rec)
+        assert (v <= np.array(EJES_SCARA.v) * 1.002).all() and (con_freno <= np.array(EJES_SCARA.a) * 1.01).all()
+        assert (ac <= con_freno).all()
         assert T >= T0 - 1e-12
         if T > T0 * 1.001:
             alargados += 1
-            v0, a0 = _picos(libre)                            # se alargó porque hacía falta
+            v0, _, a0 = _picos(libre)                         # se alargó porque hacía falta
             assert (v0 > np.array(EJES_SCARA.v) * 0.998).any() or (a0 > np.array(EJES_SCARA.a) * 0.99).any()
     assert 5 < alargados < 60
+
+
+def test_frenarlo_a_mitad_de_camino_tampoco_pasa_los_limites(disp):
+    """El traslado más exigente del ciclo, con la parada cayendo en cualquier momento."""
+    s = disp.scara
+    rec = Recorrido(s, LIMITES_SCARA, (0.31, -math.pi / 2, 1.03, math.pi), EJES_SCARA)
+    T = rec.ir(0, (0.4, -1.4 * math.pi, 1.03, 0.0))
+    peor = 0.0
+    for k in range(1, 20):
+        t0 = k * T / 20
+        reloj = TiempoMaquina((Parada(t0, t0 + 1, t0 + 1.5, t0 + 2),))
+        v, a, _ = _picos(rec, reloj.de, t0 + 2.6 + T)
+        assert (v <= np.array(EJES_SCARA.v) * 1.002).all() and (a <= np.array(EJES_SCARA.a) * 1.002).all()
+        peor = max(peor, float((a / EJES_SCARA.a).max()))
+    assert peor > 0.9                                        # el caso pide casi todo: si no, no prueba nada
 
 
 def test_recorrido_de_los_ejes():
@@ -305,6 +323,26 @@ def test_sin_apoyo_falla_no_suelta_y_reintenta():
     assert sc.kits == 1 and all(c.estado(8.0)[0] == 0 for c in sc.cilindros)
 
 
+def test_si_una_pierde_el_apoyo_sigue_bajando_y_no_suelta():
+    sc = _encajonador()
+    alturas = [0.001, 0.011, 0.021]
+    t = 0.0
+    while not (sc.estado == "apoyando" and sc.cilindros[0].quieto(t) and sc.cilindros[0].estado(t)[0] > 0.0005):
+        _girar(sc, t, t + DT, alturas)
+        t = round(t + DT, 6)
+    alturas[0] = 0.005                                       # lo que tenía abajo la primera cedió 4 mm
+    _girar(sc, t, t + 0.5, alturas)
+    x = sc.cilindros[0].movimientos
+    assert not sc.vacio and sc.sin_apoyo == 0
+    assert max(b for _, _, b in x) == pytest.approx(0.005, abs=5e-4)
+
+
+def test_apoyar_en_la_punta_misma_no_es_una_falla():
+    sc = _encajonador()
+    _girar(sc, 0, 4.0, (0.001, 0.011, CARRERA))
+    assert sc.sin_apoyo == 0 and sc.kits == 1
+
+
 def test_detenida_en_el_tiempo_los_cilindros_no_se_mueven():
     sc = _encajonador()
     alturas = (0.001, 0.011, 0.021)
@@ -312,7 +350,9 @@ def test_detenida_en_el_tiempo_los_cilindros_no_se_mueven():
     while not (sc.estado == "apoyando" and sc.cilindros[2].estado(t)[0] > 0.005):
         _girar(sc, t, t + DT, alturas)
         t += DT
+    sc.scan(t)
     antes = [c.estado(t) for c in sc.cilindros]
+    sc.e.apoyadas = [True] * 3                               # apoyan con la línea ya detenida
     for _ in range(3000):                                    # con la parada, el tiempo de máquina no avanza
         sc.scan(t)
     assert [c.estado(t) for c in sc.cilindros] == antes and sc.vacio and sc.estado == "apoyando"
@@ -343,7 +383,7 @@ def _correr(kits: int) -> dict:
     mira = _Parados(u)
     r = correr_linea(u, observador=mira)
     g = armar_linea(r)
-    return {"kits": kits, "u": u, "cajas": list(mira.cajas.values()), "choques": mira.choques, "luz": mira.luz, "cede": mira.cede,
+    return {"kits": kits, "u": u, "cajas": list(mira.cajas.values()), "choques": mira.choques, "luz": mira.luz, "cede": mira.cede, "mide": mira.mide,
             "carreras": mira.carreras, "contadores": r.contadores, "cierres": r.final.cierres, "eventos": r.final.robots[0].eventos,
             "ejes": ejes_medidos(r.final.robots[0], u.paso), "encabezado": g.encabezado, "flancos": r.senales.flancos,
             "fallas": [x for e in r.estaciones for x in e.cambios if x[1] == FALLA],
@@ -387,9 +427,10 @@ def test_ninguna_caja_cae(corrida):
 
 
 def test_el_scara_no_choca_y_respeta_sus_ejes(corrida):
-    assert corrida["choques"] == {} and LUZ_MIN <= corrida["luz"] < 0.5
+    assert corrida["choques"] == {} and all(n > 1000 for n in corrida["mide"].values())
+    assert all(LUZ_MIN <= x[0] < 0.5 for x in corrida["luz"].values())
     e = corrida["ejes"]
-    assert (e["v"] <= np.array(EJES_SCARA.v) * 1.001).all() and (e["a"] <= np.array(EJES_SCARA.a) * 1.01).all()
+    assert (e["v"] <= np.array(EJES_SCARA.v) * 1.001).all() and (e["a"] <= np.array(EJES_SCARA.a) * 1.001).all()
     assert corrida["fallas"] == [] and corrida["contadores"]["final_sin_apoyo"] == 0
 
 
