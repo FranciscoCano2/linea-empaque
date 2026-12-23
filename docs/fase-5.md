@@ -1,0 +1,77 @@
+# F5 · Paletizador, optimizador de acomodo y volteador
+
+> **Estado:** propuesta del 23/12/2026, sin confirmar por el autor. No se empezó nada.
+
+## Objetivo
+
+Que el paletizador tenga el mismo nivel que el SCARA, y que la línea decida sola cómo conviene poner las cajas: el optimizador elige la orientación y, si es de canto, un volteador las para antes del delta.
+
+Criterio del anteproyecto: completa un palet sin colisiones y lo cambia, con la unidad acostada y de canto.
+
+## Punto de partida
+
+- **El paletizado ya funciona** en versión simple (`docs/linea-completa.md`): columnas sin trabar, 18 cajas por palet y cambio de palet. En `linea-suelto` completa uno a los 482 s.
+- **El paletizador está como estaba el SCARA antes de F4:** límites sobre el punto de trabajo y eslabones solo dibujados. En 10 minutos, sus ejes llegan a 92, 76, 75 y 92 °/s y ninguno recorre más de 88°.
+- **No hay optimizador ni volteador.** `sim/linea/optimizador/` está vacío.
+
+### Lo que condiciona la fase
+
+Cuentas hechas con las medidas actuales, con las ventosas del SCARA cada 105 mm:
+
+- **De canto no entran en la caja de envío.** Tiene 76 mm útiles de alto y la F3 de canto mide 100. Hoy el optimizador elegiría siempre acostada y el volteador no se usaría nunca.
+- **Una caja más alta no alcanza para que gane el canto.** Con 106 mm útiles entran 6 kits acostados y 4 de canto. El grosor desparejo (20, 30 y 40 mm) lo perjudica.
+- **La F1 de canto no se puede tomar.** Apoya sobre 20 mm y la ventosa del delta tiene 40 de diámetro.
+- **De canto pueden volcar.** La F1 vuelca a 3,3 m/s² y la F3, a 3,9. C2 acelera a 2,0 y la cinta de vuelta, a 3,0. Además están los empujadores del retorno, que hoy les pegan acostadas.
+
+## Decisiones a confirmar
+
+1. **Un universo nuevo para el canto, `linea-canto`, con sus propios formatos y su caja de envío.** Los actuales no cambian y siguen siendo la prueba con la unidad acostada.
+   - Punto de partida: tres formatos de 32 mm de grosor y hasta 90 × 140 mm, y una caja con 93 mm útiles de alto. Por cuenta entran 6 kits de canto contra 4 acostados, con 3 mm entre cajas.
+   - Lleva una ventosa más chica en el delta y en el SCARA, de 30 mm.
+   - **La alternativa** es cambiar los formatos de toda la línea. Obliga a rehacer las referencias de F1 y F2 y los criterios ya cerrados.
+2. **El volteador va entre la salida de la balanza y la primera zona de C1.** Así cada caja pasa una sola vez: las que vuelven por el retorno entran más adelante, ya paradas.
+3. **El optimizador decide antes de simular.** Prueba las tres orientaciones con acomodo en grilla y elige la que mete más kits por caja de envío; si empatan, la más baja. El resultado queda en el guion y se ve en la HMI.
+4. **"Parada" (sobre el lado más chico) se calcula pero no se simula.** El volteador es de 90° y solo pone de canto. Si gana, el optimizador lo informa y usa la mejor de las otras dos.
+5. **El paletizador recibe el mismo trato que el SCARA:** límites por eje contrastados con hojas de datos, eslabones que chocan y distancia mínima a la estructura.
+
+## Fuera de alcance
+
+- Capas cruzadas, acomodos mixtos y estabilidad de capas: después de la v0.1.
+- Reponer planchas y palets, y retirar el palet lleno.
+- Modo pack (F6).
+
+## Tareas
+
+Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
+
+- [ ] Prueba corta: cajas de canto en C1, el retorno y C2, para ver si vuelcan. Si no aguantan, se revisa la decisión 1 antes de seguir (agente: opus)
+- [ ] Límites del paletizador contrastados con hojas de datos y aplicados por eje (agente: sonnet)
+- [ ] Eslabones del paletizador en la simulación y distancia mínima (agente: opus)
+- [ ] Optimizador de acomodo en grilla, con tests (agente: opus)
+- [ ] Volteador de 90°: escena, estación del PLC, señales y guion (agente: opus)
+- [ ] Universo `linea-canto`: formatos, caja de envío y acomodo de canto en el delta, el SCARA y el palet (agente: opus)
+- [ ] HMI: orientación elegida y estación del volteador (agente: sonnet)
+- [ ] `scripts/criterio_f5.py` (agente: sonnet)
+
+## Cierre de la fase (al final, todo junto)
+
+1. **Tests:** optimizador contra casos resueltos a mano; límites y choques del paletizador; volteador, con su falla; parada con una caja a medio voltear.
+2. **Auditoría** por un subagente que no escribió el código (opus).
+3. **Criterio de cierre**, sobre `linea-suelto` (acostada) y `linea-canto`, 10 minutos cada uno:
+   - Los dos completan un palet y lo cambian.
+   - El optimizador elige acostada en uno y de canto en el otro, y la línea lo respeta.
+   - 0 choques del paletizador, y 10 mm o más hasta la estructura y los otros robots.
+   - Ningún eje del paletizador pasa sus límites.
+   - Cada caja de envío queda a menos de 5 mm y 1° de su lugar en el palet.
+   - Ninguna caja vuelca, 0 perdidas, 0 tomas fallidas y ninguna falla.
+   - Se siguen cumpliendo los criterios de F3 y F4, y F1 y F2 salen idénticos a la referencia.
+   - El guion se repite byte a byte y pesa menos de 0,5 MB por minuto.
+   - El precálculo de `linea-corto` tarda como mucho 10 % más que hoy, medido con la PC libre.
+   - 60 fps en Chrome de escritorio y 30 o más en el celular del autor.
+4. **Informe:** `docs/informes/AAAA-MM-DD-rNN-fase-5-paletizador-acomodo.md`.
+
+## Riesgos
+
+- **Las cajas de canto son inestables.** Es el riesgo principal, y por eso la prueba corta va primero. Si vuelcan, se puede bajar la aceleración de las cintas o sumar guías.
+- **3 mm entre cajas de canto es poco:** el error medido al encajonar llega a 1,25 mm. Si se tocan, se afinan los formatos.
+- **La fase es grande.** El paletizador va antes que el volteador, así queda terminado aunque el canto se complique.
