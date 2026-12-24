@@ -1,4 +1,4 @@
-"""Tests de F6: entrada por lotes, agrupadora y túnel."""
+"""Tests de F6: entrada por lotes, agrupadora, túnel y revisión de packs."""
 
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ import pytest
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "sim"))
 
+from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
-from linea.escena.generador import Lotes  # noqa: E402
+from linea.escena.generador import Lotes, defectos_packs  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
 from linea.plc.agrupadora import Agrupadora, Camino, GeometriaGrupo, GeometriaTunel, SenalesAgrupadora, Tunel, ciclo_fila  # noqa: E402
+from linea.plc.revision import FILM_ROTO, INCOMPLETO, OTRO_FORMATO, GeometriaRevision, Revision, VistaPack  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -91,6 +93,35 @@ def test_lote_y_tanda_no_se_combinan():
         uni._cargar_linea(cfg)
 
 
+@pytest.mark.parametrize("demora", [0, 2])
+def test_un_pack_rechazado_se_repone_tres_lotes_despues(u, demora):
+    """`demora`: lotes que pasan hasta que la revisión decide. No cambia la secuencia."""
+    lotes, malos, t = Lotes(u.generador, u.formatos, 0.2, 9e9, revisa=3), {1, 2, 5}, 0.0
+    while lotes.lotes < 12:
+        c = lotes.proxima(t)
+        if c is None:
+            assert demora == 0 or len(lotes.packs) < lotes.lotes      # solo espera a la revisión
+            lotes.revisado(len(lotes.packs) not in malos)
+            continue
+        t = c.t
+        lotes.decidir(True)
+        if len(lotes.packs) < lotes.lotes - demora:
+            lotes.revisado(len(lotes.packs) not in malos)
+    # los lotes 4, 5 y 8 reponen a los rechazados 1, 2 y 5
+    assert lotes.formatos_lotes[:12] == ["F1", "F2", "F3", "F1", "F2", "F3", "F2", "F3", "F3", "F1", "F2", "F3"]
+
+
+def test_los_defectos_de_los_packs_salen_de_su_semilla():
+    def primeros(n, semilla=7, tasa=0.3):
+        it = defectos_packs(semilla, tasa, {"incompleto": 0.5, "film_roto": 0.5}, 6)
+        return [next(it) for _ in range(n)]
+    a = primeros(2000)
+    assert a[:50] == primeros(50) != primeros(50, semilla=8)
+    malos = [x for x in a if x.tipo]
+    assert 0.25 < len(malos) / len(a) < 0.35 and 0.4 < sum(x.tipo == "film_roto" for x in malos) / len(malos) < 0.6
+    assert {x.lugar for x in malos} == set(range(6)) and not any(x.tipo for x in primeros(50, tasa=0.0))
+
+
 # --- agrupadora y túnel: el PLC contra una planta de juguete, en una dimensión ------------------------------
 
 LARGO, TOPE, LLEGA, SALE = 0.05, 0.30, 0.168, 0.072       # m
@@ -102,7 +133,7 @@ class PlantaDeJuguete:
     def __init__(self, fila=2, filas=3, periodo=1.0, permiso=lambda t: True, formato=None, se_pierde=()):
         self.t, self.periodo, self.se_pierde = 0.0, periodo, se_pierde
         self.formato = formato or (lambda n: ("F1", "F2", "F3")[(n // (fila * filas)) % 3])
-        self.tunel = Tunel(GeometriaTunel(LLEGA, SALE), 0.25, 2.0, 3.0, lambda: permiso(self.t), lambda: None)
+        self.tunel = Tunel(GeometriaTunel(LLEGA, SALE), 0.25, 2.0, 3.0, lambda: permiso(self.t), lambda formato: None)
         self.g = GeometriaGrupo(fila, filas, LARGO, fila * LARGO + 0.03, 0.71, 0.15)
         self.plc = Agrupadora(self.g, 0.25, 2.0, 0.5, 4.0, self.tunel,
                               Camino(0.0, TOPE - fila * LARGO + 0.012 - LARGO / 2 + 0.2, 0.5))
@@ -187,13 +218,108 @@ def test_una_caja_de_mas_deja_la_agrupadora_en_falla():
     assert p.plc.motivo_falla == "llegó una caja que no se esperaba"
 
 
+# --- revisión de packs: el PLC contra un pack que avanza en una dimensión ----------------------------------------
+
+G_REV = GeometriaRevision(a_camara=0.14, a_haz=0.16, centrar=0.06, largo=0.10, t_empuje=0.5)
+
+
+def _revisar(vista, dur=6.0, llega=True, sale=True, formato="F1"):
+    """El túnel entrega un pack en t = 0 y la cámara informa `vista` cuando lo ve."""
+    avisos, dt = [], 0.001
+    r = Revision(G_REV, 0.25, 2.0, 6, lambda: avisos.append(r.t))
+    r.scan(0.0)
+    r.viene(formato)
+    x, en_cinta = 0.0, True                  # del frente, desde el haz del túnel
+    for k in range(1, int(dur / dt)):
+        antes, x = x, x + (r.avanzar(dt) * dt if llega else 0.0)
+        if antes < G_REV.a_camara <= x and r.mirando:
+            r.ver(vista)
+        if r.empujes and k * dt > r.empujes[0] + 0.25 and sale:
+            en_cinta = False
+        frente = x - G_REV.a_camara - G_REV.a_haz
+        r.haz = en_cinta and 0.0 <= frente < G_REV.largo
+        r.scan(k * dt)
+    return r, avisos, x
+
+
+def test_un_pack_bueno_pasa_sin_detenerse():
+    r, avisos, _ = _revisar(VistaPack("F1", 6, True))
+    assert [m for _, m in r.decisiones] == [""] and not r.empujes and not avisos and r.lista and not r.motor and r.fallas == 0
+
+
+@pytest.mark.parametrize("vista, motivo", [(VistaPack("F1", 5, True), INCOMPLETO), (VistaPack("F1", 6, False), FILM_ROTO),
+                                           (VistaPack("F2", 6, True), OTRO_FORMATO)])
+def test_un_pack_defectuoso_se_centra_y_se_empuja(vista, motivo):
+    r, avisos, _ = _revisar(vista)
+    assert [m for _, m in r.decisiones] == [motivo] and r.rechazados == len(r.empujes) == len(avisos) == 1
+    assert [anda for _, anda in r.motor] == [0, 1] and r.lista and r.fallas == 0
+
+
+def test_la_cinta_se_detiene_con_el_pack_frente_al_empujador():
+    r, _, x = _revisar(VistaPack("F1", 5, True), dur=2.2, sale=False)
+    assert r.empujes and x == pytest.approx(G_REV.a_camara + G_REV.a_haz + G_REV.centrar, abs=1e-3)
+
+
+def test_la_revision_falla_si_el_pack_no_llega_o_no_sale():
+    r, _, _ = _revisar(VistaPack("F1", 6, True), llega=False)
+    assert r.motivo_falla == "el pack no llegó a la cámara" and not r.marcha and not r.lista
+    r, avisos, _ = _revisar(VistaPack("F1", 5, True), sale=False)
+    assert r.motivo_falla == "el pack rechazado no salió de la cinta" and not avisos and not r.marcha
+    r.rearme, r.haz = True, False            # alguien lo sacó a mano
+    r.scan(6.1)
+    r.scan(6.2)
+    assert r.rechazados == len(avisos) == 1 and r.marcha and r.lista
+
+
 # --- la línea simulada en modo pack ----------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def pack():
     """24 s con una parada de emergencia en medio del último empuje del primer pack."""
     v = uni.cargar(RAIZ / "universos/linea-pack.json")
-    return correr_linea(dataclasses.replace(v, duracion=24.0, paradas=(Parada(9.05, 10.0, 10.5, 11.0),)))
+    return correr_linea(dataclasses.replace(v, duracion=19.0, paradas=(Parada(9.05, 10.0, 10.5, 11.0),)))
+
+
+@pytest.fixture(scope="module")
+def defectuosos():
+    """27 s en que todos los packs salen mal: primero uno incompleto y después uno con el film roto. Con una
+    parada de emergencia justo antes de que la cámara vea el primero."""
+    v = uni.cargar(RAIZ / "universos/linea-pack.json")
+    return correr_linea(dataclasses.replace(v, duracion=27.0, paradas=(Parada(14.1, 14.9, 15.1, 15.3),), pack=dataclasses.replace(v.pack, semilla_defectos=2, tasa_defectos=1.0)))
+
+
+def test_al_pack_incompleto_le_falta_una_caja_y_va_a_su_tolva(defectuosos):
+    r = defectuosos
+    p, por_id = r.packs[0], {x.caja.id: x for x in r.piezas}
+    assert p["defecto"] == "incompleto" and p["motivo"] == INCOMPLETO and len(p["cajas"]) == 5
+    sacada = [x for x in r.piezas if x.destino == "sacada" and x.desaparece < p["t"]]
+    assert len(sacada) == 1 and sacada[0].caja.id not in {c["id"] for c in p["cajas"]}
+    pack = por_id[p["id"]]
+    assert pack.caja.peso == pytest.approx(sum(por_id[c["id"]].caja.peso for c in p["cajas"]))
+    assert pack.destino == "rechazo_pack" and _en_su_tolva(r, pack)
+
+
+def test_las_cajas_del_film_roto_siguen_sueltas_y_van_todas_a_la_tolva(defectuosos):
+    r = defectuosos
+    p, por_id = r.packs[1], {x.caja.id: x for x in r.piezas}
+    assert p["defecto"] == "film_roto" and p["motivo"] == FILM_ROTO and p["id"] not in por_id
+    cajas = [por_id[c["id"]] for c in p["cajas"]]
+    assert len(cajas) == 6 and all(c.destino == "rechazo_pack" and _en_su_tolva(r, c) for c in cajas)
+    # se desparraman: cada una cayó por su lado
+    assert np.ptp([c.pos[-1] for c in cajas], axis=0).max() > 0.05
+
+
+def _en_su_tolva(r, pieza) -> bool:
+    x0, x1, y0, y1, z, _ = disp_mod.cargar(r.universo.disposicion).tolva_packs
+    x, y, h = pieza.pos[-1]
+    return x0 < x < x1 and y0 < y < y1 and z < h < z + 0.2
+
+
+def test_ningun_pack_malo_llega_a_c1(defectuosos):
+    c = defectuosos.contadores
+    assert c["packs_rechazados"] == c["packs_en_tolva"] == 2 and c["perdidas"] == c["zonas_entradas"] == 0
+    assert c["packs_malos_aceptados"] == c["packs_buenos_rechazados"] == c["revision_fallas"] == c["zonas_en_camino_corregido"] == 0
+    assert not defectuosos.rastreo.todas and defectuosos.revision.lista
 
 
 def test_el_pack_tiene_seis_cajas_del_mismo_formato_en_su_lugar(pack):
@@ -216,5 +342,5 @@ def test_el_pack_reemplaza_a_sus_cajas(pack):
 def test_la_planta_tiene_que_corresponder_al_pack():
     v = uni.cargar(RAIZ / "universos/linea-pack.json")
     otro = dataclasses.replace(v, duracion=0.1, pack=dataclasses.replace(v.pack, fila=3, filas=2))
-    with pytest.raises(ValueError, match="empujador de la agrupadora"):
+    with pytest.raises(ValueError, match="empujador"):
         correr_linea(otro)

@@ -238,9 +238,22 @@ PASOS_TUNEL = {
     "espera": (ESPERA, "falta un grupo"),
     "recibiendo": (TRABAJANDO, "entra un grupo"),
     "sellando": (TRABAJANDO, "envuelve el pack"),
-    "espera_c1": (BLOQUEADA, "C1 no tiene lugar"),
+    "espera_c1": (BLOQUEADA, "adelante no hay lugar"),
     "entregando": (TRABAJANDO, "sale el pack"),
 }
+PASOS_REVISION = {
+    "espera": (ESPERA, "falta un pack"),
+    "revisando": (TRABAJANDO, "la cámara mira un pack"),
+    "pasando": (TRABAJANDO, "el pack está bien y sigue"),
+}
+
+
+def revision(rev):
+    """Como `secuencia`, pero al rechazar dice qué tenía el pack."""
+    mirar = secuencia(rev, PASOS_REVISION)
+    return lambda t: (TRABAJANDO, f"saca un pack {rev.decisiones[-1][1]}") if rev.estado == "rechazando" else mirar(t)
+
+
 PASOS_SCARA = {
     "espera": (ESPERA, "falta un kit"),
     "tomando": (TRABAJANDO, "toma el kit"),

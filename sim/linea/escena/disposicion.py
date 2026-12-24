@@ -131,14 +131,15 @@ class VolteadorD:
 @dataclass(frozen=True)
 class AgrupadoraD:
     """Modo pack: el carril donde se junta cada fila, la cinta donde se arma el grupo, el túnel y la cinta de
-    revisión, que termina en C1 (`plc/agrupadora.py`). El empujador es `empujadores["agrupador"]`."""
+    revisión, que termina en C1 (`plc/agrupadora.py` y `plc/revision.py`). El empujador que junta es
+    `empujadores["agrupador"]` y el que rechaza packs, `empujadores["pack"]`."""
 
     carril: str
     grupo: str
     tunel: str
     revision: str
     rampa_carril: float      # m/s²
-    rampa: float             # m/s², de la cinta del grupo y la del túnel
+    rampa: float             # m/s², de la cinta del grupo, la del túnel y la de revisión
     tope: Compuerta          # retiene el grupo; sube para entregarlo
     camara: np.ndarray       # m, (x, y): dónde ve el pack la cámara de la revisión
     alto_tunel: float        # m sobre la cinta
@@ -279,6 +280,7 @@ class Disposicion:
     transportador: TransportadorPalets | None = None
     volteador: VolteadorD | None = None
     agrupadora: AgrupadoraD | None = None
+    tolva_packs: tuple[float, float, float, float, float, float] | None = None      # como `tolva`: los packs rechazados
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -355,7 +357,6 @@ def cargar(ruta: str | Path) -> Disposicion:
             pos.append(s_k)
         acumuladoras[n] = Acumuladora(recta, tuple(nombres), tuple(ns), tuple(pos), float(z["rampa_m_s2"]))
     e = cfg["empujador"]
-    t = cfg["tolva_rechazo"]
     p = cfg["palet_mm"]
     disp = Disposicion(
         nombre=cfg["nombre"],
@@ -376,8 +377,8 @@ def cargar(ruta: str | Path) -> Disposicion:
         sensores=sensores,
         acumuladoras=acumuladoras,
         empujador=_cargar_empujador(e),
-        tolva=(t["x_mm"][0] / 1000, t["x_mm"][1] / 1000, t["y_mm"][0] / 1000, t["y_mm"][1] / 1000,
-               t["piso_mm"] / 1000, t["alto_pared_mm"] / 1000),
+        tolva=_cargar_tolva(cfg["tolva_rechazo"]),
+        tolva_packs=_cargar_tolva(cfg["tolva_packs"]) if "tolva_packs" in cfg else None,
         topes={n: v["alto_mm"] / 1000 for n, v in cfg["topes"].items()},
         guias={n: Guia(v["separacion_mm"] / 1000, v["alto_mm"] / 1000, tuple(v.get("lados", (1, -1))),
                        tuple((int(a["lado"]), a["avance_mm"][0] / 1000, a["avance_mm"][1] / 1000)
@@ -444,6 +445,10 @@ def _cargar_compuerta(c: dict, cinta: str) -> Compuerta:
                      c["carrera_mm"] / 1000, c["t_mov_ms"] / 1000)
 
 
+def _cargar_tolva(t: dict) -> tuple[float, float, float, float, float, float]:
+    return tuple(v / 1000 for v in (*t["x_mm"], *t["y_mm"], t["piso_mm"], t["alto_pared_mm"]))
+
+
 def _cargar_empujador(e: dict) -> Empujador:
     hacia = np.asarray(e["empuja_hacia"], dtype=float)
     return Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
@@ -489,10 +494,10 @@ def verificar(disp: Disposicion) -> None:
             raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
     if disp.agrupadora is not None:
         a = disp.agrupadora
-        if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "s3"} <= set(disp.sensores) \
-                or "agrupador" not in disp.empujadores or a.carril not in disp.topes:
-            raise ValueError(f"disposición {disp.nombre}: la agrupadora necesita sus cuatro cintas, el tope del carril, el empujador "
-                             f"agrupador y los sensores g_fila, g_tope, t_llega y s3")
+        if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "r_pack", "s3"} <= set(disp.sensores) \
+                or not {"agrupador", "pack"} <= set(disp.empujadores) or a.carril not in disp.topes or disp.tolva_packs is None:
+            raise ValueError(f"disposición {disp.nombre}: la agrupadora necesita sus cuatro cintas, el tope del carril, los empujadores "
+                             f"agrupador y pack, la tolva de packs y los sensores g_fila, g_tope, t_llega, r_pack y s3")
         g, t, r = (disp.cintas[n] for n in (a.grupo, a.tunel, a.revision))
         if not (np.allclose(g.hasta, t.desde) and np.allclose(t.hasta, r.desde) and np.allclose(r.hasta, disp.recta("c1").desde)):
             raise ValueError(f"disposición {disp.nombre}: la cinta del grupo, el túnel, la revisión y C1 van una detrás de otra")
@@ -656,16 +661,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         caja_fija(f"puente_{k}", [(px0 + px1) / 2, (py0 + py1) / 2, zc - 0.005], [(px1 - px0) / 2, (py1 - py0) / 2, 0.005],
                   rgba=ACERO, **(_deslizante(disp, f"puente_{k}") or {"friction": [0.3, 0.005, 0.0001]}))
 
-    x0, x1, y0, y1, zp, alto = disp.tolva
-    cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-    caja_fija("tolva_piso", [cx, cy, zp - 0.01], [mx, my, 0.01])
-    for k, (px, py) in enumerate(((x0 + 0.02, y0 + 0.02), (x1 - 0.02, y0 + 0.02), (x0 + 0.02, y1 - 0.02), (x1 - 0.02, y1 - 0.02))):
-        caja_fija(f"tolva_pata_{k}", [px, py, (zp - 0.02) / 2], [0.015, 0.015, (zp - 0.02) / 2], choca=False)
-    caja_fija("tolva_pared_x0", [x0 - 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
-    caja_fija("tolva_pared_x1", [x1 + 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
-    caja_fija("tolva_pared_y0", [cx, y0 - 0.01, zp + alto / 2], [mx, 0.01, alto / 2], rgba=GUARDA)
-    # la pared del lado de la cinta llega hasta debajo de ella, para que la caja empujada caiga adentro
-    caja_fija("tolva_pared_y1", [cx, y1 + 0.01, zp + (zc - esp - 0.05 - zp) / 2], [mx, 0.01, (zc - esp - 0.05 - zp) / 2])
+    _armar_tolva("tolva", disp.tolva, zc, esp, caja_fija)
+    if disp.tolva_packs is not None:
+        _armar_tolva("tolva_packs", disp.tolva_packs, zc, esp, caja_fija)
 
     # sensores de haz: emisor y receptor a los costados de la cinta, solo visuales. Donde la guía
     # tiene una abertura (ahí cruzan las cajas que empuja el retorno), el sensor es réflex y va
@@ -745,6 +743,19 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                       rgba=GRIS_ESTRUCTURA, choca=False)
 
     return {"empujador": "empujador", "balanza": disp.balanza}
+
+
+def _armar_tolva(n: str, tolva: tuple, zc: float, esp: float, caja_fija) -> None:
+    x0, x1, y0, y1, zp, alto = tolva
+    cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    caja_fija(f"{n}_piso", [cx, cy, zp - 0.01], [mx, my, 0.01])
+    for k, (px, py) in enumerate(((x0 + 0.02, y0 + 0.02), (x1 - 0.02, y0 + 0.02), (x0 + 0.02, y1 - 0.02), (x1 - 0.02, y1 - 0.02))):
+        caja_fija(f"{n}_pata_{k}", [px, py, (zp - 0.02) / 2], [0.015, 0.015, (zp - 0.02) / 2], choca=False)
+    caja_fija(f"{n}_pared_x0", [x0 - 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
+    caja_fija(f"{n}_pared_x1", [x1 + 0.01, cy, zp + alto / 2], [0.01, my + 0.02, alto / 2], rgba=GUARDA)
+    caja_fija(f"{n}_pared_y0", [cx, y0 - 0.01, zp + alto / 2], [mx, 0.01, alto / 2], rgba=GUARDA)
+    # la pared del lado de la cinta llega hasta debajo de ella, para que la caja empujada caiga adentro
+    caja_fija(f"{n}_pared_y1", [cx, y1 + 0.01, zp + (zc - esp - 0.05 - zp) / 2], [mx, 0.01, (zc - esp - 0.05 - zp) / 2])
 
 
 def _deslizante(disp: Disposicion, nombre: str) -> dict:

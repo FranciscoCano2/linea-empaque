@@ -57,6 +57,16 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `tunel_calor` | DO | Sellado en curso |
 | `tunel_listo` | M | El túnel está vacío: la agrupadora puede entregar |
 
+## Revisión
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `camara_packs` | DI | Haz de la cámara de packs: en el flanco informa formato, cajas, film y pose |
+| `pack_en_empujador` | DI | Haz frente al empujador de packs: confirma que llegó el pack y que la cinta quedó libre |
+| `revision_cinta` | DO | Motor de la cinta de revisión |
+| `pack_empujar` | DO | Empujador que saca un pack defectuoso |
+| `revision_lista` | M | La revisión está libre: el túnel puede entregar |
+
 ## C1 y retorno
 
 | Señal | Clase | Descripción |

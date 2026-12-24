@@ -48,7 +48,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Generador por lotes, con reposición de rechazos (`Lotes`, en `sim/linea/escena/generador.py`) (agente: sonnet)
 - [x] Agrupadora: escena, estación del PLC y señales (`sim/linea/plc/agrupadora.py`, ver abajo) (agente: opus)
 - [x] Túnel: el grupo pasa a ser un cuerpo rígido. Falta dibujar el film, que va con el reproductor (agente: sonnet)
-- [ ] Cámara 2 simulada, con packs defectuosos y su rechazo (agente: sonnet)
+- [x] Cámara 2 simulada, con packs defectuosos y su rechazo (`sim/linea/plc/revision.py`, ver abajo) (agente: sonnet)
 - [ ] Universo `linea-pack`, con su disposición. Hechos los dos; falta la tolva de packs y la corrida de 10 minutos (agente: opus)
 - [ ] Reproductor y HMI: packs, estaciones nuevas y contador de packs (agente: sonnet)
 - [ ] `scripts/criterio_f6.py` (agente: sonnet)
@@ -107,6 +107,26 @@ Al sellar, las 6 cajas desaparecen y aparece un pack en el mismo lugar, con la s
 | Error de lugar de cada caja en su pack | 0,13 mm como máximo (límite, 2) |
 | Con una parada de emergencia en medio de un empuje | 0,07 mm |
 | Entre donde el encoder espera cada caja y donde llega | 34 mm como máximo (tolerancia, 100) |
+
+## La revisión de packs (24/12/2026)
+
+En el código es la **cámara de packs**: `camara2` ya es la que mide la pose sobre C1.
+
+**Los defectos son físicos**, no una marca:
+
+- **Incompleto:** alguien saca una caja del grupo ya juntado y no la repone. La agrupadora no se entera. El pack sale con 5 cajas, su peso y el centro de masa corrido.
+- **Film roto:** el film no sujeta nada. Las 6 cajas siguen sueltas y así llegan a la revisión.
+
+**Cómo los rechaza:**
+
+1. La cámara informa el formato, cuántas cajas ve y si el film está entero.
+2. Si algo no coincide con lo que mandó el túnel, la cinta se detiene con el pack centrado frente al empujador. Con la cinta en marcha, las cajas sueltas se desarmarían contra la paleta.
+3. El empujador lo saca a la tolva de packs. El mismo haz que confirmó que llegó tiene que quedar libre; si no, la estación queda en falla.
+4. El túnel no entrega otro pack hasta que la revisión está libre.
+
+**La reposición:** un pack rechazado se repone con un lote entero, siempre el tercero después de él. Ese lote no empieza hasta que la revisión decidió. Así, la secuencia de cajas tampoco depende acá de cuándo se decide cada rechazo.
+
+Los defectos salen de una semilla propia (`pack.defectos` del universo): cambiarlos no cambia los pesos de las cajas.
 
 ## Cierre de la fase (al final, todo junto)
 

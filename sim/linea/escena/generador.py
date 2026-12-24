@@ -76,11 +76,19 @@ class Lotes:
     para el lote y no empieza el que sigue hasta que están todas aceptadas: una caja repuesta nunca
     llega detrás de otro formato. Por eso la secuencia depende solo de los pesos, no de cuándo se
     decide cada rechazo.
+
+    Un pack rechazado se repone igual, con un lote entero. Para que tampoco dependa de cuándo se decide,
+    el que lo repone es siempre el que viene `revisa` lotes después, y no empieza hasta que ese pack pasó
+    por la revisión (`revisado`). Con 0, nadie revisa los packs.
     """
 
-    def __init__(self, gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float):
+    def __init__(self, gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float, revisa: int = 0):
         if velocidad <= 0:
             raise ValueError("la cinta de entrada tiene que avanzar")
+        self.revisa = revisa
+        self.packs: list[bool] = []      # lo que decidió la revisión de cada pack: un lote es un pack
+        self.formatos_lotes: list[str] = []      # de los lotes que ya empezaron
+        self._de_la_rueda = 0            # lotes que no reponen a otro
         self.gen, self.formatos, self.velocidad, self.duracion = gen, formatos, velocidad, duracion
         self.nombres = list(gen.mezcla)
         self._defectos = np.cumsum([d.proporcion for d in gen.defectos])
@@ -91,10 +99,24 @@ class Lotes:
         self.sin_decidir = 0             # entraron y la balanza todavía no las pesó
         self._t = 0.0                    # s, cuándo entró la última
 
-    @property
-    def formato(self) -> str:
-        """El del lote en curso."""
-        return self.nombres[self.lotes % len(self.nombres)]
+    def _empezar(self) -> bool:
+        """Le pone formato al lote en curso; False si todavía hay que esperar a la revisión."""
+        if len(self.formatos_lotes) > self.lotes:
+            return True
+        n = self.lotes - self.revisa
+        if self.revisa and n >= 0:
+            if len(self.packs) <= n:
+                return False
+            if not self.packs[n]:
+                self.formatos_lotes.append(self.formatos_lotes[n])
+                return True
+        self.formatos_lotes.append(self.nombres[self._de_la_rueda % len(self.nombres)])
+        self._de_la_rueda += 1
+        return True
+
+    def revisado(self, bien: bool) -> None:
+        """La revisión decidió el pack más viejo de los que faltaban."""
+        self.packs.append(bien)
 
     def decidir(self, aceptada: bool) -> None:
         """La balanza decidió la caja más vieja de las que faltaban."""
@@ -105,10 +127,10 @@ class Lotes:
 
     def proxima(self, t: float) -> Caja | None:
         """La caja que sigue, con la hora en que entra (t o después); None si hay que esperar a la balanza."""
-        if self.aceptadas + self.sin_decidir >= self.gen.lote:
+        if self.aceptadas + self.sin_decidir >= self.gen.lote or not self._empezar():
             return None
         _, hueco, y, giro, u_defecto, u_tipo, z = _sortear(self._rng, self.gen)
-        f = self.formatos[self.formato]
+        f = self.formatos[self.formatos_lotes[self.lotes]]
         if self.n:
             t = max(t, self._t + (2 * f.medias[0] + float(hueco)) / self.velocidad)
         if t >= self.duracion:
@@ -117,6 +139,23 @@ class Lotes:
         caja = Caja(self.n, t, float(y), float(giro), float(peso), f.nombre, defecto)
         self.n, self._t, self.sin_decidir = self.n + 1, t, self.sin_decidir + 1
         return caja
+
+
+@dataclass(frozen=True)
+class DefectoPack:
+    """Lo que le pasa a un pack que sale mal: `tipo` vacío si está bien."""
+    tipo: str = ""               # "incompleto": falta la caja de `lugar`; "film_roto": el film no sujeta las cajas
+    lugar: int = 0
+
+
+def defectos_packs(semilla: int, tasa: float, proporciones: dict[str, float], cajas: int) -> Iterator[DefectoPack]:
+    """El defecto de cada pack, en orden. Tres números por pack: lo que le toca a uno no depende de los demás."""
+    rng = np.random.Generator(np.random.PCG64(semilla))
+    tipos, acum = list(proporciones), np.cumsum(list(proporciones.values()))
+    while True:
+        u_defecto, u_tipo, u_lugar = rng.random(3)
+        k = min(int(np.searchsorted(acum, u_tipo, side="right")), len(tipos) - 1)
+        yield DefectoPack(tipos[k], int(u_lugar * cajas)) if u_defecto < tasa else DefectoPack()
 
 
 def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float,

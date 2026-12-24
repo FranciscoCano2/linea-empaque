@@ -319,8 +319,10 @@ def armar_linea(r) -> Guion:
     - con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
-    - en modo pack, `packs`: t en que se selló, id del pack y de sus cajas, que desaparecen en ese momento
-      con destino "pack". Las formas "pack" llevan cuántas cajas tienen a lo largo y a lo ancho;
+    - en modo pack, `packs`: t en que se selló, id, formato, [id, lugar] de sus cajas, si el film está entero
+      y, si pasó por la revisión, [t, motivo del rechazo ("" si está bien)]. Las cajas desaparecen en ese momento
+      con destino "pack", salvo con el film roto: siguen sueltas y ninguna pieza lleva el id del pack. Las
+      formas "pack" llevan cuántas cajas tienen a lo largo y a lo ancho;
     - con el final de la línea, `robots` (SCARA y paletizador: medidas, piezas, estados y claves; las cajas que llevan
       usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets). El SCARA suma
       `ventosas`: por cilindro, su pieza, dónde está adentro (en el marco de la herramienta) y sus
@@ -424,7 +426,7 @@ def armar_linea(r) -> Guion:
                                          "movimientos": [[_r(t), anda] for t, anda in r.volteador.motor]}
     if r.agrupadora is not None:
         a = disp.agrupadora
-        for n, sec, inicial in ((a.carril, r.agrupadora.carril, 1), (a.grupo, r.agrupadora, 0), (a.tunel, r.tunel, 1)):
+        for n, sec, inicial in ((a.carril, r.agrupadora.carril, 1), (a.grupo, r.agrupadora, 0), (a.tunel, r.tunel, 1), (a.revision, r.revision, 1)):
             motores[n] = {"rampa_m_s2": sec.rampa, "inicial": inicial, "movimientos": [[_r(t), anda] for t, anda in sec.motor]}
     cintas = []
     for c in Cintas(m, u.config_cintas()).cintas:
@@ -453,8 +455,9 @@ def armar_linea(r) -> Guion:
     mujoco.mj_kinematics(m, d)
     quat = np.empty(4)
     empujadores = {"empujador": (disp.empujador, r.disparos)}
+    de_pack = {"agrupador": r.agrupadora.empujes, "pack": r.revision.empujes} if r.agrupadora is not None else {}
     for n, e in disp.empujadores.items():
-        empujadores[f"empujador_{n}"] = (e, r.agrupadora.empujes if n == "agrupador" else
+        empujadores[f"empujador_{n}"] = (e, de_pack[n] if n in de_pack else
                                          [t for t, k in r.retorno.disparos if k == n] if r.retorno else [])
     mecanismos = []
     for n, (de, disparos) in empujadores.items():
@@ -543,7 +546,9 @@ def armar_linea(r) -> Guion:
         claves_delta["paso"], claves_delta["q"] = r.delta_pasos[idx], r.delta_q[idx]
         extra["delta"] = _delta_js(r, disp, len(idx))
         if u.pack is not None:
-            extra["packs"] = [[_r(p["t"]), p["id"], [c["id"] for c in p["cajas"]]] for p in r.packs]
+            extra["packs"] = [{"t": _r(p["t"]), "id": p["id"], "formato": p["formato"], "cajas": [[c["id"], c["lugar"]] for c in p["cajas"]],
+                               "film": p["film"]} | ({"revision": [_r(p["t_revision"]), p["motivo"]]} if p["motivo"] is not None else {})
+                              for p in r.packs]
         extra["kits"] = [[_r(k["t"]), ID_SOPORTES + k["bandeja"], [c["id"] for c in k["cajas"]]] for k in r.kits]
         en_kit = [c for k in r.kits for c in k["cajas"]]
         metricas["error_kit_max_mm"] = _r(max((float(np.hypot(*c["error"])) for c in en_kit), default=0.0) * 1000, 4)

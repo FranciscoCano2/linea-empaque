@@ -34,13 +34,14 @@ from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from ..plc.planificador import Celda, Planificador
 from ..plc.rastreo import Rastreo
 from ..plc.retorno import Retorno
+from ..plc.revision import GeometriaRevision, Revision, VistaPack
 from ..plc.volteador import SenalesVolteador, Volteador, ciclo_minimo
 from ..plc import estaciones as est
 from ..plc.senales import Registro
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
-from .generador import Caja, Lotes, flujo_linea
+from .generador import Caja, DefectoPack, Lotes, defectos_packs, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
 from .simulacion import CAIDA, V_MAX, Pieza
@@ -56,6 +57,7 @@ COLOR_FORMATO = {
 BANDEJA = [0.30, 0.34, 0.40, 1.0]
 CARTON = final_mod.CARTON
 ID_INICIALES = 900_000    # ids de las cajas que ya están sobre C2 al arrancar
+REVISA_ATRAS = 3          # lotes: el que repone un pack rechazado es el tercero después de él (ver `Lotes`)
 ID_PACKS = 500_000        # los packs numeran aparte de las cajas que llevan
 MU_CAJA = 0.6
 ALZADA = 0.12            # m que sube la caja en el retiro desde arriba
@@ -132,6 +134,7 @@ class ResultadoLinea:
     # id, error respecto de su lugar (m) y giro (rad)
     agrupadora: Agrupadora | None = None
     tunel: Tunel | None = None
+    revision: Revision | None = None
     packs: list[dict] = field(default_factory=list)
     # delta: (n,) pasos de simulación en que cambió la pose y (n, 4) ángulos de los tres brazos y
     # giro. Entre dos pasos que no son seguidos estuvo quieto
@@ -223,9 +226,10 @@ class Grupo:
         self.inercia0 = {f: m.body_inertia[cs[0].body].copy() for f, cs in mod.cuerpos.items()}
 
     def alta(self, d: mujoco.MjData, caja: Caja, pos: np.ndarray, giro: float, vel: np.ndarray, volcada: bool = False,
-             grupo: str | None = None) -> Cuerpo:
+             grupo: str | None = None, centro_masa=(0.0, 0.0)) -> Cuerpo:
         """`volcada`: caída hacia atrás 90°, como llega al volteador una caja que después va de canto.
-        `grupo`: de dónde sale el cuerpo, si no es el del formato."""
+        `grupo`: de dónde sale el cuerpo, si no es el del formato. `centro_masa`: m, corrido en el plano de la
+        caja respecto de su centro."""
         m, g = self.mod.m, grupo or caja.formato
         if not self.libres[g]:
             raise RuntimeError(f"se acabó el grupo de cajas {g}: subir 'grupo'")
@@ -233,6 +237,9 @@ class Grupo:
         m.body_mass[c.body] = caja.peso
         m.body_inertia[c.body] = self.inercia0[g] * (caja.peso / self.masa0[g])
         m.body_gravcomp[c.body] = 0.0
+        if any(centro_masa) or m.body_ipos[c.body].any():
+            m.body_ipos[c.body][:2] = centro_masa
+            m.body_sameframe[c.body] = 0             # si no, MuJoCo da por hecho que coincide con el centro
         _colisiona(m, c, disp_mod.PIEZA)
         d.qpos[c.qpos:c.qpos + 3] = pos
         cg, sg = math.cos(giro / 2), math.sin(giro / 2)
@@ -292,7 +299,8 @@ class Activa:
     estado: str = "linea"       # linea · alzada · caida · pegada (a la ventosa) · suelta (fuera de la línea)
     desde: float = 0.0          # cuándo empezó el estado
     origen: np.ndarray | None = None
-    destino: str = ""           # cómo terminó: retirada · rechazo · perdida
+    destino: str = ""           # cómo terminó: retirada · rechazo · rechazo_pack · sacada · perdida
+    pack: int = -1              # en modo pack, su número desde que pasó por el túnel
 
 
 def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> ResultadoLinea:
@@ -318,7 +326,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     v_entrada = u.cintas[u.generador.cinta].velocidad
     # la secuencia sale de a una caja: el formato puede depender de lo que rechazó la balanza
     reponer: dict[str, int] | None = {} if u.generador.repone else None
-    lotes = Lotes(u.generador, u.formatos_entrada, v_entrada, u.duracion) if u.generador.lote is not None else None
+    lotes = None
+    if u.generador.lote is not None:
+        lotes = Lotes(u.generador, u.formatos_entrada, v_entrada, u.duracion, REVISA_ATRAS if u.pack is not None else 0)
     flujo = flujo_linea(u.generador, u.formatos_entrada, v_entrada, u.duracion, reponer) if lotes is None else iter(())
     espera_alta = next(flujo, None)
     lateral = np.array([-entrada.direccion[1], entrada.direccion[0]])
@@ -420,16 +430,22 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         acum = Acumulacion(c1.largo / len(acu.zonas), acu.pos_sensores, u.cintas[acu.zonas[0]].velocidad, acu.rampa,
                            zona_reingreso=disp.retorno.zona_reingreso if disp.retorno is not None else None,
                            t_transito=_transito(linea_tramos, u, sale_de, disp.sensores["s3"])
-                           + (vd.t_giro + vd.t_vuelta if vd is not None else 0.0))
+                           + (vd.t_giro + vd.t_vuelta if vd is not None else 0.0)
+                           + (disp.empujadores["pack"].t_salida * 2 if disp.agrupadora is not None else 0.0))
     volt = None
     if disp.volteador is not None:
         volt = _volteador(u, disp, acum)
         j_v = m.body_jntadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "volteador")]
         q_volt, v_volt = m.jnt_qposadr[j_v], m.jnt_dofadr[j_v]
-    agrup = tunel = camara_pack = None
+    agrup = tunel = rev = camara_pack = None
+    visto = pose_p = None                    # el pack que miró la cámara: con la línea detenida, se decide en otro paso
     packs: list[dict] = []
+    defectos: list[DefectoPack] = []         # el de cada pack que salió de la agrupadora
+    en_tolva_packs, packs_caidos = 0, set()      # los que hay en su tolva ahora y todos los que cayeron ahí
     if u.pack is not None:
-        agrup, tunel = _agrupadora(u, disp, acum)
+        rev = _revision(u, disp, acum)
+        agrup, tunel = _agrupadora(u, disp, acum, rev)
+        sorteo_packs = defectos_packs(u.pack.semilla_defectos, u.pack.tasa_defectos, u.pack.defectos, u.pack.cajas)
         j_tg = m.body_jntadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "tope_grupo")]
         q_tg, v_tg = m.jnt_qposadr[j_tg], m.jnt_dofadr[j_tg]
         camara_pack = Haz("camara_pack", disp.cintas[disp.agrupadora.revision], disp.agrupadora.camara, mod.z_cinta, b_emp)
@@ -577,30 +593,56 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 piezas.append(p)
             encaj.reg.c2[puesto] = True
 
+    def sueltas_en(tr) -> list[Activa]:
+        """Las cajas sueltas que están sobre una cinta."""
+        return [a for a in activas if a.estado == "linea" and a.cuerpo.grupo != a.cuerpo.formato
+                and 0.0 <= tr.avance(d.xpos[a.cuerpo.body]) <= tr.largo
+                and abs(float(np.dot(d.xpos[a.cuerpo.body][:2] - tr.desde, lateral))) < tr.ancho / 2]
+
+    def sacar_caja(tm: float, defecto: DefectoPack, formato: str) -> None:
+        """Alguien saca una caja del grupo ya juntado y no la repone: el PLC no se entera."""
+        tr = disp.cintas[disp.agrupadora.grupo]
+        van = sueltas_en(tr)
+        reg, _, _ = _medir_pack(d, van, tr, lateral, u.formatos_entrada[formato], u.pack)
+        a = next(a for a, c in zip(van, reg) if c["lugar"] == defecto.lugar)
+        a.estado, a.desde, a.destino = "alzada", tm, "sacada"
+        a.origen = d.qpos[a.cuerpo.qpos:a.cuerpo.qpos + 7].copy()
+        grupo.suspender(a.cuerpo)
+
     def envolver(t: float, formato: str) -> None:
-        """Las cajas que están en el túnel pasan a ser un solo cuerpo, en el lugar que ocupan."""
+        """Las cajas que están en el túnel pasan a ser un solo cuerpo, en el lugar que ocupan. Si el film se
+        rompió no las sujeta: siguen sueltas."""
         nonlocal activas
-        tr, pk = disp.cintas[disp.agrupadora.tunel], u.pack
-        van = [a for a in activas if a.estado == "linea" and a.cuerpo.grupo != a.cuerpo.formato
-               and 0.0 <= tr.avance(d.xpos[a.cuerpo.body]) <= tr.largo
-               and abs(float(np.dot(d.xpos[a.cuerpo.body][:2] - tr.desde, lateral))) < tr.ancho / 2]
+        tr, pk, n = disp.cintas[disp.agrupadora.tunel], u.pack, len(packs)
+        van = sueltas_en(tr)
         if not van:
             raise RuntimeError(f"t = {t:.3f} s: el túnel selló sin cajas")
         reg, centro, giro = _medir_pack(d, van, tr, lateral, u.formatos_entrada[formato], pk)
-        caja = Caja(ID_PACKS + len(packs), t, 0.0, giro, sum(a.pieza.caja.peso for a in van), formato, "")
+        packs.append({"t": t, "id": ID_PACKS + n, "formato": formato, "cajas": reg, "defecto": defectos[n].tipo,
+                      "film": defectos[n].tipo != "film_roto", "motivo": None})
+        for a in van:
+            a.pack = n
+        if not packs[n]["film"]:
+            return
+        pesos = np.array([a.pieza.caja.peso for a in van])
+        caja = Caja(ID_PACKS + n, t, 0.0, giro, float(sum(pesos.tolist())), formato, defectos[n].tipo)
+        medio = 2 * np.array(u.formatos_entrada[formato].medias[:2])
+        # sin una caja, el film queda tenso sobre el hueco, pero el centro de masa se corre
+        corrido = (0.0, 0.0) if len(van) == pk.cajas else tuple(
+            pesos @ (np.array([_lugar(c["lugar"], pk) for c in reg]) * medio) / pesos.sum())
         for a in van:
             a.pieza.muestrear(t, d, a.cuerpo.body)
             a.pieza.desaparece, a.pieza.destino = t, "pack"
             grupo.baja(d, a.cuerpo)
-        cu = grupo.alta(d, caja, np.array([*centro, mod.z_cinta + u.formatos[formato].medias[2]]), tr.angulo + giro, np.zeros(2))
+        cu = grupo.alta(d, caja, np.array([*centro, mod.z_cinta + u.formatos[formato].medias[2]]), tr.angulo + giro, np.zeros(2),
+                        centro_masa=corrido)
         mujoco.mj_kinematics(m, d)
         p = Pieza(caja, formato, t)
         p.muestrear(t, d, cu.body)
         piezas.append(p)
-        nueva = Activa(p, cu, desde=t)
+        nueva = Activa(p, cu, desde=t, pack=n)
         activa_de_cuerpo[cu.body] = nueva
         activas = [a for a in activas if a not in van] + [nueva]
-        packs.append({"t": t, "id": caja.id, "formato": formato, "cajas": reg})
 
     tm = 0.0
     t = 0.0
@@ -610,7 +652,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         raise ValueError("el muestreo tiene que ser un divisor entero de la frecuencia de paso")
 
     tablero, senales = _tablero(u, plc, puerta, acum, ret, rastreo, planificador, plc_c2, encaj, perfiles, haces, camara,
-                                camara2, acu, ventosa, volt, agrup, tunel, camara_pack, reloj, lambda tm_: tm_ - disparo < ciclo_emp,
+                                camara2, acu, ventosa, volt, agrup, tunel, rev, camara_pack, reloj, lambda tm_: tm_ - disparo < ciclo_emp,
                                 lambda n_, tm_: tm_ - disparos_ret[n_] < 2 * paletas[n_][2].t_salida + paletas[n_][2].t_espera,
                                 lambda: cont["disparos_perdidos"], lambda: tm, lambda: t)
     cada_tablero, detenida_antes = max(int(round(est.REFRESCO / u.paso)), 1), False
@@ -783,6 +825,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             encaj.ventosas(t, d, activas)
 
         # 3. bajas: alzadas que terminaron y caídas que ya pasaron su tiempo en el piso
+        vaciar_packs = False
+        if en_tolva_packs:
+            caidos = [a for a in activas if a.destino == "rechazo_pack"]
+            en_tolva_packs = len({a.pack for a in caidos})
+            vaciar_packs = en_tolva_packs >= u.pack.vaciar_tolva_con and all(t - a.desde >= ASIENTO_TOLVA for a in caidos)
         en_tolva = [a for a in activas if a.estado == "caida" and a.destino == "rechazo"]
         vaciar = len(en_tolva) >= u.vaciar_tolva_con and all(t - a.desde >= ASIENTO_TOLVA for a in en_tolva)
         siguen = []
@@ -793,14 +840,19 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 x, y = d.xpos[b][:2]
                 a.estado, a.desde = "caida", t
                 a.destino = "rechazo" if (x0 <= x <= x1 and y0 <= y <= y1) else "perdida"
-                cont["rechazo" if a.destino == "rechazo" else "perdidas"] += 1
+                if rev is not None and _en_tolva_packs(disp, x, y):
+                    a.destino, en_tolva_packs = "rechazo_pack", en_tolva_packs + 1
+                    packs_caidos.add(a.pack)
+                else:
+                    cont["rechazo" if a.destino == "rechazo" else "perdidas"] += 1
             # la tolva de rechazo se vacía entera cuando junta `vaciar_tolva_con` cajas
             # quietas; las perdidas se retiran solas después de `retiro_rechazo`
             fin = (a.estado == "alzada" and tm - a.desde >= T_ALZADA) or \
                   (a.estado == "caida" and a.destino == "perdida" and t - a.desde >= u.retiro_rechazo) or \
-                  (a.estado == "caida" and a.destino == "rechazo" and vaciar)
+                  (a.estado == "caida" and a.destino == "rechazo" and vaciar) or \
+                  (a.estado == "caida" and a.destino == "rechazo_pack" and vaciar_packs)
             if fin:
-                if a.estado == "alzada":
+                if a.estado == "alzada" and not a.destino:
                     a.destino = "retirada"
                 if a.pieza.t[-1] != t:
                     a.pieza.muestrear(t, d, b)
@@ -834,17 +886,33 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             camara2.flanco_previo = g2 >= 0
         if camara_pack is not None:
             g_p = lecturas[-1]
-            if g_p >= 0 and not camara_pack.flanco_previo and g_p in formato_de_geom:
+            if g_p >= 0 and not camara_pack.flanco_previo and g_p in formato_de_geom and rev.mirando:
                 b_p = m.geom_bodyid[g_p]
-                pista_p = rastreo.captura(t, formato_de_geom[g_p], 2 * u.formatos[formato_de_geom[g_p]].medias[0], *pose_medida(b_p),
-                                          activa_de_cuerpo[b_p].pieza.caja.id)
-                pista_p.aceptada, pista_p.empuje_resuelto = True, True
+                visto = packs[activa_de_cuerpo[b_p].pack]
+                pose_p = pose_medida(b_p)
+                rev.ver(VistaPack(formato_de_geom[g_p], len(visto["cajas"]), visto["film"]))
             camara_pack.flanco_previo = g_p >= 0
+            rev.haz = haces["r_pack"].estado
+            decididos, empujes = len(rev.decisiones), len(rev.empujes)
+            rev.scan(tm)
+            if len(rev.empujes) > empujes:
+                disparos_ret["pack"] = tm
+            if len(rev.decisiones) > decididos:
+                visto["motivo"], visto["t_revision"] = rev.decisiones[-1][1], t
+                lotes.revisado(not visto["motivo"])
+                if not visto["motivo"]:
+                    # el rastreo sigue solo a los que van a llegar a C1
+                    pista_p = rastreo.captura(t, visto["formato"], 2 * u.formatos[visto["formato"]].medias[0], *pose_p, visto["id"])
+                    pista_p.aceptada, pista_p.empuje_resuelto = True, True
         if agrup is not None:
             agrup.e = SenalesAgrupadora(haces["g_fila"].estado, haces["g_tope"].estado)
             tunel.haz = haces["t_llega"].estado
-            empujes, sellados = len(agrup.empujes), len(tunel.sellados)
+            empujes, sellados, salieron = len(agrup.empujes), len(tunel.sellados), len(agrup.grupos)
             agrup.scan(tm)
+            if len(agrup.grupos) > salieron:
+                defectos.append(next(sorteo_packs))
+                if defectos[-1].tipo == "incompleto":
+                    sacar_caja(tm, defectos[-1], agrup.grupos[-1][1])
             if len(agrup.empujes) > empujes:
                 disparos_ret["agrupador"] = tm
             tunel.scan(tm)
@@ -945,7 +1013,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         if volt is not None:
             por_nombre[disp.volteador.cinta].velocidad = volt.avanzar(dtm) * ritmo
         if agrup is not None:
-            for nombre_c, sec in ((disp.agrupadora.carril, agrup.carril), (disp.agrupadora.grupo, agrup), (disp.agrupadora.tunel, tunel)):
+            for nombre_c, sec in ((disp.agrupadora.carril, agrup.carril), (disp.agrupadora.grupo, agrup), (disp.agrupadora.tunel, tunel),
+                                  (disp.agrupadora.revision, rev)):
                 por_nombre[nombre_c].velocidad = sec.avanzar(dtm) * ritmo
         if encaj is not None:
             v_baja, v_sube = encaj.circuito.plc.velocidades(tm + 0.5 * dtm)
@@ -993,7 +1062,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         cont.update(volteador_volteadas=volt.volteadas, volteador_fallas=volt.fallas)
     if agrup is not None:
         cont.update(packs=len(packs), agrupadora_fallas=agrup.fallas, tunel_fallas=tunel.fallas,
-                    packs_incompletos=sum(len(p["cajas"]) != u.pack.cajas for p in packs))
+                    revision_fallas=rev.fallas, packs_rechazados=rev.rechazados,
+                    # contra lo que de verdad tenía cada pack, no contra lo que vio la cámara
+                    packs_malos_aceptados=sum(bool(p["defecto"]) and p["motivo"] == "" for p in packs),
+                    packs_buenos_rechazados=sum(not p["defecto"] and bool(p["motivo"]) for p in packs),
+                    packs_en_tolva=len(packs_caidos))
     cont["demora_alta_s"] = round(demora_alta, 3)
     if puerta is not None:
         cont.update(compuerta_liberaciones=puerta.liberaciones, compuerta_dobles=puerta.dobles,
@@ -1008,7 +1081,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     inicios = {n: list(p.inicios) for n, p in perfiles.items() if p.inicios is not None}
     return ResultadoLinea(u, m, piezas, max_en_escena, cont, soportes, errores_indexado, plc.eventos, disparos,
                           puerta, rastreo, eventos_delta, inicios, kits, planificador, acum, ret, volt,
-                          agrup, tunel, packs, np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4),
+                          agrup, tunel, rev, packs, np.array(delta_pasos, dtype=np.int64), np.array(delta_q).reshape(-1, 4),
                           encaj.resultado(reloj.real) if encaj is not None else None, tablero, senales, reloj)
 
 
@@ -1033,11 +1106,39 @@ def _volteador(u: UniversoLinea, disp, acum) -> Volteador:
     return Volteador(v, vd.rampa, vd.t_giro, vd.t_vuelta, vd.frente)
 
 
-def _agrupadora(u: UniversoLinea, disp, acum) -> tuple[Agrupadora, Tunel]:
-    """El PLC de la agrupadora y el del túnel, y lo que tiene que cumplir la planta para el pack del universo."""
-    a, pk = disp.agrupadora, u.pack
+def _en_tolva_packs(disp, x: float, y: float) -> bool:
+    x0, x1, y0, y1, _, _ = disp.tolva_packs
+    # las que caen pegadas al borde de la cinta todavía están por entrar
+    return x0 <= x <= x1 and y0 <= y <= y1 + 0.03
+
+
+def _lugar(n: int, pk) -> tuple[float, float]:
+    """Lugar `n` de la grilla del pack, en cajas desde su centro: a lo largo y a lo ancho."""
+    return n // pk.filas - (pk.fila - 1) / 2, n % pk.filas - (pk.filas - 1) / 2
+
+
+def _revision(u: UniversoLinea, disp, acum) -> Revision:
+    """El PLC de la revisión de packs, y lo que tiene que cumplir la planta para que el empujador los saque enteros."""
+    a, e = disp.agrupadora, disp.empujadores["pack"]
     if acum is None:
         raise ValueError("el modo pack necesita que C1 acumule sin presión")
+    tr, tunel, v = disp.cintas[a.revision], disp.cintas[a.tunel], u.cintas[a.revision].velocidad
+    caja = next(u.formatos_entrada[f] for f, p in u.generador.mezcla.items() if p > 0)
+    L, W = 2 * caja.medias[0] * u.pack.fila, 2 * caja.medias[1] * u.pack.filas
+    camara, haz, centro = tr.avance(a.camara), tr.avance(disp.sensores["r_pack"].pos), tr.avance(e.pos)
+    if e.largo < L or abs(haz - centro) > L / 2 - 0.01 or centro + L / 2 > tr.avance(disp.sensores["s3"].pos):
+        raise ValueError("el empujador de packs no cubre el pack, o su haz no lo ve cuando está centrado")
+    # la paleta tiene que dejar afuera de la cinta el centro de la última fila: con el film roto van sueltas
+    if e.carrera - 0.002 + caja.medias[1] < tr.ancho + 0.005 or W > tr.ancho:
+        raise ValueError("la carrera del empujador de packs no alcanza a sacar la última fila")
+    g = GeometriaRevision(tunel.largo - tunel.avance(disp.sensores["t_llega"].pos) + camara, haz - camara,
+                          centro + L / 2 - haz, L, 2 * e.t_salida + e.t_espera)
+    return Revision(g, v, a.rampa, u.pack.cajas, acum.empujada)
+
+
+def _agrupadora(u: UniversoLinea, disp, acum, rev: Revision) -> tuple[Agrupadora, Tunel]:
+    """El PLC de la agrupadora y el del túnel, y lo que tiene que cumplir la planta para el pack del universo."""
+    a, pk = disp.agrupadora, u.pack
     fmts = [u.formatos_entrada[f] for f, p in u.generador.mezcla.items() if p > 0]
     largo, ancho = 2 * fmts[0].medias[0], 2 * fmts[0].medias[1]
     if any(not (math.isclose(2 * f.medias[0], largo) and math.isclose(2 * f.medias[1], ancho)) for f in fmts):
@@ -1077,7 +1178,12 @@ def _agrupadora(u: UniversoLinea, disp, acum) -> tuple[Agrupadora, Tunel]:
         raise ValueError("el carril sigue a la salida, y la salida a la balanza")
     decide = bal.avance(disp.sensores["s1"].pos) + v_s * (u.asentamiento_pesaje + u.ventana_pesaje) + largo / 2
     camino = Camino(bal.largo - decide + sal.largo, s_fila - largo / 2, v_s)
-    tn = Tunel(GeometriaTunel(espera + s_llega, tunel.largo - s_llega), v_t, a.rampa, pk.t_sellado, acum.permiso, acum.liberada)
+
+    def sale_uno(formato: str) -> None:
+        rev.viene(formato)
+        acum.liberada()
+    tn = Tunel(GeometriaTunel(espera + s_llega, tunel.largo - s_llega), v_t, a.rampa, pk.t_sellado,
+               lambda: rev.lista and acum.permiso(), sale_uno)
     return Agrupadora(g, v_g, a.rampa, v_c, a.rampa_carril, tn, camino), tn
 
 
@@ -1093,7 +1199,7 @@ def _medir_pack(d: mujoco.MjData, van: list[Activa], tr, lateral: np.ndarray, ca
     s, y = (pos - tr.desde) @ tr.direccion, (pos - tr.desde) @ lateral
     c_s, c_y = (s.min() + s.max()) / 2, (y.min() + y.max()) / 2
     largo, ancho = 2 * caja.medias[0], 2 * caja.medias[1]
-    lugares = [((i - (pk.fila - 1) / 2) * largo, (j - (pk.filas - 1) / 2) * ancho) for i in range(pk.fila) for j in range(pk.filas)]
+    lugares = [(i * largo, j * ancho) for i, j in (_lugar(n, pk) for n in range(pk.cajas))]
     reg = []
     for a, si, yi, g in zip(van, s - c_s, y - c_y, giros):
         n = min(range(len(lugares)), key=lambda n: math.hypot(si - lugares[n][0], yi - lugares[n][1]))
@@ -1116,7 +1222,7 @@ def _transito(tramos: list, u: UniversoLinea, desde, hasta) -> float:
     return total
 
 
-def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, haces, camara, camara2, acu, ventosa, volt, agrup, tunel, camara_pack, reloj,
+def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, haces, camara, camara2, acu, ventosa, volt, agrup, tunel, rev, camara_pack, reloj,
              empujando, en_ciclo, perdidos, tm, t) -> tuple[list[est.Estacion], Registro]:
     """Las estaciones y las señales que tiene este universo. `tm` y `t` dan los tiempos del scan."""
     de_entrada = [camara, *(haces[n] for n in ("sa", "s0", "s1", "s2") if n in haces)]
@@ -1140,6 +1246,9 @@ def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, 
                     lambda: [agrup.e.fila, agrup.e.tope, agrup.carril.marcha, en_ciclo("agrupador", tm()), agrup.marcha,
                              bool(agrup.topes and agrup.topes[-1][1]), agrup.permiso(), tunel.haz, tunel.marcha,
                              bool(tunel.sellando and tunel.sellando[-1][1]), tunel.lista]))
+        miran["revision"] = est.revision(rev)
+        lee.append((["camara_packs", "pack_en_empujador", "revision_cinta", "pack_empujar", "revision_lista"],
+                    lambda: [camara_pack.flanco_previo, rev.haz, rev.marcha, en_ciclo("pack", tm()), rev.lista]))
     if u.paradas:
         def botones() -> list[bool]:
             paso = reloj.paso(t())

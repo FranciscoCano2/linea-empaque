@@ -43,6 +43,12 @@ class _ConCinta(Secuencia):
         self.v_marcha, self.rampa = v_marcha, rampa
         self.marcha, self.vel, self.avance = marcha, v_marcha if marcha else 0.0, 0.0
         self.motor: list[tuple[float, int]] = []             # órdenes (t, 1 arranca o 0 para): lo que graba el guion
+        self.fallas = 0
+
+    @property
+    def frenado(self) -> float:
+        """m que avanza desde que se le ordena parar."""
+        return self.v_marcha**2 / (2 * self.rampa)
 
     def avanzar(self, dt: float) -> float:
         """Mueve el motor un paso con su rampa. Devuelve la velocidad media del paso."""
@@ -60,6 +66,25 @@ class _ConCinta(Secuencia):
     def _avanzar_hasta(self, desde: float, m: float):
         while self.avance - desde < m:
             yield
+
+    def _en_falla(self, motivo: str):
+        """Detiene la cinta hasta que alguien revise la estación y la rearme."""
+        andaba = self.marcha
+        self._cinta(False)
+        self.fallas += 1
+        yield from self._fallar(motivo)
+        self._cinta(andaba)
+
+    def _hasta(self, llego, recorrido: float, motivo: str):
+        """Espera la señal `llego()` lo que tarda ese recorrido, con un margen. Si no llega, falla: quien la
+        rearma puso las cosas en su lugar, y se vuelve a esperar."""
+        while True:
+            limite = self.t + recorrido / self.v_marcha + MARGEN_LLEGADA
+            while self.t <= limite:
+                if llego():
+                    return
+                yield
+            yield from self._en_falla(motivo)
 
 
 @dataclass(frozen=True)
@@ -110,7 +135,6 @@ class Agrupadora(_ConCinta):
         self.empujes: list[float] = []                       # s, cuándo salió el empujador
         self.topes: list[tuple[float, int]] = []             # movimientos del tope: t, 1 sube o 0 baja
         self.grupos: list[tuple[float, str]] = []            # packs juntados: cuándo salieron y su formato
-        self.fallas = 0
         self._esperadas: list[_Esperada] = []                # aceptadas que todavía no llegaron
         self._encoder = 0.0                                  # del carril, en el scan anterior
         self._formatos: list[str] = []                       # las que llegaron, en orden
@@ -165,14 +189,11 @@ class Agrupadora(_ConCinta):
             self._falla_llegada = "una caja aceptada no llegó al carril"
 
     def _en_falla(self, motivo: str):
-        """Detiene las dos cintas hasta que alguien revise la estación y la rearme."""
-        carril, grupo = self.carril.marcha, self.marcha
+        """Acá son dos cintas."""
+        andaba = self.carril.marcha
         self.carril._cinta(False)
-        self._cinta(False)
-        self.fallas += 1
-        yield from self._fallar(motivo)
-        self.carril._cinta(carril)
-        self._cinta(grupo)
+        yield from super()._en_falla(motivo)
+        self.carril._cinta(andaba)
 
     def _revisar_llegadas(self):
         if self._falla_llegada:
@@ -252,14 +273,13 @@ class GeometriaTunel:
 
 class Tunel(_ConCinta):
     def __init__(self, g: GeometriaTunel, v_marcha: float, rampa: float, t_sellado: float, permiso, sale_uno):
-        """`permiso()`: hay lugar en C1 para un pack más; `sale_uno()`: le avisa a C1 que sale."""
+        """`permiso()`: la revisión está libre y hay lugar en C1 para un pack más; `sale_uno(formato)`: les avisa que sale."""
         super().__init__(v_marcha, rampa, marcha=True)
         self.g, self.t_sellado = g, t_sellado
         self._permiso, self._sale_uno = permiso, sale_uno
         self.haz = False                                     # señal: el frente del grupo llegó a su lugar
         self.sellados: list[tuple[float, str]] = []          # cuando crece, el grupo pasó a ser un pack
         self.sellando: list[tuple[float, int]] = []          # calor: t, 1 empieza o 0 termina
-        self.fallas = 0
         self._formato = ""
 
     @property
@@ -279,15 +299,7 @@ class Tunel(_ConCinta):
             while not self._formato:
                 yield
             self._pasar("recibiendo")
-            limite = self.t + g.llega / self.v_marcha + MARGEN_LLEGADA
-            while not self.haz:
-                if self.t > limite:
-                    self._cinta(False)
-                    self.fallas += 1
-                    yield from self._fallar("el grupo no llegó al túnel")
-                    self._cinta(True)
-                    limite = self.t + g.llega / self.v_marcha + MARGEN_LLEGADA
-                yield
+            yield from self._hasta(lambda: self.haz, g.llega, "el grupo no llegó al túnel")
             self._cinta(False)
             while self.vel > 0.0:
                 yield
@@ -300,17 +312,9 @@ class Tunel(_ConCinta):
             yield                                            # el scan en que las 6 cajas pasan a ser un cuerpo
             while not self._permiso():
                 yield
-            self._sale_uno()
+            self._sale_uno(self._formato)
             self._pasar("entregando")
             self._cinta(True)
-            limite = self.t + g.llega / self.v_marcha + MARGEN_LLEGADA
-            while self.haz:
-                if self.t > limite:
-                    self._cinta(False)
-                    self.fallas += 1
-                    yield from self._fallar("el pack no salió del túnel")
-                    self._cinta(True)
-                    limite = self.t + g.llega / self.v_marcha + MARGEN_LLEGADA
-                yield
+            yield from self._hasta(lambda: not self.haz, g.llega, "el pack no salió del túnel")
             yield from self._avanzar_hasta(self.avance, g.sale + LIBRE)
             self._formato = ""

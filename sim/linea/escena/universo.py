@@ -177,6 +177,10 @@ class Pack:
     filas: int                   # cajas a lo ancho
     t_sellado: float             # s en el túnel
     grupo: dict[str, int]        # formato -> cuerpos de caja suelta que se reciclan
+    semilla_defectos: int
+    tasa_defectos: float         # probabilidad de que un pack salga mal
+    defectos: dict[str, float]   # "incompleto" y "film_roto": qué parte de los defectuosos es de cada uno
+    vaciar_tolva_con: int        # su tolva se vacía al juntar tantos packs
 
     @property
     def cajas(self) -> int:
@@ -256,7 +260,10 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     entran, pack = formatos, None
     if "pack" in cfg:
         p = cfg["pack"]
-        pack = Pack(int(p["fila"]), int(p["filas"]), float(p["t_sellado_s"]), {k: int(v) for k, v in p["grupo"].items()})
+        pack = Pack(int(p["fila"]), int(p["filas"]), float(p["t_sellado_s"]), {k: int(v) for k, v in p["grupo"].items()},
+                    int(p["defectos"]["semilla"]), float(p["defectos"]["tasa"]), {k: float(v) for k, v in p["defectos"]["tipos"].items()}, int(p["vaciar_tolva_con"]))
+        if set(pack.defectos) != {"incompleto", "film_roto"} or not math.isclose(sum(pack.defectos.values()), 1.0):
+            raise ValueError("los defectos de los packs son incompleto y film_roto, con proporciones que suman 1")
         if g.get("lote") != pack.cajas:
             raise ValueError(f"en modo pack la entrada es por lotes de {pack.cajas} cajas (\"lote\")")
         formatos = {n: Formato(n, (f.medias[0] * pack.fila, f.medias[1] * pack.filas, f.medias[2]), f.peso * pack.cajas,
