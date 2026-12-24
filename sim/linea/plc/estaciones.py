@@ -234,6 +234,14 @@ PASOS_AGRUPADORA = {
     "espera_tunel": (BLOQUEADA, "el túnel está ocupado"),
     "entregando": (TRABAJANDO, "entrega el grupo al túnel"),
 }
+
+
+def agrupadora(ag):
+    """Como `secuencia`, pero mientras espera el carril puede estar trayendo cajas."""
+    mirar = secuencia(ag, PASOS_AGRUPADORA)
+    return lambda t: (TRABAJANDO, "acerca cajas a la fila") if ag.estado in ("espera", "espera_tunel") and ag.acercando else mirar(t)
+
+
 PASOS_TUNEL = {
     "espera": (ESPERA, "falta un grupo"),
     "recibiendo": (TRABAJANDO, "entra un grupo"),
@@ -249,9 +257,16 @@ PASOS_REVISION = {
 
 
 def revision(rev):
-    """Como `secuencia`, pero al rechazar dice qué tenía el pack."""
+    """Como `secuencia`, pero al rechazar dice qué tenía el pack, y no espera mientras el anterior sigue en la cinta."""
     mirar = secuencia(rev, PASOS_REVISION)
-    return lambda t: (TRABAJANDO, f"saca un pack {rev.decisiones[-1][1]}") if rev.estado == "rechazando" else mirar(t)
+
+    def estado(t: float) -> tuple[str, str]:
+        if rev.estado == "rechazando":
+            return TRABAJANDO, f"saca un pack {rev.decisiones[-1][1]}"
+        if rev.estado == "espera" and rev.saliendo:
+            return TRABAJANDO, "lleva el pack a C1"
+        return mirar(t)
+    return estado
 
 
 PASOS_SCARA = {

@@ -1132,7 +1132,7 @@ def _revision(u: UniversoLinea, disp, acum) -> Revision:
     if e.carrera - 0.002 + caja.medias[1] < tr.ancho + 0.005 or W > tr.ancho:
         raise ValueError("la carrera del empujador de packs no alcanza a sacar la última fila")
     g = GeometriaRevision(tunel.largo - tunel.avance(disp.sensores["t_llega"].pos) + camara, haz - camara,
-                          centro + L / 2 - haz, L, 2 * e.t_salida + e.t_espera)
+                          centro + L / 2 - haz, L, tr.largo - haz, 2 * e.t_salida + e.t_espera)
     return Revision(g, v, a.rampa, u.pack.cajas, acum.empujada)
 
 
@@ -1239,7 +1239,7 @@ def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, 
         lee.append((["volteador_entrada", "volteador_tope", "volteador_de_canto", "volteador_cinta", "volteador_girar"],
                     lambda: [volt.e.entrada, volt.e.tope, volt.e.de_canto, volt.marcha, bool(volt.movimientos and volt.movimientos[-1][1])]))
     if agrup is not None:
-        miran["agrupadora"] = est.secuencia(agrup, est.PASOS_AGRUPADORA)
+        miran["agrupadora"] = est.agrupadora(agrup)
         miran["tunel"] = est.secuencia(tunel, est.PASOS_TUNEL)
         lee.append((["grupo_fila", "grupo_tope", "carril_cinta", "grupo_empujar", "grupo_cinta", "grupo_tope_subir", "permiso_grupo",
                      "tunel_llega", "tunel_cinta", "tunel_calor", "tunel_listo"],

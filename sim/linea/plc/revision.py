@@ -28,6 +28,7 @@ class GeometriaRevision:
     a_haz: float             # m desde la cámara hasta el haz que está frente al empujador
     centrar: float           # m que avanza desde que corta ese haz hasta quedar centrado con el empujador
     largo: float             # m, del pack
+    sale: float              # m desde ese haz hasta el final de la cinta
     t_empuje: float          # s, ciclo entero del empujador
 
 
@@ -50,6 +51,7 @@ class Revision(_ConCinta):
         self.decisiones: list[tuple[float, str]] = []        # por pack revisado: cuándo y por qué se rechaza ("": está bien)
         self.empujes: list[float] = []                       # s, cuándo salió el empujador
         self.rechazados = 0                                  # los que ya sacó
+        self._paso: float | None = None                      # avance de la cinta cuando el último pack bueno libró el haz
         self._viene = ""                                     # formato del pack que entregó el túnel
         self._vista: VistaPack | None = None
 
@@ -63,6 +65,11 @@ class Revision(_ConCinta):
     @property
     def lista(self) -> bool:
         return self.estado == "espera" and not self._viene
+
+    @property
+    def saliendo(self) -> bool:
+        """El último pack bueno todavía está sobre la cinta. Ya no ocupa la estación: puede venir otro."""
+        return self._paso is not None and self.avance - self._paso < self.g.sale
 
     @property
     def mirando(self) -> bool:
@@ -96,6 +103,7 @@ class Revision(_ConCinta):
             yield from self._hasta(lambda: self.haz, g.a_haz, "el pack no llegó al empujador")
             if not motivo:
                 yield from self._hasta(lambda: not self.haz, g.largo, "el pack quedó frente al empujador")
+                self._paso = self.avance
             else:
                 yield from self._avanzar_hasta(self.avance, g.centrar - self.frenado)
                 self._cinta(False)

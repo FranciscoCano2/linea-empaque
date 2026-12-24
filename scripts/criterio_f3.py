@@ -30,7 +30,7 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 from criterio_f1 import clasificacion  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.abastecimiento import PLANCHA  # noqa: E402
-from linea.escena.linea import correr_linea  # noqa: E402
+from linea.escena.linea import ID_PACKS, correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.plc.emergencia import RAMPA, Parada  # noqa: E402
@@ -45,7 +45,8 @@ ANOMALIAS = ("perdidas", "disparos_perdidos", "plc_sin_confirmar", "plc_sin_form
              "final_tomas_fallidas", "final_sin_apoyo", "final_paletizador_fallidas", "final_formadora_fallidas", "final_cajas_incompletas",
              "final_bandejas_con_resto", "rechazadas_retiradas", "aceptadas_en_tolva")
 MAQUINAS = ("delta_plataforma", "scara_herramienta", *(f"scara_ventosa_{k}" for k in range(3)), "paletizador_herramienta", "empujador", "empujador_desvio",
-            "empujador_reingreso", "compuerta", "elevador_baja", "elevador_sube", "carro", *(f"palet_{k}" for k in range(8)))
+            "empujador_reingreso", "empujador_agrupador", "tope_grupo", "empujador_pack", "compuerta", "elevador_baja", "elevador_sube", "carro", "volteador", *(f"palet_{k}" for k in range(8)))
+BRAZO_L = 0.05                # m: la L del volteador gira sin moverse de su eje; su giro cuenta a esta distancia
 
 
 class Quietud:
@@ -69,7 +70,7 @@ class Quietud:
             ids = {n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in MAQUINAS}
             self._cuerpos = {n: b for n, b in ids.items() if b >= 0}
         for n, b in self._cuerpos.items():
-            x = d.xpos[b].copy()
+            x = d.xpos[b].copy() if n != "volteador" else d.xmat[b][[0, 2, 6, 8]] * BRAZO_L
             e = 1000 * float(np.linalg.norm(x - self._pos.setdefault(n, x)))
             if e > self.maquinas_mm:
                 self.maquinas_mm, self.cual = e, n
@@ -89,12 +90,14 @@ class Movimiento:
     Cada `CADA` pasos compara la posición de cada máquina, caja, bandeja y plancha con la anterior.
 
     Las cajas cuentan para la entrada entre la compuerta y C1, y para C1 desde que terminan de pasar
-    por s3. En el aire, dentro de otra caja o cayendo no son de ninguna estación."""
+    por s3. En modo pack, entre las dos hay tres cintas más, cada una con su estación; lo que está
+    entre dos lo puede mover cualquiera. En el aire, dentro de otra caja o cayendo no son de ninguna."""
 
     CADA = 10
     MAQUINA, CAJA = 1e-3, 5e-3           # m/s desde los que algo se mueve (una caja apoyada vibra)
     ASENTARSE = 1e-3                     # m que puede correrse una caja al asentarse, con la máquina ya quieta
     DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1", "volteador": "volteador",
+          "empujador_agrupador": "agrupadora", "tope_grupo": "agrupadora", "empujador_pack": "revision",
           "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara", **{f"scara_ventosa_{k}": "scara" for k in range(3)},
           "carro": "formadora", "paletizador_herramienta": "paletizador"}
 
@@ -110,10 +113,21 @@ class Movimiento:
         self.s0, self.s3 = (0.0 if math.isnan(s0) else s0), (math.inf if math.isnan(s3) else s3)
         # sin zonas de acumulación, C1 no es una estación
         self.c1 = self.disp.recta("c1") if self.disp.acumuladoras else None
+        ag = self.disp.agrupadora
+        self.packs = [] if ag is None else [(n, self.disp.cintas[c]) for n, c in (
+            ("agrupadora", ag.carril), ("agrupadora", ag.grupo), ("tunel", ag.tunel), ("revision", ag.revision))]
 
-    def _de_caja(self, a, p) -> str | None:
+    def _de_caja(self, a, p) -> str | tuple[str, ...] | None:
         if a.estado != "linea" or abs(p[2] - self.disp.z_cinta) > 0.05:
             return None
+        if self.packs:
+            medio = (self.u.formatos if a.pieza.caja.id >= ID_PACKS else self.u.formatos_entrada)[a.cuerpo.formato].medias[0]
+            sobre = [n for n, c in self.packs if -medio < c.avance(p) < c.largo + medio and abs(float((p[:2] - c.desde) @ (-c.direccion[1], c.direccion[0]))) < c.ancho / 2]
+            if sobre:
+                antes = [] if p[0] - medio > self.packs[0][1].desde[0] else ["entrada"]
+                return (*antes, *sobre, *(["c1"] if p[0] + medio > self.packs[-1][1].desde[0] + self.packs[-1][1].largo else []))
+            if abs(p[1]) > 0.15 and p[0] > self.packs[0][1].desde[0]:
+                return "c1" if p[0] > self.s3 else None  # en el retorno, o empujada a la tolva de packs
         vd = self.disp.volteador                         # hasta ahí van acostadas
         medio = (self.u.formatos_entrada if vd is not None and p[0] < vd.esquina[0] else self.u.formatos)[a.cuerpo.formato].medias[0]
         if abs(p[1]) > self.disp.cintas["salida"].ancho / 2:
@@ -161,6 +175,11 @@ class Movimiento:
         for e, dx in mueve.items():
             self.tramos.setdefault(e, []).append((t, dx))
 
+    @staticmethod
+    def _estados(cambios, ini, desde: float, hasta: float) -> list[str]:
+        a, b = (max(bisect.bisect_right(ini, x) - 1, 0) for x in (desde, hasta))
+        return [c[1] for c in cambios[a:b + 1]]
+
     def sin_trabajar(self, r) -> dict[str, list[float]]:
         """Por estación, cuándo se movió algo suyo sin que estuviera "trabajando" en ningún momento
         de los 10 ms que se miran (más lo que tarda en refrescarse el tablero). No cuenta el frenado
@@ -168,13 +187,13 @@ class Movimiento:
         por, dt = {e.nombre: e.cambios for e in r.estaciones}, self.CADA * self.u.paso
         out = {}
         for n, ts in self.tramos.items():
-            if n not in por:
+            cuales = [x for x in (n if isinstance(n, tuple) else (n,)) if x in por]
+            if not cuales:
                 continue
-            ini = [c[0] for c in por[n]]
+            inis = {x: [c[0] for c in por[x]] for x in cuales}
             mal, corrida, previo = [], 0.0, -math.inf
             for t, dx in ts:
-                a, b = (max(bisect.bisect_right(ini, x) - 1, 0) for x in (t - dt - REFRESCO, t + REFRESCO))
-                if any(por[n][k][1] == TRABAJANDO for k in range(a, b + 1)):
+                if any(estado == TRABAJANDO for x in cuales for estado in self._estados(por[x], inis[x], t - dt - REFRESCO, t + REFRESCO)):
                     continue
                 if any(p.t <= t <= p.t + RAMPA + ASIENTO for p in self.u.paradas):
                     continue
@@ -184,7 +203,7 @@ class Movimiento:
                 else:
                     self.asentadas = max(self.asentadas, corrida)
             if mal:
-                out[n] = mal
+                out["/".join(cuales)] = mal
         # lo que no se ve moverse: la cerradora durante cada cierre
         if r.final is not None:
             for t, *_ in r.final.cierres:
@@ -228,16 +247,18 @@ def main() -> int:
                                              for k in r.kits)]
     fallas = [(e.nombre, t, m) for e in r.estaciones for t, est, m in e.cambios if est == FALLA]
     mal = mov.sin_trabajar(r)
-    quietas = [e.nombre for e in r.estaciones if e.nombre not in mov.tramos]
+    con_mov = {x for n in mov.tramos for x in (n if isinstance(n, tuple) else (n,))}
+    quietas = [e.nombre for e in r.estaciones if e.nombre not in con_mov]
     anom = {k: r.contadores[k] for k in ANOMALIAS if r.contadores.get(k)}
-    mal_clas = clasificacion(u, r)["mal_clasificadas"]
+    # en modo pack se pesan las cajas sueltas
+    mal_clas = clasificacion(dataclasses.replace(u, formatos=u.formatos_entrada) if u.pack is not None else u, r)["mal_clasificadas"]
     en_kit = [c for k in r.kits for c in k["cajas"]]
     err = max((math.hypot(*c["error"]) for c in en_kit), default=math.nan) * 1000
     giro = max((abs(math.degrees(c["giro"])) for c in en_kit), default=math.nan)
     mb = len(datos) / 1e6 / (u.duracion / 60)
     filas = [
         ("C2 avanza solo con el kit completo", f"{len(inicios)} avances, {len(sin_kit)} sin kit", bool(inicios) and not sin_kit),
-        ("Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {f(v[0], 3)} s)" for n, v in mal.items()) or f"ninguna de {len(mov.tramos)} estaciones con movimiento; las cajas se asientan {f(mov.asentadas * 1000)} mm", not mal),
+        ("Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {f(v[0], 3)} s)" for n, v in mal.items()) or f"ninguna de {len(con_mov)} estaciones con movimiento; las cajas se asientan {f(mov.asentadas * 1000)} mm", not mal),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
         ("Ninguna caja mal clasificada", str(len(mal_clas)), not mal_clas),
         ("Kits en su lugar (< 2 mm, < 1°)", f"{len(r.kits)} kits, {f(err)} mm, {f(giro)}°", err < 2 and giro < 1),

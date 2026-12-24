@@ -30,6 +30,16 @@ export function comparar(cuantos = 200) {
     const validos = pes.filter((p) => !malos.has(p[4]));
     const cuentas = [validos.length, validos.filter((p) => !p[3]).length];
     if (malos.size) cuentas.push(pes.length - validos.length);
+    if (enc.packs) {
+      const vistos = enc.packs.filter((p) => p.revision && p.revision[0] <= t);
+      cuentas.push(vistos.filter((p) => p.revision[1] === '').length, vistos.filter((p) => p.revision[1] !== '').length);
+      // lo dibujado: cada pack vivo, con sus cajas y un film entero; cada caja suelta por el film roto, con su pedazo
+      const viva = (p) => p.aparece_s <= t && t < p.desaparece_s;
+      const enteros = enc.packs.filter((p) => p.film && enc.piezas.some((x) => x.id === p.id && viva(x)));
+      const rotas = enc.packs.filter((p) => !p.film && p.t <= t).flatMap((p) => p.cajas).filter(([id]) => enc.piezas.some((x) => x.id === id && viva(x)));
+      const cajas = [...escena.cajasPack.values()].reduce((s, im) => s + im.count, 0);
+      igual(t, 'packs dibujados', [cajas, escena.film.count], [enteros.reduce((s, p) => s + p.cajas.length, 0), enteros.length + rotas.length]);
+    }
     if (enc.delta) cuentas.push(hasta(enc.kits, t, (k) => k[0]), enc.kits.filter((k) => k[0] <= t && k[0] > t - 60).length);
     if (enc.final) cuentas.push(hasta(enc.final.cierres_s, t), hasta(enc.final.palets_s, t));
     igual(t, 'contadores', texto('.cuentas dd'), cuentas.map(String));

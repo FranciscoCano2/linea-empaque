@@ -17,6 +17,7 @@ from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import Lotes, defectos_packs  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
+from linea.plc import estaciones as est  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
 from linea.plc.agrupadora import Agrupadora, Camino, GeometriaGrupo, GeometriaTunel, SenalesAgrupadora, Tunel, ciclo_fila  # noqa: E402
 from linea.plc.revision import FILM_ROTO, INCOMPLETO, OTRO_FORMATO, GeometriaRevision, Revision, VistaPack  # noqa: E402
@@ -220,7 +221,7 @@ def test_una_caja_de_mas_deja_la_agrupadora_en_falla():
 
 # --- revisión de packs: el PLC contra un pack que avanza en una dimensión ----------------------------------------
 
-G_REV = GeometriaRevision(a_camara=0.14, a_haz=0.16, centrar=0.06, largo=0.10, t_empuje=0.5)
+G_REV = GeometriaRevision(a_camara=0.14, a_haz=0.16, centrar=0.06, largo=0.10, sale=0.20, t_empuje=0.5)
 
 
 def _revisar(vista, dur=6.0, llega=True, sale=True, formato="F1"):
@@ -253,6 +254,15 @@ def test_un_pack_defectuoso_se_centra_y_se_empuja(vista, motivo):
     r, avisos, _ = _revisar(vista)
     assert [m for _, m in r.decisiones] == [motivo] and r.rechazados == len(r.empujes) == len(avisos) == 1
     assert [anda for _, anda in r.motor] == [0, 1] and r.lista and r.fallas == 0
+
+
+def test_la_revision_no_espera_mientras_el_pack_sigue_en_su_cinta():
+    """Ya puede recibir otro, pero la cinta lo está llevando: figura trabajando hasta que la deja."""
+    libra = (G_REV.a_camara + G_REV.a_haz + G_REV.largo) / 0.25
+    r, _, _ = _revisar(VistaPack("F1", 6, True), dur=libra + 0.1)
+    assert r.lista and est.revision(r)(0.0) == (est.TRABAJANDO, "lleva el pack a C1")
+    r, _, _ = _revisar(VistaPack("F1", 6, True), dur=libra + G_REV.sale / 0.25 + 0.1)
+    assert r.lista and est.revision(r)(0.0)[0] == est.ESPERA
 
 
 def test_la_cinta_se_detiene_con_el_pack_frente_al_empujador():

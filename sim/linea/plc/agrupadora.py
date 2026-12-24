@@ -22,6 +22,7 @@ tiempo de sellado el grupo es un solo cuerpo (`sellado`), y sale cuando C1 tiene
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .abastecimiento import Secuencia
@@ -139,6 +140,7 @@ class Agrupadora(_ConCinta):
         self._encoder = 0.0                                  # del carril, en el scan anterior
         self._formatos: list[str] = []                       # las que llegaron, en orden
         self._fila_previa = False
+        self._t_llegada = -math.inf                          # s, cuándo llegó la última a la fotocélula
         self._falla_llegada = ""
 
     # --- lo que avisan las demás estaciones --------------------------------------------------
@@ -161,6 +163,12 @@ class Agrupadora(_ConCinta):
         juntas = self.en_fila + self.empujadas * self.g.fila
         return not self.motivo_falla and self.en_camino + juntas + 1 <= self.g.cajas + self.g.fila
 
+    @property
+    def acercando(self) -> bool:
+        """El carril, que no para entre una fila y otra, trae una caja."""
+        return self.carril.vel > 0.0 and (any(x.salida <= 0.0 for x in self._esperadas)
+                                          or self.t - self._t_llegada < self.g.largo_caja / self.carril.v_marcha + T_ASIENTO)
+
     # --- secuencia -----------------------------------------------------------------------------
 
     def scan(self, t: float) -> None:
@@ -179,6 +187,7 @@ class Agrupadora(_ConCinta):
         if self.e.fila and not self._fila_previa:
             self.en_camino -= 1
             self.en_fila += 1
+            self._t_llegada = self.t
             if self._esperadas and self._esperadas[0].salida <= 0.0 and self._esperadas[0].carril <= TOL_LLEGADA:
                 self._formatos.append(self._esperadas.pop(0).formato)
             else:
