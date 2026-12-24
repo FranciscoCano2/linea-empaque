@@ -4,7 +4,7 @@
 
 ¿El paletizador tiene el mismo nivel que el SCARA, y la línea decide sola si conviene poner las cajas acostadas o de canto, según el criterio de `docs/fase-5.md`?
 
-**Respuesta corta:** sí en todo lo medido. En 10 minutos, las dos líneas completan un palet y lo cambian, el paletizador no toca nada y ninguna caja vuelca. **Falta la lectura de fps en el celular del autor: hasta tenerla, F5 no está cerrada.**
+**Respuesta corta:** sí. Se cumplen todos los criterios: en 10 minutos, las dos líneas completan un palet y lo cambian, el paletizador no toca nada y ninguna caja vuelca. El reproductor sigue a 60 fps en el celular del autor. **F5 queda cerrada** (23/12/2026).
 
 ## Contexto
 
@@ -61,7 +61,7 @@ La línea ya completaba un palet, pero el paletizador solo tenía la herramienta
 | --- | --- | --- |
 | F1 y F2, idénticos a la referencia | Los cuatro universos, y también los tres `linea-*` de F4: mismos movimientos | Sí |
 | Precálculo de `linea-corto`, como mucho 10 % más que antes de F5 | 0,5 % más (ver "Costo de F5 en el precálculo") | Sí |
-| 30 fps o más en el celular del autor | Pendiente | **Falta** |
+| 30 fps o más en el celular del autor | 60 fps con `linea-canto`, leídos por el autor el 23/12/2026, por la red local | Sí |
 
 Lo que usa cada eje del paletizador en 10 minutos, contra su límite (el mayor de las dos líneas):
 
@@ -123,7 +123,7 @@ La hizo un subagente (Opus) que no escribió el código: 0 hallazgos críticos, 
 
 ## Recomendación
 
-Cerrar F5 cuando esté la lectura del celular y seguir con F6, el modo pack, que cierra la v0.1. La propuesta está en `docs/fase-6.md`. Conviene empezar por la prueba corta de la agrupadora: en F5, los dos problemas que más costaron salieron de cajas que se tocaban con algo.
+Cerrar F5 y seguir con F6, el modo pack, que cierra la v0.1. La propuesta está en `docs/fase-6.md`. Conviene empezar por la prueba corta de la agrupadora: en F5, los dos problemas que más costaron salieron de cajas que se tocaban con algo.
 
 ## Fuentes
 

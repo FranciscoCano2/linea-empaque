@@ -1,6 +1,6 @@
 # F5 · Paletizador, optimizador de acomodo y volteador
 
-> **Estado:** consigna confirmada por el autor el 23/12/2026, con las cinco decisiones como están.
+> **Estado:** fase cerrada el 23/12/2026 (`docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`). Consigna confirmada por el autor el mismo día, con las cinco decisiones como están.
 
 ## Objetivo
 

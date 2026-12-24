@@ -4,7 +4,7 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
 - Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
-- Fase actual: **F5 · Paletizador, optimizador de acomodo y volteador**. Consigna: `docs/fase-5.md` (confirmada el 23/12/2026). F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
+- Fase actual: **ninguna en curso**. Sigue F6 · Modo pack simple (cierre de la v0.1), con la consigna por confirmar: `docs/fase-6.md`. F5 cerrada: `docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`. F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
 - **Cambio de plan del autor (22/12/2026):** primero la línea completa en versión simple, de punta a punta, y después mejorar cada parte. Lo adelantado de F4 y F5 está en `docs/linea-completa.md`.
 - Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, que se cierra en F6. No el sistema completo.
 
@@ -115,7 +115,7 @@ linea-empaque/
 - [x] F2 · Delta
 - [x] F3 · PLC virtual y HMI en el reproductor
 - [x] F4 · SCARA y caja de envío
-- [ ] F5 · Paletizador, optimizador de acomodo y volteador (paletizador y cambio de palet adelantados)
+- [x] F5 · Paletizador, optimizador de acomodo y volteador
 - [ ] F6 · Modo pack simple (cierre de la v0.1)
 - [ ] F7 · Optimización, catálogo y publicación
 - [ ] F8 · Visión real
