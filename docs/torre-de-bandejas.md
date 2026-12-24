@@ -1,6 +1,6 @@
 # Torre de bandejas y cinco formatos
 
-> **Estado:** propuesta del 24/12/2026, a pedido del autor. No se empieza hasta que la confirme. Todo lo medido acá son cuentas, no simulación.
+> **Estado:** confirmada por el autor el 24/12/2026, con las cinco decisiones como están. Es la primera etapa de F7. Las cuentas de esta propuesta son sin física; lo simulado está al final.
 
 ## El problema
 
@@ -53,7 +53,7 @@ La cuenta de "como hoy" cambia la bandeja en 1,3 s, lo que tarda C2. Con los tre
 - **SCARA, caja de envío, formadora, cerradora y palet:** mismas máquinas, con medidas nuevas.
 - **PLC y HMI:** planificador con varias bandejas abiertas, una estación nueva para la torre, y la receta y el avance de cada base a la vista.
 
-## Decisiones a confirmar
+## Decisiones confirmadas (24/12/2026)
 
 1. **Kits de 3 cajas, elegidas entre 5 formatos.** La alternativa es que cada kit lleve las 5. En ese caso la bandeja mide unos 445 mm, entran menos bases al alcance del delta y el SCARA necesita 5 ventosas.
 2. **Cuatro bases sobre C2,** y no el mueble de cajones.
@@ -61,7 +61,7 @@ La cuenta de "como hoy" cambia la bandeja en 1,3 s, lo que tarda C2. Con los tre
 4. **Universo nuevo, `linea-torre`.** Cuando esté probado, reemplaza a `linea-suelto` en el catálogo. `linea-canto` y `linea-pack` siguen como están.
 5. **Va antes que la búsqueda de parámetros de F7.** Optimizar la línea actual sería trabajo que después no sirve.
 
-## Tareas, si se confirma
+## Tareas
 
 - [ ] Formatos, bandeja y caja de envío nuevos en una disposición propia (agente: sonnet)
 - [ ] Banco de una base: bajar a un hueco y subir una vacía (agente: opus)

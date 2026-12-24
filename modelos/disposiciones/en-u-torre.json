@@ -1,0 +1,32 @@
+{
+  "base": "en-u-completa.json",
+  "nombre": "en-u-torre",
+  "descripcion": "La celda completa con una torre de bandejas en lugar del pulmón: cuatro bases elevadas sobre C2, cada 285 mm, todas al alcance del delta. Cada base toma la bandeja por sus alas con dos rieles, uno a cada costado: arriba el delta la llena, y al completarse baja a un hueco de C2. Los kits de las otras bases pasan por debajo de las que están arriba y entre los rieles de las que están abajo. El delta tiene brazos de 450 y 950 mm para llegar a las cuatro, y el pórtico es 190 mm más alto para que los codos pasen por debajo de las vigas. C2 y los elevadores se corren para que sus puestos coincidan con las bases.",
+  "pulmon": null,
+  "cintas": {
+    "c2": {"desde_mm": [3042.5, 550], "hasta_mm": [207.5, 550]},
+    "vuelta": {"desde_mm": [207.5, 550], "hasta_mm": [3042.5, 550]}
+  },
+  "delta": {
+    "brazo_mm": 450,
+    "antebrazo_mm": 950,
+    "zona_z_mm": [800, 1050], "portico_mm": {"alto": 2250}
+  },
+  "zonas": {
+    "delta": {"radio_mm": 600}
+  },
+  "elevadores": {
+    "x_baja_mm": 52.5,
+    "x_sube_mm": 3197.5
+  },
+  "torre": {
+    "bases_x_mm": [2907.5, 2622.5, 2337.5, 2052.5],
+    "ala_mm": 10,
+    "ala_z_mm": [10, 15],
+    "riel_z_mm": [2, 7],
+    "riel_largo_mm": 250,
+    "luz_costado_mm": 2.5,
+    "luz_mm": 13,
+    "t_mov_s": 0.4
+  }
+}

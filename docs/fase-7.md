@@ -18,6 +18,10 @@ Criterio del anteproyecto: el catálogo anda desde la URL pública y cada univer
 
 Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el momento.
 
+## Primera etapa: torre de bandejas y cinco formatos
+
+Pedida y confirmada por el autor el 24/12/2026: `docs/torre-de-bandejas.md`. Va antes que la búsqueda de parámetros, y `linea-torre` reemplaza a `linea-suelto` en el catálogo cuando esté probada.
+
 ## Tareas
 
 - [x] Que la secuencia de cajas no dependa de los rechazos en los universos sueltos. Sin esto, los candidatos no se comparan con las mismas cajas (agente: opus)

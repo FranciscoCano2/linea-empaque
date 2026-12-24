@@ -211,6 +211,26 @@ class Elevadores:
 
 
 @dataclass(frozen=True)
+class TorreD:
+    """Bases elevadas sobre C2, bajo el delta: cada una sube y baja una bandeja tomada por sus alas."""
+    bases: tuple[float, ...]         # m, x del centro de cada una, en el sentido de avance de C2
+    ala: float                       # m que sale el ala a cada costado de la bandeja
+    ala_z: tuple[float, float]       # m sobre el apoyo de la bandeja: cara de abajo y de arriba del ala
+    riel_z: tuple[float, float]      # m sobre C2, con la base abajo: cara de abajo y de arriba del riel
+    riel_largo: float                # m
+    luz_costado: float               # m entre el riel y el costado de la bandeja
+    luz: float                       # m entre el kit más alto que pasa por C2 y la bandeja de arriba
+    t_mov: float                     # s
+
+    def z_bandeja(self, alto_kit: float) -> float:
+        """Altura sobre C2 del apoyo de una bandeja en una base arriba. `alto_kit`: bandeja y caja más alta."""
+        return alto_kit + self.luz
+
+    def carrera(self, alto_kit: float) -> float:
+        return self.z_bandeja(alto_kit) + self.ala_z[0] - self.riel_z[1]
+
+
+@dataclass(frozen=True)
 class FormadoraD:
     """Túnel que arma la caja de envío desde una plancha, y el cargador de planchas al costado."""
     largo: float             # m
@@ -279,6 +299,7 @@ class Disposicion:
     formadora: FormadoraD | None = None
     transportador: TransportadorPalets | None = None
     volteador: VolteadorD | None = None
+    torre: TorreD | None = None              # bases elevadas donde el delta arma varios kits a la vez
     agrupadora: AgrupadoraD | None = None
     tolva_packs: tuple[float, float, float, float, float, float] | None = None      # como `tolva`: los packs rechazados
 
@@ -323,8 +344,10 @@ def _leer(ruta: Path) -> dict:
         return cfg
 
     def mezclar(a: dict, b: dict) -> dict:
-        return {**a, **{k: mezclar(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
-                        for k, v in b.items()}}
+        # una clave en null saca la de la base
+        out = {**a, **{k: mezclar(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+                       for k, v in b.items()}}
+        return {k: v for k, v in out.items() if v is not None}
     return mezclar(_leer(ruta.parent / cfg.pop("base")), cfg)
 
 
@@ -436,6 +459,12 @@ def cargar(ruta: str | Path) -> Disposicion:
         disp = dataclasses.replace(disp, agrupadora=AgrupadoraD(
             a["carril"], a["grupo"], a["tunel"], a["revision"], float(a["rampa_carril_m_s2"]), float(a["rampa_m_s2"]),
             _cargar_compuerta(a["tope"], a["grupo"]), _mm(a["camara_mm"]), a["alto_tunel_mm"] / 1000))
+    if "torre" in cfg:
+        t = cfg["torre"]
+        par = lambda n: (t[n][0] / 1000, t[n][1] / 1000)      # noqa: E731
+        disp = dataclasses.replace(disp, torre=TorreD(
+            tuple(x / 1000 for x in t["bases_x_mm"]), t["ala_mm"] / 1000, par("ala_z_mm"), par("riel_z_mm"),
+            t["riel_largo_mm"] / 1000, t["luz_costado_mm"] / 1000, t["luz_mm"] / 1000, float(t["t_mov_s"])))
     verificar(disp)
     return disp
 
@@ -492,6 +521,15 @@ def verificar(disp: Disposicion) -> None:
         s = t.avance(v.esquina)
         if s - v.base < 0 or s + v.frente > t.largo or t.banda is None or t.banda / 2 > Y_DEDOS - ANCHO_DEDO / 2 - 0.001:
             raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
+    if disp.torre is not None:
+        t = disp.torre
+        c2 = disp.cintas["c2"]
+        if disp.delta is None or disp.pulmon is not None:
+            raise ValueError(f"disposición {disp.nombre}: la torre es del delta y reemplaza al pulmón")
+        if len(t.bases) < 2 or any(np.diff(t.bases) * c2.direccion[0] <= 0) or np.ptp(np.diff(t.bases)) > 1e-9:
+            raise ValueError(f"disposición {disp.nombre}: las bases de la torre van a la misma distancia una de otra, en el sentido de C2")
+        if not 0 < t.riel_z[0] < t.riel_z[1] < t.ala_z[0] < t.ala_z[1] or t.riel_largo >= abs(t.bases[1] - t.bases[0]):
+            raise ValueError(f"disposición {disp.nombre}: con la base abajo, los rieles quedan entre C2 y las alas de la bandeja")
     if disp.agrupadora is not None:
         a = disp.agrupadora
         if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "r_pack", "r_fila", "s3"} <= set(disp.sensores) \
