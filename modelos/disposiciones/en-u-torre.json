@@ -4,6 +4,13 @@
   "descripcion": "La celda completa con cuatro puestos de armado entre C1 y C2, cada 300 mm, en lugar del pulmón y de los elevadores. En cada puesto, la bandeja que llena el delta se apoya por sus alas en dos rieles con rodillos, y debajo espera una de repuesto sobre una horquilla. Al completarse, un empujador la pasa de costado a un hueco de C2. Una sola torre de vacías, al lado de los puestos, suelta las bandejas de a una sobre la cinta de abajo, que las reparte. En la otra punta, después del SCARA, el apilador junta las vacías, y con pocas en la torre su pila va a reponerla.",
   "pulmon": null,
   "elevadores": null,
+  "empujador": {"poste_mm": 20},
+  "empujadores": {
+    "desvio": {"cinta": "c1", "pos_mm": [2737, 0], "largo_mm": 120, "alto_mm": 30, "carrera_mm": 240, "t_salida_ms": 350, "t_espera_ms": 10,
+               "empuja_hacia": [0, -1], "cilindro_delgado_mm": [43, 280, 10]}
+  },
+  "formadora": {"largo_mm": 570, "techo_mm": [130, 160], "t_forma_s": 1.5, "cargador_mm": [-322, 1825],
+                "luz_plancha_mm": 5, "despegue_mm": 10, "t_carro_s": 1.0, "t_cargador_s": 0.3},
   "cintas": {
     "c2": {"desde_mm": [3080, 550], "hasta_mm": [-220, 550]},
     "vuelta": null,

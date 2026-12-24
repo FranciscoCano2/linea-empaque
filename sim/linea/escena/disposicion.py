@@ -99,6 +99,10 @@ class Empujador:
     t_salida: float          # s que tarda en salir toda la carrera (y lo mismo en volver)
     t_espera: float          # s que queda afuera
     hacia: np.ndarray        # vector unitario en el plano
+    # donde no entra el cilindro común con su poste: uno delgado, tomado por el frente. m: cuánto va corrido del centro de
+    # la paleta a lo largo de la cinta, largo y radio
+    delgado: tuple[float, float, float] | None = None
+    poste: float = 0.06      # m, del borde de la cinta al eje del poste del cilindro común
 
 
 @dataclass(frozen=True)
@@ -494,7 +498,8 @@ def _cargar_empujador(e: dict) -> Empujador:
     hacia = np.asarray(e["empuja_hacia"], dtype=float)
     return Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
                      e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
-                     hacia / np.linalg.norm(hacia))
+                     hacia / np.linalg.norm(hacia), tuple(v / 1000 for v in e["cilindro_delgado_mm"]) if "cilindro_delgado_mm" in e else None,
+                     e.get("poste_mm", 60) / 1000)
 
 
 def _cargar_pulmon(c: dict) -> Pulmon:
@@ -901,11 +906,36 @@ def _armar_empujador(w, nombre: str, e: Empujador, t: Tramo, zc: float, caja_fij
     b.add_geom(name=nombre, type=mujoco.mjtGeom.mjGEOM_BOX, size=[e.largo / 2, 0.01, e.alto / 2],
                mass=2.0, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001],
                group=grupo)
+    if e.delgado is not None:
+        _armar_cilindro_delgado(w, b, nombre, e, t, zc, reposo, caja_fija)
+        return
     cuerpo_fijo = reposo - e.hacia * 0.06
     z_cil = zc + e.alto / 2 + 0.002
     caja_fija(f"{nombre}_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
-    caja_fija(f"{nombre}_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
+    caja_fija(f"{nombre}_soporte", [*(reposo - e.hacia * e.poste), (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
               choca=False)
+
+
+def _armar_cilindro_delgado(w, b, nombre: str, e: Empujador, t: Tramo, zc: float, reposo: np.ndarray, caja_fija) -> None:
+    """Entra entre dos puestos de bandejas, por encima de los rieles, y lo sostiene una escuadra del bastidor de la cinta."""
+    corrido, largo, r = e.delgado
+    if largo < e.carrera + 0.03 or 2 * abs(corrido) + 0.02 > e.largo:
+        raise ValueError(f"{nombre}: el cilindro es más corto que la carrera, o empuja afuera de la paleta")
+    z = zc + 0.014 + r
+    atras = -e.hacia * 0.012                                     # la cara de atrás de la paleta, en el plano
+    centro = reposo + atras + t.direccion * corrido - e.hacia * largo / 2
+    w.add_geom(name=f"{nombre}_cilindro", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[*map(float, centro), z], quat=_quat_eje(e.hacia),
+               size=[r, largo / 2, 0.0], rgba=ACERO, contype=0, conaffinity=0)
+    ca, sa = math.cos(t.angulo), math.sin(t.angulo)
+    # el vástago sale con la paleta, adentro del cilindro cuando está en reposo
+    q = atras + t.direccion * corrido - e.hacia * (e.carrera / 2)
+    local = [ca * q[0] + sa * q[1], -sa * q[0] + ca * q[1], z - (zc + e.alto / 2 + 0.002)]
+    eje = np.array([ca * e.hacia[0] + sa * e.hacia[1], -sa * e.hacia[0] + ca * e.hacia[1]])
+    b.add_geom(name=f"{nombre}_vastago", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=list(map(float, local)), quat=_quat_eje(eje),
+               size=[0.4 * r, e.carrera / 2, 0.0], mass=0.0, rgba=ACERO, contype=0, conaffinity=0)
+    alto = z - (zc - 0.05)
+    pie = reposo + atras + t.direccion * corrido - e.hacia * 0.012
+    caja_fija(f"{nombre}_escuadra", [*pie, z - alto / 2], [r, 0.010, alto / 2], t.angulo, rgba=GRIS_MOTOR, choca=False)
 
 
 # volteador: medidas de la L, a cada lado de la banda
