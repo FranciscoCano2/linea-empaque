@@ -98,7 +98,7 @@ Lo que se comprobó en la escena:
 - **Delta:** pasa a 29 mm o más de los rieles y los empujadores (45 s de marcha).
 - **Mecanismos:** en todo su recorrido no tocan nada fijo. Hubo que cambiar dos cosas de la planta: el cilindro del desvío al retorno ocupaba el lugar del puesto 2, y ahora es uno delgado que entra entre las bandejas de los puestos 1 y 2; y el poste del empujador de rechazo cruzaba la cinta de abajo.
 - **Formadora:** había quedado en el lugar de la caja vieja y armaba la nueva 27 mm corrida. Ahora el código no deja arrancar si no coincide con el primer puesto de C3.
-- **Paradas de emergencia:** tres en 45 s, sin fallas y con todas las bandejas en su lugar.
+- **Paradas de emergencia:** si la parada caía justo al comienzo de un empuje, la bandeja recién impulsada seguía rodando sola hasta 80 mm. Al volver la marcha el empujador la golpeaba y corría las cajas. Los rodillos de los puestos y del apilador tienen ahora un **freno a resorte**, que se aprieta solo cuando se corta la marcha.
 
 ## En el reproductor
 

@@ -18,6 +18,7 @@ from . import disposicion as dm
 from .abastecimiento import MecanismoGrabado, _Junta
 
 MU_RODILLOS = 0.01           # resistencia a rodar de los rieles; los de la torre son uñas comunes
+MU_FRENO = 0.4               # con los rodillos frenados: el freno a resorte se aprieta solo cuando se corta la marcha
 MU_UNAS = 0.6
 JUEGO = 0.0005               # m entre el empujador y la bandeja
 ANTICIPO = 0.0015            # m antes de su lugar donde el sensor de la estación ve la bandeja: lo que tarda en frenar
@@ -109,6 +110,7 @@ class _Mecanismo:
     def __init__(self, m, nombre: str, estacion, tm: Tiempos, apertura: float, carrera: float):
         self.e, self.tm, self.apertura, self.carrera = estacion, tm, apertura, carrera
         self.rieles = [_Junta(m, f"{nombre}_riel_{q}") for q in (0, 1)]
+        self.rodillos = [m.geom(f"{nombre}_riel_{q}").id for q in (0, 1)] if carrera else []
         self.horquilla = _Junta(m, f"{nombre}_horquilla")
         self.empujador = _Junta(m, f"{nombre}_empujador") if carrera else None
 
@@ -149,6 +151,8 @@ class CircuitoPuestos:
                            for (n, _, lado, _), e in zip(_estaciones(disp), self.x)]
         self.bandejas: list = []
         self.cuerpos = np.empty(0, dtype=int)
+        self.friccion, self.rodillos = m.geom_friction, [g for x in self.mecanismos for g in x.rodillos]
+        self.frenados = False
         self.con_resto = 0
         self.quieta = True
 
@@ -223,6 +227,10 @@ class CircuitoPuestos:
         return out
 
     def mover(self, tm: float, ritmo: float, d: mujoco.MjData) -> None:
+        # en una parada, una bandeja recién empujada seguiría rodando sola y el empujador la golpearía al volver
+        if self.frenados != (ritmo < 1.0):
+            self.frenados = not self.frenados
+            self.friccion[self.rodillos, 0] = MU_FRENO if self.frenados else MU_RODILLOS
         for x in self.mecanismos:
             x.mover(tm, ritmo, d)
 

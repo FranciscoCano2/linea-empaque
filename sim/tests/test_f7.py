@@ -17,7 +17,7 @@ import pytest
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts")]
 
-from criterio_f3 import Movimiento  # noqa: E402
+from criterio_f3 import QUIETA, QUIETA_MM, Movimiento, Quietud  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
@@ -520,7 +520,7 @@ def test_el_delta_dice_que_caja_le_falta():
 
 # --- la línea entera -----------------------------------------------------------------------------
 
-PARADAS = (Parada(12.9, 14.4, 14.9, 15.4), Parada(20.2, 21.7, 22.2, 22.7))      # con un cambio de bandeja en curso
+PARADAS = (Parada(12.8, 14.3, 14.8, 15.3), Parada(20.2, 21.7, 22.2, 22.7))      # la primera, con una bandeja recién empujada; la otra, con un cambio en curso
 
 
 @pytest.fixture(scope="module")
@@ -532,14 +532,15 @@ def corta(torre, tmp_path_factory):
     sop = {**torre.soportes, "bandeja": dataclasses.replace(torre.soportes["bandeja"], grupo=20)}
     vistas = []
     corta_ = dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS)
-    mov = Movimiento(corta_)
+    mov, quietud = Movimiento(corta_), Quietud(PARADAS)
 
     def mirar(t, m, d, *piezas):
         mov(t, m, d, *piezas)
+        quietud(t, m, d, *piezas)
         if round(t * 1000) % 50 == 0:
             vistas.append((t, d.qpos.copy()))
     r = correr_linea(corta_, mirar)
-    r.vistas, r.movimiento = vistas, mov
+    r.vistas, r.movimiento, r.quietud = vistas, mov, quietud
     return r
 
 
@@ -593,6 +594,14 @@ def test_el_guion_mueve_los_mecanismos_como_la_simulacion(corta):
     torre_js, bandeja = enc["torre"], enc["formas"]["bandeja"]
     assert torre_js["aviso"] == 3 and torre_js["bandejas"][0] == [0.0, 4] and max(n for _, n in torre_js["bandejas"]) >= 10
     assert bandeja["tipo"] == "compuesta" and len(bandeja["partes"]) == 2
+
+
+def test_una_bandeja_recien_empujada_no_sigue_rodando_en_una_parada(corta):
+    """Sin el freno de los rodillos rueda sola (21 mm acá, 80 en una corrida larga), y al volver la marcha el empujador la golpea."""
+    q = corta.quietud
+    assert q.maquinas_mm < QUIETA_MM and q.cajas < QUIETA and q.corrida_mm < 1.0
+    empujes = [mv[0] for x in corta.final.mecanismos if x.cuerpo.startswith("puesto_") and x.cuerpo.endswith("_empujador") for mv in x.movimientos if mv[1] == 1]
+    assert any(0.0 < PARADAS[0].t - t < 0.2 for t in empujes), "la parada ya no cae al comienzo de un empuje"
 
 
 def test_nada_se_mueve_sin_que_su_estacion_figure_trabajando(corta):
