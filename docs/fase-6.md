@@ -1,6 +1,6 @@
 # F6 · Modo pack simple (cierre de la v0.1)
 
-> **Estado:** propuesta, sin confirmar. No se empieza hasta que el autor confirme la consigna y sus decisiones.
+> **Estado:** consigna confirmada por el autor el 23/12/2026, con las seis decisiones como están.
 
 ## Objetivo
 
@@ -23,7 +23,7 @@ Cuentas hechas con las medidas actuales:
 - **Hace falta lugar.** Agrupadora, túnel, cámara 2 y su rechazo van entre la balanza y C1. Hoy ahí está solo la salida, de 480 mm.
 - **Acostado gana siempre.** Con packs de hasta 100 × 138 × 40 mm entran 4 kits acostados y ninguno de canto. El volteador no se usa en este modo.
 
-## Decisiones para confirmar
+## Decisiones confirmadas con la consigna (23/12/2026)
 
 1. **Un universo nuevo, `linea-pack`, con cajas chicas:** 50 × 46 mm y 20, 30 y 40 mm de alto. El pack ocupa 100 × 138 mm, lo mismo que una F3 de hoy. Así el delta, el SCARA y las bandejas quedan como están.
    - **La alternativa** es agrandar bandejas, pinza y caja de envío para packs de las cajas actuales. Se ve más, pero obliga a rehacer la geometría de C2, los elevadores y C3.
