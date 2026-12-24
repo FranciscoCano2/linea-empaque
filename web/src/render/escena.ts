@@ -7,9 +7,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { carreraVentosa, ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
 import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
 import { ID_SOPORTES } from '../reproductor/guion';
-import type { CintaGuion, Forma, FormaCompuesta, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
+import type { CintaGuion, Forma, FormaCompuesta, FormaPack, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
+import { cajaEnPack, filmEntero, filmRoto, leerPacks, type Packs, type Parte } from '../reproductor/packs';
 import { tiempoMaquina } from '../reproductor/plc';
 
 const PERIODO_TEXTURA = 0.1; // m: una franja de la cinta cada 10 cm
@@ -30,6 +31,11 @@ export class Escena {
   private readonly escena = new THREE.Scene();
   private readonly controles: OrbitControls;
   private readonly instancias = new Map<string, THREE.InstancedMesh>();
+  // modo pack: las cajas y el film son un cubo de medias 1 que se estira a cada parte
+  private readonly packs: Packs;
+  private readonly cajasPack = new Map<FormaPack, THREE.InstancedMesh>();
+  private film?: THREE.InstancedMesh;
+  private readonly parte = new THREE.Matrix4();
   private readonly cintas: CintaDibujada[] = [];
   private readonly mecanismos: MecanismoDibujado[] = [];
   private readonly delta: THREE.Group[] = []; // en el orden de PIEZAS_DELTA
@@ -49,6 +55,7 @@ export class Escena {
   visibles = 0;
 
   constructor(contenedor: HTMLElement, private readonly guion: Guion) {
+    this.packs = leerPacks(guion.encabezado);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -237,38 +244,68 @@ export class Escena {
 
   private armarPiezas(): void {
     const { formas, max_en_escena } = this.guion.encabezado;
+    const instanciar = (geo: THREE.BufferGeometry, mat: THREE.Material, cuantas: number): THREE.InstancedMesh => {
+      const im = new THREE.InstancedMesh(geo, mat, cuantas);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.castShadow = im.receiveShadow = true;
+      im.frustumCulled = false;
+      im.count = 0;
+      this.escena.add(im);
+      return im;
+    };
+    if (this.guion.encabezado.packs) {
+      const mat = new THREE.MeshStandardMaterial({ color: 0xe8f4ff, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false });
+      this.film = instanciar(new THREE.BoxGeometry(2, 2, 2), mat, max_en_escena + 4);
+      this.film.castShadow = false; // la sombra ya la hacen las cajas
+    }
     for (const [nombre, f] of Object.entries(formas)) {
+      if (f.tipo === 'pack') {
+        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6 });
+        this.cajasPack.set(f, instanciar(new THREE.BoxGeometry(2, 2, 2), mat, (max_en_escena + 4) * f.fila * f.filas));
+        continue;
+      }
       const geo = geometriaForma(f);
       // la cinta de la caja cerrada va en el color de los vértices
       const color = f.tipo === 'compuesta' ? new THREE.Color(1, 1, 1) : new THREE.Color(f.color[0], f.color[1], f.color[2]);
       const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, vertexColors: f.tipo === 'caja_cerrada' || f.tipo === 'compuesta' });
-      const im = new THREE.InstancedMesh(geo, mat, max_en_escena + 4);
-      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.frustumCulled = false;
-      im.count = 0;
-      this.instancias.set(nombre, im);
-      this.escena.add(im);
+      this.instancias.set(nombre, instanciar(geo, mat, max_en_escena + 4));
     }
+  }
+
+  /** Agrega una parte de la pieza que está en `matriz`. */
+  private ponerParte(im: THREE.InstancedMesh, { centro, medias }: Parte): void {
+    if (im.count >= im.instanceMatrix.count) return;
+    this.parte.makeScale(...medias).setPosition(...centro).premultiply(this.matriz);
+    im.setMatrixAt(im.count++, this.parte);
   }
 
   /** Pone cada pieza viva en su pose del instante `t` y dibuja. */
   dibujar(t: number): void {
-    for (const im of this.instancias.values()) im.count = 0;
+    const dibujos = [...this.instancias.values(), ...this.cajasPack.values(), ...(this.film ? [this.film] : [])];
+    for (const im of dibujos) im.count = 0;
     let visibles = 0;
     const tm = tiempoMaquina(this.guion.encabezado.plc, t);
     for (const p of piezasActivas(this.guion, t)) {
+      const f = this.guion.encabezado.formas[p.forma];
       const im = this.instancias.get(p.forma);
-      if (!im || im.count >= im.instanceMatrix.count) continue;
+      if (f?.tipo !== 'pack' && (!im || im.count >= im.instanceMatrix.count)) continue;
       poseEn(this.guion, p, t, this.pos, this.quat);
       this.p.set(this.pos[0], this.pos[1], this.pos[2]);
       this.q.set(this.quat[0], this.quat[1], this.quat[2], this.quat[3]);
       this.matriz.compose(this.p, this.q, this.uno);
-      im.setMatrixAt(im.count++, this.matriz);
+      if (f?.tipo === 'pack') {
+        const lugares = this.packs.lugares.get(p.id) ?? [];
+        for (const n of lugares) this.ponerParte(this.cajasPack.get(f)!, cajaEnPack(f, n));
+        this.ponerParte(this.film!, filmEntero(f));
+        visibles += lugares.length;
+        continue;
+      }
+      im!.setMatrixAt(im!.count++, this.matriz);
+      const suelta = this.packs.sueltas.get(p.id);
+      if (suelta && t >= suelta.desde) this.ponerParte(this.film!, filmRoto(suelta.forma, suelta.lugar));
       if (p.id < ID_SOPORTES) visibles++; // cajas de producto, sin bandejas, cartones ni palets
     }
-    for (const im of this.instancias.values()) im.instanceMatrix.needsUpdate = true;
+    for (const im of dibujos) im.instanceMatrix.needsUpdate = true;
     for (const c of this.cintas) {
       // la textura se corre con la cinta: avance / periodo, en vueltas de textura
       c.textura.offset.x = -(posicionCinta(c.cinta, tm) / PERIODO_TEXTURA) % 1;

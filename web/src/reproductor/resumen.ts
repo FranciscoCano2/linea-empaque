@@ -4,13 +4,14 @@
 import type { Encabezado } from './guion';
 import { ultimoHasta } from './movimientos';
 
-export type TipoHito = 'rechazo' | 'interrumpido' | 'cierre' | 'palet' | 'parada' | 'marcha';
+export type TipoHito = 'rechazo' | 'interrumpido' | 'pack' | 'cierre' | 'palet' | 'parada' | 'marcha';
 export interface Hito {
   t: number;
   tipo: TipoHito;
+  detalle?: string;
 }
 
-/** Marcas de la línea de tiempo, en orden. El rechazo va cuando la balanza decide. */
+/** Marcas de la línea de tiempo, en orden. Los rechazos van cuando deciden la balanza o la revisión de packs. */
 export function hitos(enc: Encabezado): Hito[] {
   const de = (tipo: TipoHito, ts: number[] = []): Hito[] => ts.map((t) => ({ t, tipo }));
   const cortados = new Set(enc.plc?.pesajes_interrumpidos);
@@ -18,6 +19,7 @@ export function hitos(enc: Encabezado): Hito[] {
   return [
     ...de('rechazo', rechazados.filter((p) => !cortados.has(p[4])).map((p) => p[0])),
     ...de('interrumpido', rechazados.filter((p) => cortados.has(p[4])).map((p) => p[0])),
+    ...(enc.packs ?? []).flatMap(({ revision: r }): Hito[] => (r?.[1] ? [{ t: r[0], tipo: 'pack', detalle: r[1] }] : [])),
     ...de('cierre', enc.final?.cierres_s),
     ...de('palet', enc.final?.palets_s),
     ...de('parada', enc.plc?.paradas.map((p) => p[0])),

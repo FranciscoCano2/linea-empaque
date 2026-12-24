@@ -16,6 +16,7 @@ import { crear, escribir, minutos } from './util';
 const NOMBRE_HITO: Record<TipoHito, string> = {
   rechazo: 'Caja rechazada',
   interrumpido: 'Pesaje interrumpido por la parada',
+  pack: 'Pack rechazado',
   cierre: 'Caja de envío cerrada',
   palet: 'Palet completo',
   parada: 'Parada de emergencia',
@@ -55,6 +56,7 @@ export class Mesa {
 
   constructor(private readonly app: HTMLElement, private readonly reloj: Reloj, private readonly enc: Encabezado, private readonly bytes: number) {
     app.append(this.escena);
+    if (enc.packs) app.dataset.modo = 'pack';
     app.insertAdjacentHTML(
       'beforeend',
       `<div class="universo">
@@ -84,7 +86,7 @@ export class Mesa {
     const mesa = this.$('.mesa');
     if (enc.plc) mesa.append((this.registrador = new Registrador(enc.plc, reloj.duracion)).raiz);
     if (enc.pesajes && enc.config) mesa.append((this.pesos = new Pesos(enc)).raiz);
-    if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config).raiz);
+    if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
     this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
     if (enc.pesajes) this.armarCuentas();
     this.armarMando();
@@ -106,6 +108,7 @@ export class Mesa {
       ['rechazadas', (t) => c(t).rechazadas],
     ];
     if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push(['pesajes interrumpidos', (t) => c(t).interrumpidas ?? 0, 'extra']);
+    if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], ['packs rechazados', (t) => c(t).packsRechazados ?? 0]);
     if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
     if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
     for (const [texto, valor, clase] of cuentas) {
@@ -147,7 +150,7 @@ export class Mesa {
       if (h.tipo === 'marcha') continue; // está a la vista en el registrador
       const m = crear('i', `marca ${h.tipo}`);
       m.style.left = `${(100 * h.t) / reloj.duracion}%`;
-      m.title = `${NOMBRE_HITO[h.tipo]}, ${minutos(h.t)}`;
+      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? ` ${h.detalle}` : ''}, ${minutos(h.t)}`;
       this.$('.marcas').append(m);
     }
   }

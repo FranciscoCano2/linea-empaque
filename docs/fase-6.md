@@ -47,10 +47,10 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Prueba corta: 6 cajas chicas contra los topes de la agrupadora, para ver si quedan alineadas. Quedan (ver abajo) (agente: opus)
 - [x] Generador por lotes, con reposición de rechazos (`Lotes`, en `sim/linea/escena/generador.py`) (agente: sonnet)
 - [x] Agrupadora: escena, estación del PLC y señales (`sim/linea/plc/agrupadora.py`, ver abajo) (agente: opus)
-- [x] Túnel: el grupo pasa a ser un cuerpo rígido. Falta dibujar el film, que va con el reproductor (agente: sonnet)
+- [x] Túnel: el grupo pasa a ser un cuerpo rígido. El film se dibuja en el reproductor (agente: sonnet)
 - [x] Cámara 2 simulada, con packs defectuosos y su rechazo (`sim/linea/plc/revision.py`, ver abajo) (agente: sonnet)
-- [ ] Universo `linea-pack`, con su disposición. Hechos los dos; falta la tolva de packs y la corrida de 10 minutos (agente: opus)
-- [ ] Reproductor y HMI: packs, estaciones nuevas y contador de packs (agente: sonnet)
+- [ ] Universo `linea-pack`, con su disposición. Hechos, con la tolva de packs. La corrida de 10 minutos no se traba, pero no completa el palet: falta decidir cómo se resuelve (ver abajo) (agente: opus)
+- [x] Reproductor y HMI: packs con su film, estaciones nuevas, contadores y marcas de packs, ayuda y catálogo (`web/src/reproductor/packs.ts`) (agente: sonnet)
 - [ ] `scripts/criterio_f6.py` (agente: sonnet)
 
 ## Prueba de la agrupadora (23/12/2026)
@@ -127,6 +127,18 @@ En el código es la **cámara de packs**: `camara2` ya es la que mide la pose so
 **La reposición:** un pack rechazado se repone con un lote entero, siempre el tercero después de él. Ese lote no empieza hasta que la revisión decidió. Así, la secuencia de cajas tampoco depende acá de cuándo se decide cada rechazo.
 
 Los defectos salen de una semilla propia (`pack.defectos` del universo): cambiarlos no cambia los pesos de las cajas.
+
+## La corrida de 10 minutos (24/12/2026)
+
+Lo que anda:
+
+- Sin fallas ni trabas. Salieron 78 packs; los 6 defectuosos terminaron en su tolva y ninguno bueno se rechazó.
+- La peor caja quedó a 0,16 mm de su lugar en el pack (límite: 2 mm).
+- El guion pesa 327 kB, 0,033 MB por minuto.
+
+**El palet queda en 6 de 9 cajas.** La cuenta de la decisión 4 no incluía lo que queda en camino. C2 y C3 avanzan de a un paso, cuando entra algo nuevo, así que siempre quedan 5 kits en C2 y 3 cajas cerradas en C3. Pasa igual en `linea-suelto` y `linea-canto`, pero ahí cada kit tarda entre 5 y 7 s y no se nota. Acá tarda 23,7 s.
+
+Para dejar 9 cajas sobre el palet hacen falta 9 × 2 + 3 × 2 + 5 = 29 kits. Son unos 12 minutos y medio (estimado con el ritmo medido, sin correrlo).
 
 ## Cierre de la fase (al final, todo junto)
 

@@ -10,6 +10,11 @@
     "descripcion": "Con cajas de otro tamaño conviene ponerlas de canto: un volteador las gira 90° y entran 6 kits por caja de envío en lugar de 4."
   },
   {
+    "nombre": "linea-pack",
+    "titulo": "Modo pack",
+    "descripcion": "Las cajas chicas se juntan de a seis y se envuelven en film. Una cámara saca los packs incompletos o con el film roto."
+  },
+  {
     "nombre": "linea-emergencia",
     "titulo": "Parada de emergencia",
     "descripcion": "La línea frena con los robots cargados, se rearma y sigue desde donde quedó."

@@ -126,6 +126,9 @@ export interface Contadores {
   /** Rechazadas porque una parada interrumpió su pesaje: no cuentan como defecto. */
   interrumpidas?: number;
   ultimoPeso: { formato: string; gramos: number; aceptada: boolean } | null;
+  // solo en modo pack
+  packs?: number; // los que pasaron la revisión
+  packsRechazados?: number;
   // solo con el delta
   kits?: number;
   enPulmon?: number;
@@ -152,6 +155,8 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
   const pulmonHasta: number[] = [];
   let hay = 0;
   for (const e of delPulmon) pulmonHasta.push((hay += e[1] === 'suelta' ? 1 : -1));
+  const tPacks = (bien: boolean): number[] => (enc.packs ?? []).filter((p) => p.revision && !p.revision[1] === bien).map((p) => p.revision![0]);
+  const [tBuenos, tMalos] = [tPacks(true), tPacks(false)];
   const fin = enc.final;
   const tPalet = (fin?.paletizadas ?? []).map((p) => p[0]);
   // cajas sobre el palet: la cuenta de la última que dejó, o cero si el palet ya salió
@@ -171,6 +176,7 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
       rechazadas: k + 1 - aceptadas - interrumpidas,
       ...(tCortadas.length && { interrumpidas }),
       ultimoPeso: u ? { formato: u[1], gramos: u[2], aceptada: u[3] === 1 } : null,
+      ...(enc.packs && { packs: ultimoHasta(tBuenos, t) + 1, packsRechazados: ultimoHasta(tMalos, t) + 1 }),
       ...(enc.delta && { kits: ultimoHasta(tKits, t) + 1, enPulmon: pulmonHasta[ultimoHasta(tPulmon, t)] ?? 0 }),
       ...(fin && {
         cajasEnvio: ultimoHasta(fin.cierres_s, t) + 1,

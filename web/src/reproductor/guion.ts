@@ -51,6 +51,25 @@ export interface Forma {
   color: [number, number, number, number];
 }
 
+/** Modo pack: `fila` cajas a lo largo y `filas` a lo ancho, envueltas en film. */
+export interface FormaPack {
+  tipo: 'pack';
+  medias: [number, number, number];
+  color: [number, number, number, number];
+  fila: number;
+  filas: number;
+}
+
+/** Un pack que salió del túnel. Con el film roto, sus cajas siguen sueltas y ninguna pieza lleva su id. */
+export interface PackGuion {
+  t: number;
+  id: number;
+  formato: string;
+  cajas: [number, number][]; // [id, lugar]
+  film: boolean; // entero
+  revision?: [number, string]; // [t, por qué se rechaza; vacío si está bien]
+}
+
 /** Varias cajas de colores que se mueven juntas (un palet, la bandeja del cargador). */
 export interface FormaCompuesta {
   tipo: 'compuesta';
@@ -196,7 +215,7 @@ export interface Encabezado {
   duracion_s: number;
   escena: GeomFijo[];
   cintas: CintaGuion[];
-  formas: Record<string, Forma | FormaCompuesta>;
+  formas: Record<string, Forma | FormaPack | FormaCompuesta>;
   max_en_escena: number;
   piezas: PiezaGuion[];
   // desde acá, solo en las líneas (v5)
@@ -211,9 +230,10 @@ export interface Encabezado {
   // si tiene el final: SCARA, cerradora y paletizador
   robots?: RobotGuion[];
   final?: FinalGuion;
+  packs?: PackGuion[]; // en modo pack
   acomodo?: AcomodoGuion;
   plc?: PlcGuion;
-  config?: { formatos: Record<string, { peso_g: number; sigma_g: number; medidas_mm: { avance: number; ancho: number; alto: number } }>; balanza: { tolerancia_sigma: number } }; // la del universo
+  config?: { pack?: { fila: number; filas: number }; formatos: Record<string, { peso_g: number; sigma_g: number; medidas_mm: { avance: number; ancho: number; alto: number } }>; balanza: { tolerancia_sigma: number } }; // la del universo
 }
 
 export interface Pieza extends PiezaGuion {

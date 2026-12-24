@@ -79,6 +79,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .marcas { position: absolute; left: 8px; right: 8px; top: 0; height: 13px; }
 .marca { position: absolute; bottom: 0; width: 2px; height: 7px; margin-left: -1px; background: var(--tinta-2); }
 .marca.rechazo, .marca.interrumpido { background: var(--rechazadas); }
+.marca.pack { height: 12px; width: 4px; background: var(--rechazadas); }
 .marca.cierre { height: 4px; }
 .marca.palet { height: 12px; width: 4px; }
 .marca.parada { height: 13px; width: 13px; margin-left: -6px; border-radius: 50%; background: var(--parada); box-shadow: 0 0 0 2px var(--seta); }

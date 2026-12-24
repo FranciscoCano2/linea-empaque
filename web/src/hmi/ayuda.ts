@@ -25,10 +25,19 @@ const PASOS: Paso[] = [
     probar: 'Arrastrá para girar la vista. Acercate con la rueda del mouse o con dos dedos.',
   },
   {
+    titulo: 'El modo pack',
+    donde: '.escena',
+    requiere: '[data-modo="pack"] .escena',
+    texto:
+      '<p>Después de la balanza, un empujador junta seis cajas iguales y un túnel las envuelve en film. Desde ahí, la línea trabaja con el pack como si fuera una sola caja.</p>' +
+      '<p>Una cámara revisa cada pack. Si le falta una caja o tiene el film roto, otro empujador lo saca a una tolva.</p>',
+    probar: 'En la barra de abajo, las marcas magenta más altas son packs rechazados. Saltá a una con los botones de suceso y seguí la fila “Revisión”: dice el motivo.',
+  },
+  {
     titulo: 'Elegir qué ver',
     donde: '.universo',
     requiere: '.universo ul li',
-    texto: '<p>Cada opción de la lista es una corrida distinta: la línea completa, una parte sola o una parada de emergencia.</p>',
+    texto: '<p>Cada opción de la lista es una corrida distinta: la línea completa, el modo pack, una parte sola o una parada de emergencia.</p>',
     probar: 'Tocá “Cambiar” para ver la lista. Al elegir otra corrida, esta ayuda se cierra.',
   },
   {
@@ -42,7 +51,7 @@ const PASOS: Paso[] = [
     donde: '.mando',
     texto:
       '<p>Pausá, cambiá la velocidad o arrastrá la barra para ir a cualquier momento. La barra espaciadora también pausa.</p>' +
-      '<p>Las marcas de la barra son sucesos: magenta, caja rechazada; gris, caja de envío cerrada o palet completo; círculo rojo, parada de emergencia.</p>',
+      '<p>Las marcas de la barra son sucesos: magenta, caja o pack rechazado; gris, caja de envío cerrada o palet completo; círculo rojo, parada de emergencia.</p>',
     probar: 'Saltá de un suceso a otro con los dos botones de al lado.',
   },
   {
@@ -79,7 +88,7 @@ const PASOS: Paso[] = [
     donde: '.acomodo',
     panel: 'acomodo',
     texto:
-      '<p>Antes de simular, un programa prueba las cajas acostadas, de canto y paradas, y calcula cuántos kits entran en la caja de envío en cada caso.</p>' +
+      '<p>Antes de simular, un programa prueba las cajas (o los packs) en tres posiciones, acostadas, de canto y paradas, y calcula cuántos kits entran en la caja de envío en cada caso.</p>' +
       '<p>La línea se arma para la que elige. Si van de canto, un volteador las gira 90° después de la balanza.</p>',
   },
   {
