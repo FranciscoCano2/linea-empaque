@@ -18,11 +18,13 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts")]
 
 from criterio_f3 import QUIETA, QUIETA_MM, Movimiento, Quietud  # noqa: E402
+from criterio_torre import LUZ_SUBIDA, MiradaSubida  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
 from linea.escena import final as final_mod  # noqa: E402
 from linea.escena.linea import armar_modelo, correr_linea  # noqa: E402
+from linea.escena.puestos import JUEGO  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
 from linea.plc.estaciones import BLOQUEADA, ESPERA, FALLA, PARADA, delta_puestos  # noqa: E402
 from linea.plc.planificador_puestos import PlanificadorPuestos  # noqa: E402
@@ -363,6 +365,46 @@ def test_una_pila_que_no_entra_debajo_de_la_torre_no_se_carga(torre, monkeypatch
         uni.cargar(RAIZ / "universos/linea-torre.json")
 
 
+def _tirones(alturas, v):
+    """Cuánto sacude cada junta a una bandeja que la cruza, con el borde cayendo en distintos lugares dentro de un paso."""
+    esc = mujoco.MjSpec()
+    esc.option.timestep = 0.001
+    for k, z in enumerate(alturas):
+        esc.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.3, 0.1, 0.01], pos=[0.6 * k, 0, z - 0.01], condim=1, priority=2)
+    b = esc.worldbody.add_body(name="bandeja", pos=[0.17, 0, alturas[0] + 0.0075])
+    b.add_freejoint()
+    b.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.125, 0.1, 0.005], pos=[0, 0, -0.0025], mass=0.17)
+    m, peores = esc.compile(), []
+    for c in np.linspace(0, 0.001 * v, 60, endpoint=False):
+        d, peor = mujoco.MjData(m), 0.0
+        for _ in range(60):
+            mujoco.mj_step(m, d)
+        d.qpos[0] += c
+        d.qvel[0] = v
+        while d.qpos[0] < 0.2:
+            antes = d.qvel[0]
+            mujoco.mj_step(m, d)
+            peor = max(peor, abs(d.qvel[0] - antes))
+        peores.append(peor)
+    return max(peores)
+
+
+def test_la_bandeja_pasa_de_una_cinta_de_abajo_a_la_otra_sin_tirones(planta):
+    z = [planta.cintas[n].z for n in ("reposicion", "torre", "reparto")]
+    for a, b in zip(z, z[1:]):
+        assert max(_tirones((a, b), v) for v in (0.35, 0.5)) < 0.001
+        assert max(_tirones((b, b), v) for v in (0.35, 0.5)) > 0.02           # a la misma altura choca con el canto
+
+
+def test_las_cintas_de_abajo_a_la_misma_altura_no_se_cargan(tmp_path):
+    base = str(RAIZ / "modelos/disposiciones/en-u-torre.json")
+    reparto = {**json.loads(Path(base).read_text(encoding="utf-8"))["cintas"]["reparto"], "z_mm": 440}
+    ruta = tmp_path / "p.json"
+    ruta.write_text(json.dumps({"base": base, "nombre": "pareja", "cintas": {"reparto": reparto}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="más baja que la anterior"):
+        disp_mod.cargar(ruta)
+
+
 def test_los_puestos_entran_entre_c1_y_c2(planta):
     t, c1, c2 = planta.bandejas, planta.recta("c1"), planta.cintas["c2"]
     assert c1.desde[1] + c1.ancho / 2 + 0.04 < t.y - 0.1 and t.y + 0.1 + 0.03 < c2.desde[1] - c2.ancho / 2
@@ -533,14 +575,22 @@ def corta(torre, tmp_path_factory):
     vistas = []
     corta_ = dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS)
     mov, quietud = Movimiento(corta_), Quietud(PARADAS)
+    planta_, pasadas = disp_mod.cargar(ruta), {}
+    subida, tb = MiradaSubida(corta_, planta_), planta_.bandejas
 
     def mirar(t, m, d, *piezas):
         mov(t, m, d, *piezas)
         quietud(t, m, d, *piezas)
+        subida(t, m, d, *piezas)
+        if round(t * 1000) % 50 == 0:
+            for a in piezas[1]:                 # las que llegaron rodando al apilador, contra su tope
+                x, y, z = d.xpos[a.cuerpo.body]
+                if a.pieza.forma == "bandeja" and abs(x - tb.apilador) < 0.02 and abs(z - planta_.z_cinta) < 0.05 and abs(y - tb.y) < 0.02:
+                    pasadas[a.cuerpo.body] = y - tb.y
         if round(t * 1000) % 50 == 0:
             vistas.append((t, d.qpos.copy()))
     r = correr_linea(corta_, mirar)
-    r.vistas, r.movimiento, r.quietud = vistas, mov, quietud
+    r.vistas, r.movimiento, r.quietud, r.subida, r.pasadas = vistas, mov, quietud, subida, pasadas
     return r
 
 
@@ -602,6 +652,15 @@ def test_una_bandeja_recien_empujada_no_sigue_rodando_en_una_parada(corta):
     assert q.maquinas_mm < QUIETA_MM and q.cajas < QUIETA and q.corrida_mm < 1.0
     empujes = [mv[0] for x in corta.final.mecanismos if x.cuerpo.startswith("puesto_") and x.cuerpo.endswith("_empujador") for mv in x.movimientos if mv[1] == 1]
     assert any(0.0 < PARADAS[0].t - t < 0.2 for t in empujes), "la parada ya no cae al comienzo de un empuje"
+
+
+def test_la_bandeja_de_repuesto_sube_sin_rozar_el_empujador(corta):
+    """Si lo engancha desde abajo sale despedida: pasaba una vez cada varios minutos, con una bandeja que llegaba torcida."""
+    luces = corta.subida.luces
+    assert len(luces) >= 3 * 4 and min(x[0] for x in luces) >= LUZ_SUBIDA
+    # las de esta corrida salen centradas de la torre: las que ya dieron la vuelta quedan como las dejó el tope del apilador
+    assert corta.pasadas
+    assert all(JUEGO + dy >= LUZ_SUBIDA for dy in corta.pasadas.values()), corta.pasadas
 
 
 def test_nada_se_mueve_sin_que_su_estacion_figure_trabajando(corta):

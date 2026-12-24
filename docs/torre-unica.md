@@ -27,7 +27,7 @@
 | Puestos | cada 300 mm, igual que el avance de C2; centro a 265 mm |
 | Torre | 300 mm antes del primer puesto; 12 bandejas al arrancar y 13 como máximo |
 | Apoyo de la torre | a 610 mm del piso: una pila de 10 entra por debajo con 20 mm de luz |
-| Cinta inferior | a 440 mm del piso: reposición, torre y reparto, una detrás de otra |
+| Cinta inferior | a 440 mm del piso: reposición, torre y reparto, una detrás de otra; cada una, 0,3 mm más baja que la anterior |
 | Bandejas en total | 28. Con 34 el circuito se podría trabar, y el código no deja arrancar |
 | Bandeja | 270 × 200 × 15 mm; la base mide 250 y la tapa sobresale 10 en cada punta |
 | Delta | el de hoy; en la caja más lejana, los brazos quedan a 4° de su límite |
@@ -99,6 +99,7 @@ Lo que se comprobó en la escena:
 - **Mecanismos:** en todo su recorrido no tocan nada fijo. Hubo que cambiar dos cosas de la planta: el cilindro del desvío al retorno ocupaba el lugar del puesto 2, y ahora es uno delgado que entra entre las bandejas de los puestos 1 y 2; y el poste del empujador de rechazo cruzaba la cinta de abajo.
 - **Formadora:** había quedado en el lugar de la caja vieja y armaba la nueva 27 mm corrida. Ahora el código no deja arrancar si no coincide con el primer puesto de C3.
 - **Paradas de emergencia:** si la parada caía justo al comienzo de un empuje, la bandeja recién impulsada seguía rodando sola hasta 80 mm. Al volver la marcha el empujador la golpeaba y corría las cajas. Los rodillos de los puestos y del apilador tienen ahora un **freno a resorte**, que se aprieta solo cuando se corta la marcha.
+- **Juntas de las cintas de abajo:** estaban a la misma altura, y a veces el borde de la bandeja chocaba con el canto de la cinta siguiente. En dos corridas, 3 de 148 bandejas salieron de la torre giradas casi 2°. Al subir al puesto, una bandeja torcida puede enganchar el empujador y salir despedida: dejó sin bandeja al puesto 3 en dos corridas. Ahora cada cinta va 0,3 mm más baja que la anterior (en un banco los tirones desaparecen desde 0,2 mm) y la planta no se carga si no es así. Además, la luz entre la bandeja y el empujador pasó de 0,5 a 1 mm, y el criterio la mide en cada subida.
 
 ## En el reproductor
 
@@ -112,4 +113,5 @@ Los rieles y los empujadores de los puestos se mueven, pero todavía no tienen a
 
 ## Falta comprobar
 
+- En C1 también hay juntas a la misma altura. En 30 s, 3 de 24 cajas rozaron un canto. No causó fallas, pero puede ser parte de lo que se corren las cajas en el kit.
 - Las corridas largas del criterio, con otras semillas.

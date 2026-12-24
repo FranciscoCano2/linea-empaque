@@ -20,8 +20,9 @@ from .abastecimiento import MecanismoGrabado, _Junta
 MU_RODILLOS = 0.01           # resistencia a rodar de los rieles; los de la torre son uñas comunes
 MU_FRENO = 0.4               # con los rodillos frenados: el freno a resorte se aprieta solo cuando se corta la marcha
 MU_UNAS = 0.6
-JUEGO = 0.0005               # m entre el empujador y la bandeja
-ANTICIPO = 0.0015            # m antes de su lugar donde el sensor de la estación ve la bandeja: lo que tarda en frenar
+JUEGO = 0.001                # m entre el empujador y la bandeja: si es menos, la de repuesto lo engancha desde abajo al subir
+JUEGO_TOPE = 0.0001          # m entre el tope del apilador y el lugar de la bandeja: así corrida llega a los puestos
+ANTICIPO = 0.0003            # m antes de su lugar donde el sensor de la estación ve la bandeja: lo que tarda en frenar
 SCAN_SENSORES = 5            # pasos entre dos lecturas, como la imagen de E/S
 QUIETA_DESDE = 0.05          # s desde que C2 frena hasta que la cuenta como quieta
 EMPUJADOR = (0.11, 0.004, 0.0045)    # m, medias de la barra
@@ -100,7 +101,7 @@ def agregar(spec: mujoco.MjSpec, u, disp) -> None:
                    pos=[t.torre + sx * (DIENTES[-1] + DIENTE[0] + 0.004 + GUIA[0] / 2), t.y + sy * (ancho / 2 + LUZ_GUIA + GUIA[1] / 2), (abajo + arriba) / 2],
                    contype=dm.FIJO, conaffinity=dm.FIJO, friction=[MU_RODILLOS, 0.005, 0.0001], rgba=dm.ACERO)
     # la vacía entra al apilador rodando: la para un tope fijo, no el empujador
-    w.add_geom(name="apilador_tope", type=_CAJA, size=list(EMPUJADOR), pos=[t.apilador, t.y - ancho / 2 - JUEGO - EMPUJADOR[1], disp.z_cinta + Z_EMPUJADOR],
+    w.add_geom(name="apilador_tope", type=_CAJA, size=list(EMPUJADOR), pos=[t.apilador, t.y - ancho / 2 - JUEGO_TOPE - EMPUJADOR[1], disp.z_cinta + Z_EMPUJADOR],
                contype=dm.FIJO, conaffinity=dm.FIJO, friction=[dm.MU_PALETA, 0.005, 0.0001], priority=1, rgba=dm.VERDE_ESTACION)
 
 

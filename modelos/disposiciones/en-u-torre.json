@@ -14,9 +14,9 @@
   "cintas": {
     "c2": {"desde_mm": [3080, 550], "hasta_mm": [-220, 550]},
     "vuelta": null,
-    "reposicion": {"desde_mm": [-220, 265], "hasta_mm": [1580, 265], "ancho_mm": 200, "z_mm": 440},
+    "reposicion": {"desde_mm": [-220, 265], "hasta_mm": [1580, 265], "ancho_mm": 200, "z_mm": 440.3},
     "torre": {"desde_mm": [1580, 265], "hasta_mm": [1880, 265], "ancho_mm": 200, "z_mm": 440},
-    "reparto": {"desde_mm": [1880, 265], "hasta_mm": [3080, 265], "ancho_mm": 200, "z_mm": 440}
+    "reparto": {"desde_mm": [1880, 265], "hasta_mm": [3080, 265], "ancho_mm": 200, "z_mm": 439.7}
   },
   "bandejas": {
     "puestos_x_mm": [2930, 2630, 2330, 2030],

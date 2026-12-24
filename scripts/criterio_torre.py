@@ -32,6 +32,7 @@ from criterio_f5 import MiradaPalet, filas_paletizador  # noqa: E402
 from criterio_f6 import PAUSA_KITS, pausa  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
+from linea.escena.puestos import EMPUJADOR  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
@@ -39,6 +40,7 @@ from linea.plc.emergencia import Parada  # noqa: E402
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
 KIT_MAX, KIT_GIRO_MAX = 2.0, 1.0     # mm y grados
 C2_MAX = 1.5                         # mm, una bandeja respecto de su lugar en C2
+LUZ_SUBIDA = 0.0005                  # m
 
 
 class MiradaDelta(Mirada):
@@ -61,7 +63,37 @@ class MiradaDelta(Mirada):
             self._luces("delta", self.propios, self.ajenos, t, m, d)
 
 
-def filas_puestos(u, disp, delta: MiradaDelta, r) -> list[tuple]:
+class MiradaSubida:
+    """Cuánta luz tiene cada bandeja de repuesto al subir a los rieles: contra el empujador y contra los dos rieles
+    abiertos. Si roza alguno desde abajo, sale despedida."""
+
+    ANTES = 0.004                    # m por debajo de los rieles donde se mide
+
+    def __init__(self, u, disp):
+        self.largo, self.ancho, self.alto = u.soportes["bandeja"].medidas
+        self.pb, self.z = disp.bandejas, disp.z_cinta + disp.bandejas.escalon - disp.bandejas.alto_ala - disp.bandejas.riel[1] + self.alto / 2 - self.ANTES
+        self.previa: dict[int, float] = {}
+        self.luces: list[tuple[float, str, float]] = []      # m, contra qué y s
+
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
+        for a in soportes:
+            if a.pieza.forma != "bandeja":
+                continue
+            b = a.cuerpo.body
+            x, y, z = d.xpos[b]
+            antes, self.previa[b] = self.previa.get(b, z), z
+            if not antes < self.z <= z or abs(y - self.pb.y) > 0.02:
+                continue
+            k = int(np.argmin(np.abs(np.array(self.pb.centros) - x)))
+            if abs(self.pb.centros[k] - x) > 0.05:
+                continue
+            n, s = f"puesto_{k + 1}", abs(float(d.xmat[b][3]))        # s: el seno del giro, que acerca las esquinas
+            self.luces.append((y - self.ancho / 2 - (d.body(f"{n}_empujador").xpos[1] + EMPUJADOR[1]) - s * EMPUJADOR[0], "el empujador", t))
+            for q in (0, 1):
+                self.luces.append((abs(d.body(f"{n}_riel_{q}").xpos[0] - x) - (self.pb.riel[0] + self.largo + s * self.ancho) / 2, "un riel", t))
+
+
+def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[tuple]:
     f, cont, circuito = coma, r.contadores, r.final
     lugares = [set(l) for l in u.lugares]
     malos = [k for k in r.kits if len(k["cajas"]) != len(lugares) or not all(sum(c["formato"] in l for c in k["cajas"]) == 1 for l in lugares)]
@@ -79,6 +111,7 @@ def filas_puestos(u, disp, delta: MiradaDelta, r) -> list[tuple]:
     minimo = min(n for _, n in circuito.en_torre)
     c2 = max((1000 * abs(x) for _, x in r.errores_indexado), default=math.nan)
     luz = delta.luz["delta"]
+    roce = min(subida.luces, default=(math.nan, "", math.nan))
     pesos = clasificacion(u, r)
     return [
         ("Cada kit lleva una caja chica, una mediana y una grande", f"{len(r.kits)} kits, {len(malos)} mal; {len(recetas)} de {len(u.recetas)} recetas", not malos if r.kits else None),
@@ -89,6 +122,8 @@ def filas_puestos(u, disp, delta: MiradaDelta, r) -> list[tuple]:
         ("La torre se repone sola y no se vacía", f"{cont['final_reposiciones']} reposiciones, {cont['final_alertas_bandejas']} alertas; mínimo {minimo} bandejas; {f(vacia, 1)} s vacía",
          vacia == 0 if cont["final_reposiciones"] else None),
         ("Bandejas y cajas de envío en su lugar en C2 y C3 (< 1,5 mm)", f"{f(c2)} mm", c2 < C2_MAX),
+        ("Cada bandeja sube a los rieles con 0,5 mm de luz o más", f"{f(1000 * roce[0])} mm contra {roce[1]} ({f(roce[2])} s) en {len(subida.luces) // 3} subidas",
+         roce[0] >= LUZ_SUBIDA if subida.luces else None),
         ("El delta pasa a 10 mm o más de los puestos y la torre", f"{f(1000 * luz[0], 1)} mm ({luz[1]} y {luz[2]}, {f(luz[3])} s)", luz[0] >= LUZ_MIN),
         ("Todas las cajas fuera de peso van a rechazo, y solo ellas", f"{pesos['pesadas']} pesadas, {pesos['fuera_en_tolva']} de {pesos['fuera_de_tolerancia']} fuera de peso en la tolva, "
          f"{pesos['dentro_en_tolva']} buenas rechazadas, {pesos['cerca_del_limite']} en el límite", not pesos["mal_clasificadas"] if pesos["fuera_de_tolerancia"] else None),
@@ -111,9 +146,10 @@ def main() -> int:
                             paradas=tuple(Parada(t, t + 2, t + 3, t + 4) for t in args.paradas) or u.paradas)
     disp = disposicion.cargar(u.disposicion)
     scara, palet, delta, quietud, mov = Mirada(u), MiradaPalet(u, disp), MiradaDelta(u), Quietud(u.paradas), Movimiento(u)
+    subida = MiradaSubida(u, disp)
 
     def mirar(*x):
-        for ojo in (scara, palet, delta, quietud, mov):
+        for ojo in (scara, palet, delta, subida, quietud, mov):
             ojo(*x)
     t0 = time.perf_counter()
     r = correr_linea(u, observador=mirar)
@@ -125,7 +161,7 @@ def main() -> int:
     mal, minutos = mov.sin_trabajar(r), u.duracion / 60
     ritmo, mb = len(r.kits) / minutos, len(datos) / 1e6 / minutos
     filas = [
-        *(("Puestos", *x) for x in filas_puestos(u, disp, delta, r)),
+        *(("Puestos", *x) for x in filas_puestos(u, disp, delta, subida, r)),
         ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), ritmo >= RITMO_MIN),
         ("Estados", "Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {coma(v[0], 3)} s)" for n, v in mal.items())
          or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),

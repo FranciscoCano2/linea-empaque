@@ -42,6 +42,7 @@ GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
 MU_PALETA = 0.15         # fricción de la cara de la compuerta contra las cajas
+DESNIVEL = (0.00019, 0.001) # m que cada cinta de abajo va por debajo de la anterior
 # grupo de geoms de las paletas de los empujadores del retorno: los haces no lo ven (la paleta
 # en reposo queda donde está el emisor del sensor de la zona)
 GRUPO_PALETAS = 3
@@ -601,9 +602,12 @@ def _verificar_bandejas(disp: Disposicion) -> None:
     if any(abs(v - round(v)) > 1e-6 for v in n) or round(n[1]) != round(n[0]) + 1 or round(n[0]) < len(t.centros):
         raise ValueError(f"disposición {disp.nombre}: el SCARA y el apilador van en dos lugares seguidos de C2, después de los puestos")
     a, b, c = abajo
-    if any(abs(x.desde[1] - t.y) + abs(x.hasta[1] - t.y) > 1e-9 or x.direccion[0] * c2.direccion[0] >= 0 or x.z != a.z for x in abajo) \
+    if any(abs(x.desde[1] - t.y) + abs(x.hasta[1] - t.y) > 1e-9 or x.direccion[0] * c2.direccion[0] >= 0 for x in abajo) \
             or not np.allclose(a.hasta, b.desde) or not np.allclose(b.hasta, c.desde):
         raise ValueError(f"disposición {disp.nombre}: las tres cintas de abajo van seguidas, por el centro de los puestos y al revés que C2")
+    if any(not DESNIVEL[0] <= x.z - y.z <= DESNIVEL[1] for x, y in ((a, b), (b, c))):
+        raise ValueError(f"disposición {disp.nombre}: cada cinta de abajo va entre {1000 * DESNIVEL[0]:g} y {1000 * DESNIVEL[1]:g} mm más baja que la "
+                         f"anterior: a la misma altura, la bandeja choca con el canto de la siguiente y se tuerce")
     if abs(b.avance(np.array([t.torre, t.y])) - b.largo / 2) > 1e-9 or not 0 < a.avance(np.array([t.apilador, t.y])) < a.avance(np.array([t.espera, t.y])) < a.largo \
             or not all(0 < c.avance(np.array([x, t.y])) < c.largo for x in t.centros):
         raise ValueError(f"disposición {disp.nombre}: la torre va en el centro de su cinta; el apilador y la espera, en la de reposición, y los "
