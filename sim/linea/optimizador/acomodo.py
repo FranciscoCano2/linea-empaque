@@ -11,6 +11,9 @@ caja de envío. El SCARA no puede cambiar esa separación, así que hay tres for
     reparten parejos entre una ventosa y la siguiente, para que quede la mayor luz posible;
   - **capas**: una de cada dos va girada 180°, para que las cajas altas queden sobre las bajas.
 
+Es el máximo de esta grilla, que le da a cada caja el lugar de la más grande. Con grosores muy
+desparejos puede entrar algún kit más con corrimientos hechos a medida.
+
 Todas las medidas en metros.
 """
 
@@ -91,6 +94,8 @@ def acomodar(formatos: dict[str, Medidas], lugares: dict[str, float], paso: floa
     fila = max(lugares.values()) - min(lugares.values())
     intercalados = min(int((paso + EPS) // (grosor + LUZ_INTERCALADO)),
                        int((largo - fila + LUZ_INTERCALADO + EPS) // (grosor + LUZ_INTERCALADO)))
+    if paso >= grosor and fila + grosor <= largo + EPS:
+        intercalados = max(intercalados, 1)                  # uno solo no le pide luz a nadie
     pares = int((alto + EPS) // par)
     capas = 2 * pares + (1 if alto - pares * par >= alto_max - EPS else 0)
     if intercalados < 1 or filas < 1:
@@ -113,7 +118,9 @@ class Eleccion:
 
 def elegir(formatos: dict[str, Medidas], lugares: dict[str, dict[str, float]], interior: Medidas) -> Eleccion:
     """`lugares`: los de la pinza que haría falta para cada orientación (ver `lugares_por_orientacion`)."""
-    candidatos = tuple(acomodar(formatos, lugares[o], paso_entre_lugares(lugares[o]), interior, o) for o in ORIENTACIONES)
+    candidatos = tuple(acomodar(formatos, l, paso_entre_lugares(l), interior, o) if (l := lugares[o]) is not None
+                       else Acomodo(o, 0, 0, 0, *([max(orientar(m, o)[2] for m in formatos.values())] * 2), 0.0, 0.0)
+                       for o in ORIENTACIONES)
     # a igualdad de kits, la más baja; si también empatan, la que no necesita volteador
     elegido = min((a for a in candidatos if a.orientacion in VOLTEABLES),
                   key=lambda a: (-a.kits, round(a.alto_max, 6), ORIENTACIONES.index(a.orientacion)))
@@ -135,19 +142,29 @@ def lugares_kit(largos: dict[str, float], bandeja: float, paso: float | None = N
     return {f: ((n - 1) / 2 - k) * paso for k, f in enumerate(largos)}
 
 
-def lugares_por_orientacion(formatos: dict[str, Medidas], bandeja: float, paso: float | None = None) -> dict[str, dict[str, float]]:
+def lugares_por_orientacion(formatos: dict[str, Medidas], bandeja: float,
+                            paso: float | None = None) -> dict[str, dict[str, float] | None]:
     """Dónde iría cada caja del kit según cómo esté puesta: la pinza se arma para una sola orientación, así
-    que cada una se compara con la suya. Donde la separación de la receta no entra en la bandeja, repartidas."""
+    que cada una se compara con la suya. Donde la separación de la receta no entra en la bandeja, repartidas;
+    si tampoco entran así, None: con esa orientación no hay kit."""
     out = {}
     for o in ORIENTACIONES:
         largos = {f: orientar(m, o)[0] for f, m in formatos.items()}
-        try:
-            out[o] = lugares_kit(largos, bandeja, paso)
-        except ValueError:
-            if paso is None:
-                raise
-            out[o] = lugares_kit(largos, bandeja)
+        out[o] = None
+        for p in dict.fromkeys((paso, None)):
+            try:
+                out[o] = lugares_kit(largos, bandeja, p)
+                break
+            except ValueError:
+                continue
     return out
+
+
+def desnivel(formatos: dict[str, Medidas], lugares: dict[str, float]) -> float:
+    """m entre la base más alta y la más baja de un kit apoyado sobre otro girado media vuelta: lo que tienen
+    que compensar los cilindros de las ventosas. `formatos`, ya orientados."""
+    bases = [formatos[min(lugares, key=lambda g: abs(lugares[g] + x))][2] for x in lugares.values()]
+    return max(bases) - min(bases)
 
 
 def paso_entre_lugares(lugares: dict[str, float]) -> float:

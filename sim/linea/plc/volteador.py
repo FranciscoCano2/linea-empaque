@@ -5,17 +5,19 @@ costado de una cinta angosta y el otro parado, cerrando el paso:
   1. la cinta trae la caja hasta que apoya el frente contra los dedos parados (haz `volteador_tope`)
      y la sigue empujando un momento, lo que la endereza;
   2. la cinta frena y la L gira hacia adelante: levanta la caja y la deja de canto sobre la cinta,
-     apoyada en lo que era su frente. Espera a que se quede quieta. Un haz alto (`volteador_de_canto`) confirma que quedó parada:
-     acostada no llega a esa altura;
+     apoyada en lo que era su frente. Espera a que se quede quieta. Un haz alto (`volteador_de_canto`)
+     confirma que quedó parada: acostada no llega a esa altura;
   3. la cinta arranca con rampa y se la lleva. Va a la velocidad de C1, así la caja no nota el paso
-     de una a otra: con un salto de velocidad, de canto volcaría;
+     de una a otra: con un salto de velocidad, de canto volcaría. En los primeros milímetros el haz
+     alto tiene que seguir cortado: si se libera, la caja se estaba cayendo;
   4. cuando la caja libró los dedos, por el encoder, la L vuelve.
 
 Mientras la L no volvió, la que sigue no puede entrar: la L le bajaría encima. Lo asegura el período
 de la compuerta (`ciclo_minimo`); si igual hay una en la entrada (haz `volteador_entrada`), la L no
 baja y la estación queda en falla.
 
-Con la estación en falla la compuerta no libera más cajas.
+Con la estación en falla la compuerta no libera más cajas. Para rearmarla hay que parar la caja, no
+sacarla: el rastreo la sigue esperando.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from .compuerta import perfil_tramos
 T_ASIENTO = 0.10         # s contra los dedos antes de girar: la caja se endereza
 T_QUIETA = 0.10          # s después de girar: que se apague el vaivén antes de mover la caja
 HOLGURA_DEDOS = 0.008    # m que tiene que haber entre la caja y los dedos para que la L vuelva
+CONFIRMA = 0.010         # m de la entrega en que el haz alto tiene que seguir cortado
 GIRO = math.pi / 2
 
 
@@ -48,8 +51,7 @@ class Volteador(Secuencia):
         self.libra = dedos + HOLGURA_DEDOS
         self.e = SenalesVolteador()
         self.marcha, self.vel, self.avance = True, v_marcha, 0.0
-        self.volteada = False                                # aviso al rastreo: dura un scan
-        self.volteadas = 0
+        self.volteadas = 0                                   # cuando sube, el rastreo se entera
         self.fallas = 0
         # lo que graba el guion: órdenes al motor de la cinta y a la L (t, 1 gira o 0 vuelve)
         self.motor: list[tuple[float, int]] = []
@@ -105,13 +107,12 @@ class Volteador(Secuencia):
             yield from self._esperar(T_QUIETA)
             yield from self._revisar(lambda: self.e.de_canto, "la caja no quedó de canto")
             self.volteadas += 1
-            self.volteada = True
-            yield
-            self.volteada = False
             self._pasar("entregando")
             self._cinta(True)
             desde = self.avance
             while self.avance - desde < self.libra:
+                if self.avance - desde < CONFIRMA:
+                    yield from self._revisar(lambda: self.e.de_canto, "la caja no quedó de canto")
                 yield
             yield from self._revisar(lambda: not self.e.de_canto, "la caja no salió del volteador")
             yield from self._revisar(lambda: not self.e.entrada, "llegó otra caja antes de que volviera")

@@ -33,11 +33,13 @@ from linea.escena.final import CERRADA, LUZ_PALET  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
+from linea.optimizador.acomodo import VOLTEABLES  # noqa: E402
 from linea.plc.encajonado import EJES_PALETIZADOR, lugares_en_grilla  # noqa: E402
 from linea.plc.estaciones import FALLA  # noqa: E402
 
 LUGAR_MAX, GIRO_MAX = 5e-3, 1.0      # m y grados, sobre el palet
 VUELCA = 20.0                        # grados: más inclinada que esto, una caja se da por volcada
+SOPORTE_MAX = 1.0                    # grados, de una bandeja o una caja de envío abierta
 EJES = ("φ", "α", "β", "θ4")
 EN_LA_LINEA = ("linea", "pegada", "suelta", "scara")
 ORIENTACION = {"linea-suelto": "acostada", "linea-canto": "canto"}      # lo que tiene que elegir el optimizador
@@ -63,6 +65,8 @@ class MiradaPalet(Mirada):
         self.paradas: set[int] = set()               # cajas de producto que ya van como tienen que ir
         self.inclina: dict[int, tuple[float, float, str]] = {}       # por caja: grados, cuándo y en qué estado
         self.vaiven: dict[str, float] = {}           # por formato, grados entre el volteador y C1
+        self.en_c1: dict[int, float] = {}            # por caja que llegó a C1: grados, lo que más se inclinó ahí
+        self.soportes = (0.0, 0.0, "")               # bandejas y cajas de envío abiertas: grados, cuándo y cuál
         self.viaje = 0.0                             # m que se corrió una caja mientras salía su palet
 
     def _preparar(self, m, activas, soportes) -> None:
@@ -107,6 +111,11 @@ class MiradaPalet(Mirada):
                     self._luces("carga", np.array([m.body_geomadr[b] for b in llevadas]), self.para_la_carga, t, m, d)
         if self.k % self.CADA_INCLINACION == 0:
             self._inclinaciones(t, d, activas)
+            for s in soportes:
+                if s.pieza.forma in ("bandeja", "caja_envio"):
+                    g = math.degrees(math.acos(min(1.0, abs(float(d.xmat[s.cuerpo.body][8])))))
+                    if g > self.soportes[0]:
+                        self.soportes = (g, t, s.pieza.forma)
 
     def _sobre_el_palet(self, d, b, c) -> None:
         """Error de la caja respecto de su lugar, en el marco del palet que la lleva."""
@@ -134,6 +143,8 @@ class MiradaPalet(Mirada):
             if self.tolva[0] - 0.05 < x < self.tolva[1] + 0.05 and self.tolva[2] < y < self.tolva[3] + 0.06:
                 continue                                             # rechazada: cae a la tolva
             g = math.degrees(math.acos(max(-1.0, min(1.0, float(d.xmat[b][8])))))
+            if a.estado == "linea" and x > self.x_c1 + 0.05 and abs(y) < 0.1:
+                self.en_c1[i] = max(self.en_c1.get(i, 0.0), g)
             if i not in self.paradas:
                 if g > 1.0:
                     continue                                         # todavía no pasó por el volteador
@@ -185,6 +196,7 @@ def main() -> int:
 
     volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA}
     peor = max(mira.inclina.values(), default=(0.0, 0.0, ""))
+    mal = [i for i, g in mira.en_c1.items() if g > VUELCA]            # en C1, volcadas o sin girar
     fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
     anom = {k: cont[k] for k in ANOMALIAS if cont.get(k)}
     enc = guion.encabezado
@@ -194,7 +206,9 @@ def main() -> int:
     completos = len(dejadas) // por_palet
     filas = [
         ("El optimizador elige la orientación que mete más kits", f"{elegida}: " + ", ".join(f"{o} {n}" for o, n in kits.items()),
-         espera is None or elegida == espera),
+         NO_VA if espera is None else elegida == espera and kits[elegida] == max(kits[o] for o in VOLTEABLES)),
+        ("La línea lo respeta", f"{u.encajonado.kits_por_caja} kits por caja de envío; {len(mira.en_c1) - len(mal)} de {len(mira.en_c1)} cajas llegan bien puestas a C1",
+         u.encajonado.kits_por_caja == kits[elegida] and not mal if mira.en_c1 else None),
         ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet, {len(r.final.palets)} palets cambiados",
          len(r.final.palets) >= 1 if completos else None),
         ("El paletizador no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos",
@@ -208,8 +222,9 @@ def main() -> int:
          f"al salir el palet se corren {f(mira.viaje * 1000)} mm", lejos < LUGAR_MAX and torcida < GIRO_MAX if medidas else None),
         ("Ninguna caja vuelca", f"{len(volcadas)} volcadas de {len(mira.inclina)}; la que más se inclina, {f(peor[0], 1)}° ({f(peor[1])} s, {peor[2]})",
          not volcadas),
+        ("Ninguna bandeja ni caja de envío se inclina (< 1°)", f"{f(mira.soportes[0])}° ({mira.soportes[2]}, {f(mira.soportes[1])} s)", mira.soportes[0] < SOPORTE_MAX),
         ("El volteador pone de canto todas", NO_VA if volt is None else f"{volt.volteadas} cajas, {volt.fallas} fallas; vaivén "
-         + ", ".join(f"{k} {f(v, 1)}°" for k, v in sorted(mira.vaiven.items())), NO_VA if volt is None else volt.volteadas > 0 and not volt.fallas),
+         + ", ".join(f"{k} {f(v, 1)}°" for k, v in sorted(mira.vaiven.items())), NO_VA if volt is None else not volt.fallas and not mal and volt.volteadas >= len(mira.en_c1) > 0),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
         ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
         ("Guion idéntico al repetir", sha[:16], igual),

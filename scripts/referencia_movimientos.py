@@ -54,15 +54,21 @@ def main() -> int:
         print(f"referencia de {len(huellas)} universos en {args.referencia}")
         return 0
     ref = json.loads(args.referencia.read_text(encoding="utf-8"))
-    distintos = 0
+    ultimo = max((p for c in ("sim/linea", "modelos", "universos") for p in (RAIZ / c).rglob("*") if p.suffix in (".py", ".json", ".xml")),
+                 key=lambda p: p.stat().st_mtime)
+    distintos = viejos = 0
     for n, h in huellas.items():
         estado = "sin referencia" if n not in ref else "idéntico" if ref[n] == h else "DISTINTO"
         distintos += estado == "DISTINTO"
-        print(f"{n}: {estado}")
+        viejo = (Path(args.carpeta) / f"{n}.guion").stat().st_mtime < ultimo.stat().st_mtime
+        viejos += viejo
+        print(f"{n}: {estado}{' (guion viejo)' if viejo else ''}")
+    if viejos:
+        print(f"{viejos} guiones son anteriores al último cambio ({ultimo.relative_to(RAIZ).as_posix()}): no prueban el código de hoy, hay que rehacerlos")
     faltan = sorted(ref.keys() - huellas.keys())
     if faltan:
         print("faltan guiones:", ", ".join(faltan))
-    return 1 if distintos or faltan else 0
+    return 1 if distintos or faltan or viejos else 0
 
 
 if __name__ == "__main__":

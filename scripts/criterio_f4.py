@@ -39,6 +39,7 @@ CAIDA_MAX, V_MAX = 1e-3, 0.15        # m y m/s, al dejar una caja
 LUGAR_MAX, GIRO_MAX = 3e-3, 1.0      # m y grados, dentro de la caja de envío
 LUZ_MIN = 0.010                      # m entre el SCARA y lo que no toca
 RITMO_MIN = 10.0                     # kits por minuto
+RITMO_DE = "linea-suelto"            # la consigna de F4 lo pide ahí; los demás tienen otra entrada de cajas
 EJES = ("θ1", "θ2", "h", "θ4")
 NO_VA = "no corresponde"             # una fila que no aplica a esta corrida
 
@@ -253,9 +254,6 @@ def main() -> int:
     pasa = [n for k, n in enumerate(EJES) if e["v"][k] > lim.v[k] * 1.001 or e["a"][k] > lim.a[k] * 1.001]
     recorrido = lim.fuera_de_recorrido(rob.q)
     en_grados = lambda x: [f(x[k] if k == 2 else math.degrees(x[k]), 2 if k == 2 else 0) for k in range(4)]
-    # los eslabones del paletizador solo se dibujan: se acota con lo que alcanza cada uno
-    s, p = disp.scara, disp.paletizador
-    lejos_pale = math.dist(s.base[:2], p.base[:2]) - (s.l1 + s.l2 + 0.1) - (p.l1 + p.l2 + 0.12)
     luces = {q: f"{f(x[0] * 1000, 1)} mm ({x[1]} y {x[2]}, {f(x[3])} s)" for q, x in mira.luz.items()}
 
     fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
@@ -274,11 +272,11 @@ def main() -> int:
         ("Ningún eje pasa sus límites", f"velocidad {' / '.join(en_grados(e['v']))}; aceleración {' / '.join(f(x, 1) for x in e['a'])}; "
          f"recorrido {' / '.join(en_grados(e['recorrido']))}", not pasa and recorrido is None),
         ("El SCARA no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos", not mira.choques),
-        ("El SCARA pasa a 10 mm o más de lo demás", f"{luces['scara']}; paletizador, más de {f(lejos_pale * 1000, 0)} mm",
-         mira.luz["scara"][0] >= LUZ_MIN and lejos_pale >= LUZ_MIN if mira.mide["scara"] else None),
+        ("El SCARA pasa a 10 mm o más de lo demás", luces["scara"],
+         mira.luz["scara"][0] >= LUZ_MIN if mira.mide["scara"] else None),
         ("El kit que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
-        ("Al menos 10 kits por minuto", f"{f(ritmo, 1)}", ritmo >= RITMO_MIN if not u.paradas else NO_VA),
+        (f"Al menos 10 kits por minuto, en `{RITMO_DE}`", f"{f(ritmo, 1)}", ritmo >= RITMO_MIN if u.nombre == RITMO_DE else NO_VA),
         ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
         ("Guion idéntico al repetir", sha[:16], igual),
     ]

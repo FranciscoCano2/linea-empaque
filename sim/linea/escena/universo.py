@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..optimizador import acomodo as aco
 from ..plc.emergencia import Parada, TiempoMaquina
+from ..plc.encajonado import CARRERA, SUELTA_SOBRE
 
 RAIZ = Path(__file__).resolve().parents[3]
 
@@ -359,5 +360,9 @@ def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
     formatos = u.formatos if elegido.orientacion == "acostada" else {
         n: dataclasses.replace(f, medias=aco.orientar(f.medias, elegido.orientacion)) for n, f in u.formatos.items()}
     u = dataclasses.replace(u, formatos=formatos, acomodo=eleccion, encajonado=dataclasses.replace(u.encajonado, kits_por_caja=kits))
-    u.lugares_kit()                      # con la orientación elegida, la separación de la receta tiene que entrar
+    l = u.lugares_kit()                  # con la orientación elegida, la separación de la receta tiene que entrar
+    d = aco.desnivel({f: tuple(2 * v for v in formatos[f].medias) for f in l}, l)
+    if elegido.capas > 1 and d + SUELTA_SOBRE > CARRERA:
+        raise ValueError(f"universo {u.nombre}: en la segunda capa las bases quedan a {d * 1000:.0f} mm de desnivel y los "
+                         f"cilindros del SCARA tienen {CARRERA * 1000:.0f} mm de carrera")
     return u

@@ -75,7 +75,6 @@ def main() -> None:
                     h.leer(m, d)
                 plc.e = vol.SenalesVolteador(*(h.estado for h in haces))
                 plc.scan(t)
-                plc.volteada = False
                 d.qpos[qp], d.qvel[qv] = plc.angulo(t)
                 por_nombre[vd.cinta].velocidad = plc.avanzar(u.paso)
                 cintas.aplicar(d)

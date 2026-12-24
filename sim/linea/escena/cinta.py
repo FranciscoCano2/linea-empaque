@@ -70,7 +70,7 @@ class Cintas:
         self._cinta_de_geom[self._geoms] = np.arange(len(self.cintas))
         self._mu_c = [float(c.mu) for c in self.cintas]
         self._dir_xy = [tuple(c.direccion[:2].tolist()) for c in self.cintas]
-        self._z = [float(m.geom_pos[c.geom][2] + m.geom_size[c.geom][2]) for c in self.cintas]      # cara de arriba
+        self._medio_alto = [float(m.geom_size[c.geom][2]) for c in self.cintas]
         self._cuerpo_de_geom = np.array(m.geom_bodyid, dtype=np.int64)
         # cuerpos con junta libre: dirección de su primer dof
         self._dof_libre = np.full(m.nbody, -1, dtype=np.int64)
@@ -144,7 +144,10 @@ class Cintas:
             else:
                 s[0], s[1], s[2] = s[0] + fx, s[1] + fy, s[2] + tau
             if self.en_la_base:
-                h, p = float(d.xpos[b][2]) - self._z[ic], momento.setdefault(b, [0.0, 0.0])
+                # la cara de arriba en este paso: las cintas de los elevadores suben y bajan. MuJoCo aplica
+                # la fuerza en el centro de masa, que en una caja abierta no es el del cuerpo
+                z = float(d.geom_xpos[self.cintas[ic].geom][2]) + self._medio_alto[ic]
+                h, p = float(d.xipos[b][2]) - z, momento.setdefault(b, [0.0, 0.0])
                 p[0], p[1] = p[0] + h * fy, p[1] - h * fx
         tocados = np.array(list(suma), dtype=np.int64)
         d.xfrc_applied[tocados[:, None], _FUERZAS] = list(suma.values())

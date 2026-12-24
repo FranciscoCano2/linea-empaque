@@ -22,7 +22,9 @@ from criterio_f5 import MiradaPalet  # noqa: E402
 from linea.cinematica.brazos import Recorrido  # noqa: E402
 from linea.escena import disposicion as dm  # noqa: E402
 from linea.escena import final  # noqa: E402
-from linea.escena.linea import correr_linea  # noqa: E402
+from linea.escena.cinta import Cintas  # noqa: E402
+from linea.escena.indexada import PerfilIndexado  # noqa: E402
+from linea.escena.linea import Grupo, armar_modelo, correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador import acomodo as aco  # noqa: E402
@@ -132,8 +134,23 @@ def test_cada_orientacion_se_compara_con_su_pinza():
     l = aco.lugares_por_orientacion(FINOS, 0.320, 0.120)
     assert l["canto"] == pytest.approx(SEPARADOS)
     assert aco.paso_entre_lugares(l["acostada"]) == pytest.approx(0.090 + 0.050 / 4)
-    with pytest.raises(ValueError, match="bandeja"):
-        aco.lugares_por_orientacion(FINOS, 0.250, 0.120)     # acostadas no entran de ninguna forma
+    # si acostadas no entran de ninguna forma, esa orientación no suma kits y las otras siguen
+    l = aco.lugares_por_orientacion(FINOS, 0.250, 0.100)
+    e = aco.elegir(FINOS, l, (0.382, 0.312, 0.093))
+    assert l["acostada"] is None and e.candidatos[0].kits == 0 and e.elegido.orientacion == "canto" and e.elegido.kits == 4
+
+
+def test_un_kit_solo_no_necesita_luz_entre_intercalados():
+    """Con 104 mm entre ventosas y cajas de 100 no entra otro en el medio, pero uno sí."""
+    lugares = {"F1": 0.104, "F2": 0.0, "F3": -0.104}
+    a = aco.acomodar(ACTUALES, lugares, 0.104, (0.382, 0.312, 0.076), "acostada")
+    assert (a.filas, a.intercalados, a.capas) == (2, 1, 2)
+
+
+def test_desnivel_de_la_segunda_capa():
+    assert aco.desnivel(ACTUALES, LUGARES) == pytest.approx(0.020)       # la F1 queda sobre la F3 y al revés
+    canto = {f: aco.orientar(m, "canto") for f, m in FINOS.items()}
+    assert aco.desnivel(canto, SEPARADOS) == pytest.approx(0.030)
 
 
 def test_los_universos_de_hoy_siguen_acostados(u):
@@ -303,9 +320,18 @@ def test_volteador_falla_si_la_caja_no_queda_de_canto():
     assert not v.lista and v.fallas == 2 and v.vel == 0
     v.rearme = True                                          # ahora sí la pararon
     b.correr(3.52, lambda t, v: {"de_canto": True})
+    b.correr(3.8, lambda t, v: {"de_canto": t < 3.68})       # avanza y libera el haz
     assert v.lista and v.volteadas == 1
     b.correr(5.0, lambda t, v: {})
     assert v.estado == "espera" and v.angulo(5.0)[0] == 0 and v.vel == pytest.approx(V)
+
+
+def test_volteador_ve_a_la_que_se_cae_al_arrancar():
+    """Estaba parada cuando la miró, pero el haz se libera antes de que la caja avance 10 mm."""
+    b = _Volteador()
+    b.correr(3.0, lambda t, v: {**_caja_buena(t, v), "de_canto": _caja_buena(t, v)["de_canto"] and (len(v.motor) < 2 or t < v.motor[1][0] + 0.05)})
+    v = b.v
+    assert not v.lista and "canto" in v.motivo_falla and v.vel == 0 and v.angulo(3.0)[0] == pytest.approx(math.pi / 2)
 
 
 def test_volteador_no_baja_sobre_otra_caja():
@@ -359,6 +385,7 @@ def _con(canto, **cambios) -> dict:
     ({"compuerta__periodo_min_s": 1.5}, "por caja"),
     ({"cintas__volteador__velocidad_m_s": 0.5}, "velocidad de C1"),
     ({"arrastre_en_la_base": False}, "base"),
+    ({"soportes__caja_envio__medidas_mm__alto": 164}, "desnivel"),       # dos capas de canto: 30 mm, y los cilindros tienen 25
 ])
 def test_configuraciones_que_no_pueden_andar(canto, cambio, error):
     from linea.escena.universo import _cargar_linea
@@ -442,6 +469,35 @@ def test_el_guion_repite_la_l(con_parada):
     assert "volteador" in [e["nombre"] for e in enc["plc"]["estaciones"]]
     assert len(cinta["arranques"]["movimientos"]) == 2 * len([1 for _, k in mec["movimientos"] if k])
     assert enc["acomodo"]["elegida"] == "canto" and [c["kits"] for c in enc["acomodo"]["candidatos"]] == [4, 6, 0]
+
+
+def test_las_bandejas_no_se_inclinan_en_los_elevadores(canto):
+    """El arrastre se aplica en la base, a la altura de la cinta, y las de los elevadores van en un cuerpo que
+    se mueve. Una bandeja pasa del último puesto de C2 al elevador que baja y se arrima al tope."""
+    mod = armar_modelo(canto)
+    m, d, disp = mod.m, mujoco.MjData(mod.m), mod.disposicion
+    mujoco.mj_forward(m, d)
+    cfg = canto.config_cintas() | {n: {"velocidad_m_s": 0.0, "mu": canto.mu_cinta} for n in ("elevador_baja", "elevador_sube")}
+    cintas = Cintas(m, cfg, en_la_base=True)
+    por = {c.nombre: c for c in cintas.cintas}
+    e, c2, sop = disp.elevadores, disp.cintas["c2"], canto.soportes["bandeja"]
+    perfil = PerfilIndexado(canto.cintas["c2"].indexado)
+    x0 = e.x_baja + e.arrimo + perfil.ix.paso
+    b = Grupo(mod).alta(d, NS(formato="bandeja", peso=sop.peso), np.array([x0, c2.desde[1], mod.z_cinta + sop.medidas[2] / 2 + 1e-4]),
+                        c2.angulo, np.zeros(2)).body
+    perfil.arrancar(0.0)
+    peor, en_tope = 0.0, False
+    for k in range(2500):
+        t = k * canto.paso
+        avanza = perfil.en_movimiento(t)
+        en_tope = en_tope or not avanza and d.xpos[b][0] <= e.x_baja + 0.0015
+        v = perfil.velocidad(t + canto.paso / 2) if avanza else 0.0
+        por["c2"].velocidad = v
+        por["elevador_baja"].velocidad = -v if v else 0.0 if en_tope else -e.v_arrimo
+        cintas.aplicar(d)
+        mujoco.mj_step(m, d)
+        peor = max(peor, math.degrees(math.acos(min(1.0, abs(d.xmat[b][8])))))
+    assert en_tope and peor < 0.3                            # con la altura mal tomada, casi 5°
 
 
 # --- cajas giradas en C1 (docs/fase-5.md, "Entrada desde el retorno") ----------------------------

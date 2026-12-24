@@ -105,6 +105,8 @@ Es una L de dedos que gira 90° alrededor de su esquina, a los dos costados de u
 
 Se midió con fricción 0,6; en 0,7 y 0,8 s, también con 0,4 y 0,9, y la tabla da el peor caso. Se eligió 0,8 s, con 0,1 s de espera antes de mover la caja. La compuerta de `linea-canto` libera una caja cada 1,9 s o más: unas 30 por minuto, contra 39 de `linea-suelto`.
 
+La tabla es del banco, hasta que la caja se queda quieta. En la línea, contando el arranque hacia C1, la F3 llega a unos 5°.
+
 El universo se valida al cargarlo. Da error si el optimizador elige canto y la disposición no tiene volteador (o al revés), si la compuerta es más rápida que el ciclo, si la cinta del volteador no va a la velocidad de C1 o si el arrastre no se aplica en la base.
 
 **Un palet de `linea-canto` lleva una sola capa** (9 cajas de envío, 54 kits), para que se complete y se cambie en 10 minutos. `linea-suelto` sigue con dos.

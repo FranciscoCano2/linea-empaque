@@ -81,6 +81,6 @@ Esas corridas son anteriores a la corrección del reingreso (decisión 26 de `do
 - El palet lleno se queda en la salida: falta quien lo retire (un autoelevador). Tampoco se reponen las planchas ni los palets vacíos.
 - La pila de planchas la mueve el cargador en forma calculada; cada plancha entra a la simulación cuando la toma el carro.
 - En el reproductor, las cintas cortas de los elevadores no muestran el avance de la banda.
-- Los eslabones del paletizador se dibujan pero no están en MuJoCo; su herramienta está y no choca. El SCARA está entero desde F4 y choca con las cajas.
+- El SCARA está entero en MuJoCo desde F4 y el paletizador, desde F5: los dos chocan con las cajas, y contra la estructura se mide la distancia.
 - La formadora y la cerradora no muestran cómo pliegan el cartón: queda adentro del túnel. **Queda para después de la v0.1** (autor, 23/12/2026): solapas con bisagras que se pliegan a la vista.
-- Faltan el volteador (F5) y el modo pack (F6).
+- El volteador está desde F5, en `linea-canto`. Falta el modo pack (F6).
