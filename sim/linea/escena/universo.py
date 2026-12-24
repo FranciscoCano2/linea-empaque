@@ -120,6 +120,7 @@ class GeneradorLinea:
     # formato -> cajas en cada tanda balanceada; None: cada caja se sortea sin mirar las demás
     tanda: dict[str, int] | None = None
     repone: bool = False                 # cada tanda agrega las cajas que rechazó la balanza
+    lote: int | None = None              # cajas aceptadas de cada lote de un solo formato (modo pack, ver `Lotes`)
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,9 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         if int(g["tanda"]) <= 0 or any(not math.isclose(n, mezcla[k] * int(g["tanda"]), abs_tol=1e-6)
                                        for k, n in tanda.items()):
             raise ValueError(f"una tanda de {g['tanda']} cajas no da cantidades enteras con la mezcla")
+    lote = g.get("lote")
+    if lote is not None and (tanda is not None or int(lote) <= 0):
+        raise ValueError("el lote es de una caja o más y no se combina con las tandas: cada uno repone sus rechazos")
     d = g["defectos"]
     defectos = tuple(Defecto(n, float(v["peso_relativo"]), float(v["proporcion"])) for n, v in d["tipos"].items())
     if defectos and not math.isclose(sum(x.proporcion for x in defectos), 1.0, abs_tol=1e-9):
@@ -321,6 +325,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             grupo={k: int(v) for k, v in g["grupo"].items()},
             tanda=tanda,
             repone=bool(g.get("reponer_rechazos", False)),
+            lote=None if lote is None else int(lote),
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,

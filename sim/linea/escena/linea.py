@@ -39,7 +39,7 @@ from ..plc.senales import Registro
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
-from .generador import Caja, flujo_linea
+from .generador import Caja, Lotes, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
 from .simulacion import CAIDA, V_MAX, Pieza
@@ -300,7 +300,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     v_entrada = u.cintas[u.generador.cinta].velocidad
     # la secuencia sale de a una caja: el formato puede depender de lo que rechazó la balanza
     reponer: dict[str, int] | None = {} if u.generador.repone else None
-    flujo = flujo_linea(u.generador, u.formatos_entrada, v_entrada, u.duracion, reponer)
+    lotes = Lotes(u.generador, u.formatos_entrada, v_entrada, u.duracion) if u.generador.lote is not None else None
+    flujo = flujo_linea(u.generador, u.formatos_entrada, v_entrada, u.duracion, reponer) if lotes is None else iter(())
     espera_alta = next(flujo, None)
     lateral = np.array([-entrada.direccion[1], entrada.direccion[0]])
 
@@ -577,6 +578,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         mujoco.mj_kinematics(m, d)
 
         # 1. altas
+        if lotes is not None and espera_alta is None:
+            espera_alta = lotes.proxima(tm - retraso_alta)
         while espera_alta is not None and espera_alta.t + retraso_alta <= tm + 1e-12:
             c = espera_alta
             hx, _, hz = u.formatos_entrada[c.formato].medias
@@ -810,6 +813,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             ev["t"] = t
             if ev["tipo"] == "pesaje":
                 rastreo.decidir(ev["aceptada"])
+                if lotes is not None:
+                    lotes.decidir(ev["aceptada"])
                 sobre = [a for a in activas if a.estado == "linea"
                          and 0.0 <= tramo_bal.avance(d.xpos[a.cuerpo.body]) <= tramo_bal.largo]
                 if len(sobre) == 1:

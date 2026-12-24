@@ -45,7 +45,7 @@ Cuentas hechas con las medidas actuales:
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
 - [x] Prueba corta: 6 cajas chicas contra los topes de la agrupadora, para ver si quedan alineadas. Quedan (ver abajo) (agente: opus)
-- [ ] Generador por lotes, con reposición de rechazos (agente: sonnet)
+- [x] Generador por lotes, con reposición de rechazos (`Lotes`, en `sim/linea/escena/generador.py`) (agente: sonnet)
 - [ ] Agrupadora: escena, estación del PLC y señales (agente: opus)
 - [ ] Túnel: el grupo pasa a ser un cuerpo rígido (agente: sonnet)
 - [ ] Cámara 2 simulada, con packs defectuosos y su rechazo (agente: sonnet)

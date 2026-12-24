@@ -53,6 +53,72 @@ def secuencia_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad
     return list(flujo_linea(gen, formatos, velocidad, duracion))
 
 
+def _sortear(rng: np.random.Generator, gen: GeneradorLinea) -> tuple[float, ...]:
+    """Los siete números de una caja, siempre en el mismo orden: formato, hueco, desvío lateral, giro,
+    ¿defectuosa?, tipo de defecto y peso."""
+    return (rng.random(), rng.uniform(*gen.hueco), rng.uniform(-gen.desvio_lateral, gen.desvio_lateral),
+            rng.uniform(-gen.desvio_giro, gen.desvio_giro), rng.random(), rng.random(), rng.standard_normal())
+
+
+def _peso(gen: GeneradorLinea, f: Formato, acum_defecto: np.ndarray, u_defecto: float, u_tipo: float, z: float) -> tuple[float, str]:
+    """Peso de la caja (kg) y su defecto, si lo tiene."""
+    peso = f.peso + f.sigma * float(z)
+    if gen.defectos and u_defecto < gen.tasa_defectos:
+        d = gen.defectos[min(int(np.searchsorted(acum_defecto, u_tipo, side="right")), len(gen.defectos) - 1)]
+        return peso + d.peso_relativo * f.peso, d.nombre
+    return peso, ""
+
+
+class Lotes:
+    """Entrada por lotes (modo pack): `gen.lote` cajas aceptadas de un formato, después las del siguiente.
+
+    La máquina de aguas arriba recibe de la balanza el resultado de cada caja. Manda las que faltan
+    para el lote y no empieza el que sigue hasta que están todas aceptadas: una caja repuesta nunca
+    llega detrás de otro formato. Por eso la secuencia depende solo de los pesos, no de cuándo se
+    decide cada rechazo.
+    """
+
+    def __init__(self, gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float):
+        if velocidad <= 0:
+            raise ValueError("la cinta de entrada tiene que avanzar")
+        self.gen, self.formatos, self.velocidad, self.duracion = gen, formatos, velocidad, duracion
+        self.nombres = list(gen.mezcla)
+        self._defectos = np.cumsum([d.proporcion for d in gen.defectos])
+        self._rng = np.random.Generator(np.random.PCG64(gen.semilla))
+        self.n = 0                       # cajas que entraron
+        self.lotes = 0                   # lotes completos
+        self.aceptadas = 0               # del lote en curso
+        self.sin_decidir = 0             # entraron y la balanza todavía no las pesó
+        self._t = 0.0                    # s, cuándo entró la última
+
+    @property
+    def formato(self) -> str:
+        """El del lote en curso."""
+        return self.nombres[self.lotes % len(self.nombres)]
+
+    def decidir(self, aceptada: bool) -> None:
+        """La balanza decidió la caja más vieja de las que faltaban."""
+        self.sin_decidir -= 1
+        self.aceptadas += aceptada
+        if self.aceptadas == self.gen.lote:
+            self.lotes, self.aceptadas = self.lotes + 1, 0
+
+    def proxima(self, t: float) -> Caja | None:
+        """La caja que sigue, con la hora en que entra (t o después); None si hay que esperar a la balanza."""
+        if self.aceptadas + self.sin_decidir >= self.gen.lote:
+            return None
+        _, hueco, y, giro, u_defecto, u_tipo, z = _sortear(self._rng, self.gen)
+        f = self.formatos[self.formato]
+        if self.n:
+            t = max(t, self._t + (2 * f.medias[0] + float(hueco)) / self.velocidad)
+        if t >= self.duracion:
+            return None
+        peso, defecto = _peso(self.gen, f, self._defectos, u_defecto, u_tipo, z)
+        caja = Caja(self.n, t, float(y), float(giro), float(peso), f.nombre, defecto)
+        self.n, self._t, self.sin_decidir = self.n + 1, t, self.sin_decidir + 1
+        return caja
+
+
 def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float,
                 reponer: dict[str, int] | None = None) -> Iterator[Caja]:
     """Cajas de varios formatos, con defectos inyectados, que entran en [0, duracion).
@@ -88,15 +154,7 @@ def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: fl
     quedan = [0] * len(nombres)                  # de la tanda en curso
     t = 0.0
     while True:
-        u_formato, hueco, y, giro, u_defecto, u_tipo, z = (
-            rng.random(),
-            rng.uniform(*gen.hueco),
-            rng.uniform(-gen.desvio_lateral, gen.desvio_lateral),
-            rng.uniform(-gen.desvio_giro, gen.desvio_giro),
-            rng.random(),
-            rng.random(),
-            rng.standard_normal(),
-        )
+        u_formato, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, gen)
         if gen.tanda is not None:
             if not any(quedan):
                 quedan = [gen.tanda[n] for n in nombres]
@@ -112,11 +170,6 @@ def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: fl
             t += (2 * f.medias[0] + float(hueco)) / velocidad
         if t >= duracion:
             return
-        peso = f.peso + f.sigma * float(z)
-        defecto = ""
-        if gen.defectos and u_defecto < gen.tasa_defectos:
-            d = gen.defectos[min(int(np.searchsorted(acum_defecto, u_tipo, side="right")), len(gen.defectos) - 1)]
-            defecto = d.nombre
-            peso += d.peso_relativo * f.peso
+        peso, defecto = _peso(gen, f, acum_defecto, u_defecto, u_tipo, z)
         yield Caja(n_caja, t, float(y), float(giro), float(peso), f.nombre, defecto)
         n_caja += 1
