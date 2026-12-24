@@ -1,6 +1,6 @@
 # Pilas de bandejas entre las dos cintas
 
-> **Estado:** idea del autor del 24/12/2026, comparada con la torre sobre C2 (`docs/torre-de-bandejas.md`). Recomendada en su lugar; falta la confirmación. Los números son cuentas, salvo el paso de costado, que se probó con física.
+> **Estado:** idea del autor del 24/12/2026, confirmada el mismo día con una sola torre de vacías por vez. Reemplaza a la torre sobre C2 (`docs/torre-de-bandejas.md`). La comparación de abajo se hizo antes de construirla; lo medido está al final.
 
 ![Las pilas, de costado y en corte](dibujos/pilas-de-bandejas.svg)
 
@@ -52,13 +52,63 @@ Tiempo que una pila pasa sin bandejas, con cuatro pilas de 10 y la línea al má
 
 Las dos sirven, y los kits por minuto dan igual en todos los casos. Se recomienda la torre única porque necesita un apilador en vez de cuatro y 10 bandejas menos.
 
-## Qué sirve de lo hecho
+## Tareas
 
-- **Queda:** los cinco formatos, las recetas, el universo `linea-torre`, la caja de envío y el optimizador.
-- **Se rehace:** la lógica de las bases, su banco y la planta `en-u-torre`. El delta más largo y el pórtico más alto dejan de hacer falta por alcance.
+- [x] Lógica de las pilas, el apilador y el transporte en el PLC: `sim/linea/plc/pilas.py` (agente: opus)
+- [x] Banco con física del circuito completo: `sim/experimentos/f7_pilas.py` (agente: opus)
+- [x] Planta `en-u-pilas` y universo `linea-pilas`. Cargan; la línea todavía no corre con ellos (agente: sonnet)
+- [ ] Planificador con varias bandejas abiertas y recetas (agente: opus)
+- [ ] Las pilas en la escena, el PLC y las paradas de la línea (agente: opus)
+- [ ] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
+- [ ] Reproductor y HMI, con la alerta de pocas bandejas (agente: sonnet)
+- [ ] Corridas y criterio (agente: sonnet)
+
+## Cómo quedó (24/12/2026)
+
+### Los rieles
+
+En la idea original, la bandeja que se llena se apoya en la pila. Al empujarla rozaría contra la de abajo, y ese roce es el que corría las cajas. Por eso **se apoya en dos rieles con rodillos**, uno en cada punta, que la toman por unas alas de 10 mm. El resto de la pila espera 2 mm más abajo, sobre la horquilla del elevador.
+
+El cambio completo: el empujador pasa la bandeja a C2 y vuelve, los rieles se abren, la horquilla sube una bandeja y los rieles se cierran debajo de sus alas. Al cerrarse, además la centran.
+
+El apilador es la misma estación al revés: el empujador trae la vacía desde C2 y la horquilla la baja a su pila.
+
+### Medidas
+
+| | |
+| --- | --- |
+| Distancia entre pilas y avance de C2 | 300 mm |
+| Bandeja | 270 × 200 × 15 mm; la base mide 250 y la tapa sobresale 10 en cada punta |
+| Centro de las pilas | 265 mm de C1 y 285 de C2 |
+| Puesto del SCARA y apilador | los dos últimos de los 11 puestos de C2 |
+| Cinta de abajo | a 440 mm del piso; una pila de 10 pasa a 10 mm o más de las horquillas |
+| Delta | el de hoy; en la caja más lejana, los brazos quedan a 4° de su límite |
+
+### Problemas que aparecieron al probar
+
+- **El circuito se trababa.** Con 40 bandejas o más, el apilador se llenaba mientras la pila nueva esperaba a una pila que todavía tenía. Con 32 no puede pasar, y el código no deja arrancar con más.
+- **La pila nueva no se asigna a la que dio la alerta,** sino a la primera que se quede sin bandejas debajo.
+- **La última pila casi no entregaba:** las de adelante se quedaban con todos los huecos de C2. Ahora cada hueco se reserva para la que hace más que espera.
+- **C2 arrancaba con el empujador del apilador cruzado** y la bandeja siguiente lo chocaba. Ahora espera a que vuelva.
+
+### Lo medido
+
+**Con física,** el circuito completo con robots simplificados. Cuatro corridas de 75 s con distintas semillas y ritmos, y dos de 60 s:
+
+| Medido | Resultado |
+| --- | --- |
+| Corrimiento de una caja en su bandeja, hasta el SCARA | 0,55 mm como máximo |
+| Bandeja respecto de su lugar, en los rieles y en C2 | 0,9 mm como máximo |
+| Bandeja respecto del centro, dentro de una pila | 1,5 mm como máximo |
+| Cambio de bandeja | 1,8 s si hay un hueco en C2; mediana de 1,8 a 2,6 s |
+| Bajar la horquilla, recibir la pila nueva y subir | 4,5 a 5 s, mientras el delta llena la última bandeja |
+
+**Sin física,** 15 minutos con 3 semillas: 14,7 kits por minuto con el SCARA a 3,8 s por kit, y 17,4 con el SCARA a 1,5 s. Hoy la línea hace unos 12.
+
+**Con 32 bandejas, una pila suele esperar a que se junten las 10 vacías:** unos 40 s de mediana y 75 como máximo, de los que unos 13 los cubre la última bandeja. Las otras tres siguen trabajando y el ritmo no baja: al delta le falta lugar el 2 % del tiempo si las cajas entran al ritmo del SCARA.
 
 ## Falta comprobar
 
-- Que los elevadores, los carros y la cinta de abajo entren entre C1 y C2, donde hay 300 mm libres y la bandeja mide 200.
-- Cuánto tarda de verdad la reposición de una pila.
-- Que una pila de 10 no se desarme al viajar. Lo previsto es que las bandejas encastren entre sí.
+- El choque del delta con los empujadores y los rieles, que se mide en la escena.
+- Que las patas de C1 y de C2 dejen lugar a las horquillas y a la cinta de abajo.
+- El SCARA en su puesto nuevo, 90 mm más atrás que hoy.

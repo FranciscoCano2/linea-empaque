@@ -357,8 +357,14 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             # si no, las cajas de un formato sobrarían cada vez más
             if not math.isclose(sum(mezcla[f] for f in l), 1 / len(lugares), abs_tol=1e-9):
                 raise ValueError(f"la mezcla no alcanza para el kit: {' y '.join(l)} tienen que sumar 1/{len(lugares)}")
-        if encajonado is None or disp.torre is None:
-            raise ValueError("un kit con formatos que se turnan necesita la torre de bandejas")
+        if encajonado is None or disp.pilas is None:
+            raise ValueError("un kit con formatos que se turnan necesita las pilas de bandejas")
+    if disp.pilas is not None:
+        t, b, paso = disp.pilas, soportes["bandeja"].medidas, abs(disp.pilas.centros[1] - disp.pilas.centros[0])
+        if abs(cintas["c2"].indexado.paso - paso) > 1e-9:
+            raise ValueError("C2 avanza de a una pila: el paso del indexado es la distancia entre pilas")
+        if t.riel[1] + t.escalon >= b[2] - t.alto_ala or b[0] - 2 * t.ala + 2 * (t.luz_riel + t.apertura + t.riel[0]) >= paso:
+            raise ValueError("los rieles no entran entre las alas de dos bandejas apiladas o entre dos pilas vecinas")
     paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
                     for p in cfg.get("paradas", ()))
     TiempoMaquina(paradas)                               # valida el orden de los pasos
@@ -406,7 +412,22 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         pack=pack,
         lugares=lugares,
     )
-    return u if encajonado is None else _acomodar(u, disp.volteador is not None)
+    u = u if encajonado is None else _acomodar(u, disp.volteador is not None)
+    if disp.pilas is not None:
+        _verificar_alcance(u, disp)
+    return u
+
+
+def _verificar_alcance(u: UniversoLinea, disp) -> None:
+    """Las pilas de las puntas quedan fuera de la zona del delta, que es un cilindro entero: acá se comprueba cada caja."""
+    t, b = disp.pilas, u.soportes["bandeja"].medidas[2]
+    for x in t.centros:
+        for f, lugar in u.lugares_kit().items():
+            p = (x + lugar * disp.cintas["c2"].direccion[0], t.y, disp.z_cinta + t.escalon + b + 2 * u.formatos[f].medias[2])
+            try:
+                disp.delta.ik(p)
+            except ValueError as e:
+                raise ValueError(f"universo {u.nombre}: el delta no llega a la {f} de la pila en x = {x:.3f} m: {e}") from e
 
 
 def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:

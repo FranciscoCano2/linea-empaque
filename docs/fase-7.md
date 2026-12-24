@@ -18,9 +18,9 @@ Criterio del anteproyecto: el catálogo anda desde la URL pública y cada univer
 
 Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el momento.
 
-## Primera etapa: torre de bandejas y cinco formatos
+## Primera etapa: pilas de bandejas y cinco formatos
 
-Pedida y confirmada por el autor el 24/12/2026: `docs/torre-de-bandejas.md`. Va antes que la búsqueda de parámetros, y `linea-torre` reemplaza a `linea-suelto` en el catálogo cuando esté probada.
+Pedida y confirmada por el autor el 24/12/2026: `docs/pilas-de-bandejas.md` (los formatos y las recetas, en `docs/torre-de-bandejas.md`). Va antes que la búsqueda de parámetros, y `linea-pilas` reemplaza a `linea-suelto` en el catálogo cuando esté probada.
 
 ## Tareas
 
