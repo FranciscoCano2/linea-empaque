@@ -158,8 +158,35 @@ def defectos_packs(semilla: int, tasa: float, proporciones: dict[str, float], ca
         yield DefectoPack(tipos[k], int(u_lugar * cajas)) if u_defecto < tasa else DefectoPack()
 
 
-def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float,
-                reponer: dict[str, int] | None = None) -> Iterator[Caja]:
+def _base(gen: GeneradorLinea, formatos: dict[str, Formato]) -> Iterator[tuple[Formato, float, float, float, float, str]]:
+    """Formato, hueco, desvío lateral, giro, peso y defecto de cada caja, sin fin y sin reposición.
+
+    Cada caja saca sus siete números en el mismo orden, así que la k-ésima es siempre la misma.
+
+    Con `gen.tanda`, las cajas vienen en tandas con cantidades fijas de cada formato, en orden
+    al azar: cada caja se sortea entre las que le quedan a su tanda. Así el excedente de un
+    formato no crece con el tiempo.
+    """
+    nombres = list(gen.mezcla)
+    acum_formato = np.cumsum([gen.mezcla[n] for n in nombres])
+    acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
+    rng = np.random.Generator(np.random.PCG64(gen.semilla))
+    quedan = [0] * len(nombres)                  # de la tanda en curso
+    while True:
+        u_formato, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, gen)
+        if gen.tanda is not None:
+            if not any(quedan):
+                quedan = [gen.tanda[n] for n in nombres]
+            acum_formato = np.cumsum(quedan) / sum(quedan)
+        k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
+        if gen.tanda is not None:
+            quedan[k] -= 1
+        f = formatos[nombres[k]]
+        peso, defecto = _peso(gen, f, acum_defecto, u_defecto, u_tipo, z)
+        yield f, float(hueco), float(y), float(giro), float(peso), defecto
+
+
+def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float) -> Iterator[Caja]:
     """Cajas de varios formatos, con defectos inyectados, que entran en [0, duracion).
 
     Se sortea el hueco entre el borde trasero de una caja y el delantero de la siguiente,
@@ -167,48 +194,99 @@ def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: fl
     balanza es hueco. Todas las cajas aparecen con el borde trasero en el mismo lugar, así
     que la siguiente entra cuando la anterior avanzó su largo más el hueco... del largo
     de la nueva: t_k = t_(k-1) + (largo_k + hueco_k) / velocidad.
-
-    Cada caja saca sus siete números en el mismo orden (formato, hueco, desvío lateral,
-    giro, ¿defectuosa?, tipo de defecto, peso), así que la secuencia no depende de la
-    duración.
-
-    Con `gen.tanda`, las cajas vienen en tandas con cantidades fijas de cada formato, en orden
-    al azar: cada caja se sortea entre las que le quedan a su tanda. Así el excedente de un
-    formato no crece con el tiempo.
-
-    `reponer` son las cajas que rechazó la balanza y todavía no se repusieron, por formato: quien
-    simula lo va sumando. Al empezar cada tanda, la máquina de aguas arriba las agrega a las de
-    la tanda y deja la cuenta en cero. Por eso las cajas salen de a una: el formato de cada una
-    se decide recién cuando se pide.
     """
+    _validar(gen, velocidad)
+    t = 0.0
+    for n, (f, hueco, y, giro, peso, defecto) in enumerate(_base(gen, formatos)):
+        if n:
+            # la nueva aparece cuando la anterior dejó libre su largo más el hueco
+            t += (2 * f.medias[0] + hueco) / velocidad
+        if t >= duracion:
+            return
+        yield Caja(n, t, y, giro, peso, f.nombre, defecto)
+
+
+def _validar(gen: GeneradorLinea, velocidad: float) -> None:
     if velocidad <= 0:
         raise ValueError("la cinta de entrada tiene que avanzar")
     if gen.hueco[0] <= 0:
         raise ValueError("el hueco mínimo tiene que ser positivo")
-    nombres = list(gen.mezcla)
-    acum_formato = np.cumsum([gen.mezcla[n] for n in nombres])
-    acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
-    rng = np.random.Generator(np.random.PCG64(gen.semilla))
-    n_caja = 0
-    quedan = [0] * len(nombres)                  # de la tanda en curso
-    t = 0.0
-    while True:
-        u_formato, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, gen)
-        if gen.tanda is not None:
-            if not any(quedan):
-                quedan = [gen.tanda[n] for n in nombres]
-                if reponer:
-                    quedan = [q + reponer.pop(n, 0) for q, n in zip(quedan, nombres)]
-            acum_formato = np.cumsum(quedan) / sum(quedan)
-        k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
-        if gen.tanda is not None:
-            quedan[k] -= 1
-        f = formatos[nombres[k]]
-        if n_caja:
-            # la nueva aparece cuando la anterior dejó libre su largo más el hueco
-            t += (2 * f.medias[0] + float(hueco)) / velocidad
-        if t >= duracion:
-            return
-        peso, defecto = _peso(gen, f, acum_defecto, u_defecto, u_tipo, z)
-        yield Caja(n_caja, t, float(y), float(giro), float(peso), f.nombre, defecto)
-        n_caja += 1
+
+
+ATRASO_REPOSICION = 8       # cajas: las últimas que entraron todavía pueden no haber llegado a la balanza
+
+
+class Tandas:
+    """Entrada por tandas que repone lo que rechaza la balanza.
+
+    Las cajas de la secuencia base son siempre las mismas y en el mismo orden (ver `_base`). Las
+    repuestas se agregan delante de una tanda, en el orden en que entraron las rechazadas, y no le
+    cambian nada a las demás. Los números de una repuesta salen de una semilla propia, que depende
+    solo de la caja que repone.
+
+    Para que tampoco importe cuándo se decide cada rechazo, una tanda repone solo cajas que entraron
+    `ATRASO_REPOSICION` lugares antes o más, y no empieza hasta que la balanza las decidió a todas.
+    Así, dos configuraciones con la misma semilla reciben las mismas cajas si rechazan las mismas.
+    """
+
+    def __init__(self, gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: float, duracion: float):
+        _validar(gen, velocidad)
+        if gen.tanda is None:
+            raise ValueError("reponer los rechazos necesita una entrada por tandas")
+        self.gen, self.formatos, self.velocidad, self.duracion = gen, formatos, velocidad, duracion
+        self._cajas_tanda = sum(gen.tanda.values())
+        self._defectos = np.cumsum([d.proporcion for d in gen.defectos])
+        self._flujo = _base(gen, formatos)
+        self._de_la_base = 0             # cajas de la secuencia base que ya salieron
+        self._tandas = 0                 # tandas empezadas
+        self._reponer: list[tuple[int, int, str]] = []      # las que faltan entrar en esta tanda
+        self.origen: list[tuple[int, int, str]] = []        # de cada caja: lugar en la base, veces repuesta, formato
+        self.decisiones: list[bool] = []                    # lo que decidió la balanza, en el orden de entrada
+        self._repuestas = 0              # cajas cuya decisión ya se tuvo en cuenta
+        self._sigue: tuple | None = None                    # la caja sorteada que todavía no entró
+        self._t = 0.0                    # s, cuándo entró la última
+
+    @property
+    def n(self) -> int:
+        """Cajas que entraron."""
+        return len(self.origen)
+
+    def decidir(self, aceptada: bool) -> None:
+        """La balanza decidió la caja más vieja de las que faltaban."""
+        self.decisiones.append(aceptada)
+
+    def _sortear(self) -> bool:
+        """Elige la caja que sigue; False si la tanda tiene que esperar a la balanza."""
+        if self._de_la_base == self._tandas * self._cajas_tanda:
+            hasta = max(self.n - ATRASO_REPOSICION, 0)
+            if len(self.decisiones) < hasta:
+                return False
+            self._reponer = [(lugar, veces + 1, f) for (lugar, veces, f), bien
+                             in zip(self.origen[self._repuestas:hasta], self.decisiones[self._repuestas:hasta]) if not bien]
+            self._repuestas, self._tandas = max(hasta, self._repuestas), self._tandas + 1
+        if self._reponer:
+            origen = self._reponer.pop(0)
+            rng = np.random.Generator(np.random.PCG64([self.gen.semilla, *origen[:2]]))
+            _, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, self.gen)
+            f = self.formatos[origen[2]]
+            peso, defecto = _peso(self.gen, f, self._defectos, u_defecto, u_tipo, z)
+            self._sigue = (origen, f, float(hueco), float(y), float(giro), float(peso), defecto)
+        else:
+            f, *resto = next(self._flujo)
+            self._sigue = ((self._de_la_base, 0, f.nombre), f, *resto)
+            self._de_la_base += 1
+        return True
+
+    def proxima(self, t: float) -> Caja | None:
+        """La caja que sigue, con la hora en que entra (t o después); None si hay que esperar o si no entran más."""
+        if self._sigue is None and not self._sortear():
+            return None
+        origen, f, hueco, y, giro, peso, defecto = self._sigue
+        if self.n:
+            t = max(t, self._t + (2 * f.medias[0] + hueco) / self.velocidad)
+        if t >= self.duracion:
+            return None
+        caja = Caja(self.n, t, y, giro, peso, f.nombre, defecto)
+        self.origen.append(origen)
+        self._sigue, self._t = None, t
+        return caja

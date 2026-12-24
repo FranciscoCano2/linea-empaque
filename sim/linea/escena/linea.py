@@ -41,7 +41,7 @@ from ..plc.senales import Registro
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
-from .generador import Caja, DefectoPack, Lotes, defectos_packs, flujo_linea
+from .generador import Caja, DefectoPack, Lotes, Tandas, defectos_packs, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
 from .simulacion import CAIDA, V_MAX, Pieza
@@ -324,12 +324,11 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
 
     entrada = disp.cintas[u.generador.cinta]
     v_entrada = u.cintas[u.generador.cinta].velocidad
-    # la secuencia sale de a una caja: el formato puede depender de lo que rechazó la balanza
-    reponer: dict[str, int] | None = {} if u.generador.repone else None
-    lotes = None
+    # con reposición, la secuencia sale de a una caja: la que sigue depende de lo que rechazó la balanza
+    aguas_arriba: Lotes | Tandas | None = Tandas(u.generador, u.formatos_entrada, v_entrada, u.duracion) if u.generador.repone else None
     if u.generador.lote is not None:
-        lotes = Lotes(u.generador, u.formatos_entrada, v_entrada, u.duracion, REVISA_ATRAS if u.pack is not None else 0)
-    flujo = flujo_linea(u.generador, u.formatos_entrada, v_entrada, u.duracion, reponer) if lotes is None else iter(())
+        aguas_arriba = Lotes(u.generador, u.formatos_entrada, v_entrada, u.duracion, REVISA_ATRAS if u.pack is not None else 0)
+    flujo = flujo_linea(u.generador, u.formatos_entrada, v_entrada, u.duracion) if aguas_arriba is None else iter(())
     espera_alta = next(flujo, None)
     lateral = np.array([-entrada.direccion[1], entrada.direccion[0]])
 
@@ -672,8 +671,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         mujoco.mj_kinematics(m, d)
 
         # 1. altas
-        if lotes is not None and espera_alta is None:
-            espera_alta = lotes.proxima(tm - retraso_alta)
+        if aguas_arriba is not None and espera_alta is None:
+            espera_alta = aguas_arriba.proxima(tm - retraso_alta)
         while espera_alta is not None and espera_alta.t + retraso_alta <= tm + 1e-12:
             c = espera_alta
             hx, _, hz = u.formatos_entrada[c.formato].medias
@@ -900,7 +899,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 disparos_ret["pack"] = tm
             if len(rev.decisiones) > decididos:
                 visto["motivo"], visto["t_revision"] = rev.decisiones[-1][1], t
-                lotes.revisado(not visto["motivo"])
+                aguas_arriba.revisado(not visto["motivo"])
                 if not visto["motivo"]:
                     # el rastreo sigue solo a los que van a llegar a C1
                     pista_p = rastreo.captura(t, visto["formato"], 2 * u.formatos[visto["formato"]].medias[0], *pose_p, visto["id"])
@@ -959,17 +958,16 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     rastreo.decidir(ev["aceptada"])
                 elif ev["aceptada"]:
                     agrup.aceptada(ev["formato"])
-                if lotes is not None:
-                    lotes.decidir(ev["aceptada"])
+                if aguas_arriba is not None:
+                    aguas_arriba.decidir(ev["aceptada"])
                 sobre = [a for a in activas if a.estado == "linea"
                          and 0.0 <= tramo_bal.avance(d.xpos[a.cuerpo.body]) <= tramo_bal.largo]
                 if len(sobre) == 1:
                     ev["id"] = sobre[0].pieza.caja.id
                     ev["peso_real_kg"] = float(m.body_mass[sobre[0].cuerpo.body])
             elif ev["tipo"] in ("empujador", "sin_confirmar", "sin_empujar"):
-                pista_e = rastreo.empuje(ev["tipo"] == "empujador") if agrup is None else None
-                if reponer is not None and ev["tipo"] == "empujador" and pista_e is not None:
-                    reponer[pista_e.formato] = reponer.get(pista_e.formato, 0) + 1
+                if agrup is None:
+                    rastreo.empuje(ev["tipo"] == "empujador")
                 if recibe is not None and ev["tipo"] == "empujador":
                     recibe.empujada()
         x_emp, v_e = _perfil_empujador(tm - disparo, emp)
