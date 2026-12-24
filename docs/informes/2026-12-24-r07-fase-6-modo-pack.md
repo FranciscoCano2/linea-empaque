@@ -4,7 +4,7 @@
 
 ¿La misma línea puede juntar 6 cajas iguales, envolverlas, revisar el pack y seguir hasta el palet, según el criterio de `docs/fase-6.md`?
 
-**Respuesta corta:** sí. En 13 minutos, `linea-pack` completa un palet y lo cambia, sin fallas. Rechaza las 30 cajas fuera de peso y los 8 packs defectuosos, y ninguno bueno. Los universos anteriores se mueven igual que en F5. **Falta un solo dato para cerrar F6 y la v0.1:** los fps en el celular del autor.
+**Respuesta corta:** sí. En 13 minutos, `linea-pack` completa un palet y lo cambia, sin fallas. Rechaza las 30 cajas fuera de peso y los 8 packs defectuosos, y ninguno bueno. Los universos anteriores se mueven igual que en F5. El reproductor va a 60 fps en el celular del autor. **F6 queda cerrada, y con ella la línea mínima, la v0.1** (24/12/2026).
 
 ## Contexto
 
@@ -56,7 +56,7 @@ F6 suma tres estaciones entre la balanza y C1, y un universo nuevo:
 | Guion < 0,5 MB por minuto | 0,033 MB (427 kB en total) | Sí |
 | La HMI coincide con el guion | 0 diferencias en 1.200 comparaciones, con los packs dibujados | Sí |
 | 60 fps en Chrome de escritorio | 95 a 96 fps (p99 18,7 ms) | Sí |
-| 30 fps o más en el celular del autor | **Sin medir** | **Pendiente** |
+| 30 fps o más en el celular del autor | 60 fps con `linea-pack`, leídos por el autor el 24/12/2026, por la red local | Sí |
 
 **Sobre los fps de escritorio.** En F5 se midieron 144 y ahora 96. No es por F6: el mismo día, `linea-suelto` dio 94 y 95 fps con el reproductor actual, y 84 y 92 con el de F5. No se buscó qué cambió en la PC.
 
@@ -95,7 +95,7 @@ La hizo un subagente (Opus) que no escribió el código: 0 hallazgos críticos, 
 
 ## Recomendación
 
-Medir los fps en el celular y, si dan 30 o más, cerrar F6 y la v0.1. Sigue F7: optimización, catálogo y publicación. La propuesta está en `docs/fase-7.md`.
+Cerrar F6 y la v0.1. Sigue F7: optimización, catálogo y publicación. La propuesta está en `docs/fase-7.md`.
 
 ## Fuentes
 

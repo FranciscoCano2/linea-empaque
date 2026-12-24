@@ -1,6 +1,6 @@
 # F6 · Modo pack simple (cierre de la v0.1)
 
-> **Estado:** a falta de los fps en el celular para cerrarla (`docs/informes/2026-12-24-r07-fase-6-modo-pack.md`). Consigna confirmada por el autor el 23/12/2026, con las seis decisiones como están; el 24/12 la corrida pasó de 10 a 13 minutos.
+> **Estado:** fase cerrada el 24/12/2026 (`docs/informes/2026-12-24-r07-fase-6-modo-pack.md`). Consigna confirmada por el autor el 23/12/2026, con las seis decisiones como están; el 24/12 la corrida pasó de 10 a 13 minutos.
 
 ## Objetivo
 
