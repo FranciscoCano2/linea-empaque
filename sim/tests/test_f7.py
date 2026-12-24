@@ -10,6 +10,7 @@ from collections import Counter
 from itertools import islice
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -19,6 +20,12 @@ sys.path.insert(0, str(RAIZ / "sim"))
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
+from linea.escena import final as final_mod  # noqa: E402
+from linea.escena.linea import armar_modelo, correr_linea  # noqa: E402
+from linea.plc.emergencia import Parada  # noqa: E402
+from linea.plc.estaciones import FALLA, PARADA  # noqa: E402
+from linea.plc.planificador_puestos import PlanificadorPuestos  # noqa: E402
+from linea.plc.senales import PUESTOS  # noqa: E402
 from linea.plc.bandejas import HUECO, KIT, Alturas, Cinta, CintaTorre, Circuito, Recorridos  # noqa: E402
 
 
@@ -384,3 +391,146 @@ def test_una_mezcla_que_no_alcanza_para_el_kit_no_se_carga(torre, tmp_path):
     ruta.write_text(json.dumps(cfg), encoding="utf-8")
     with pytest.raises(ValueError, match="no alcanza"):
         uni.cargar(ruta)
+
+
+# --- la escena -----------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def modelo(torre):
+    return armar_modelo(torre)
+
+
+def test_la_bandeja_pesa_lo_mismo_y_tiene_alas(torre, modelo):
+    c = modelo.cuerpos["bandeja"][0]
+    sop, t = torre.soportes["bandeja"], modelo.disposicion.bandejas
+    assert modelo.m.body_mass[c.body] == pytest.approx(sop.peso)
+    base, tapa = (modelo.m.geom_size[g] for g in c.geoms)
+    assert tapa[0] - base[0] == pytest.approx(t.ala) and 2 * (base[2] + tapa[2]) == pytest.approx(sop.medidas[2])
+
+
+def test_los_mecanismos_no_chocan_con_nada_fijo(modelo):
+    """Rieles, empujadores y horquillas en todo su recorrido, contra cintas, patas, postes y cilindros."""
+    m, t, z = modelo.m, modelo.disposicion.bandejas, modelo.disposicion.z_cinta
+    d = mujoco.MjData(m)
+    cuerpo = lambda g: m.body(m.geom_bodyid[g]).name       # noqa: E731
+    suyos = [g for g in range(m.ngeom) if cuerpo(g).split("_")[0] in ("puesto", "torre", "apilador")]
+    # los dientes de las horquillas pasan entre los rodillos de las cintas de abajo
+    fijos = [g for g in range(m.ngeom) if m.geom_bodyid[g] == 0 and m.geom(g).name not in ("piso", "reposicion", "torre", "reparto")]
+    assert len(suyos) == 6 * 2 + 5 + 6 * 3
+    for f in np.linspace(0, 1, 9):
+        for b in {int(m.geom_bodyid[g]) for g in suyos}:
+            n = m.body(b).name
+            abajo, arriba = modelo.disposicion.cintas["torre"].z - t.hundida, t.z_torre if n.startswith("torre") else z
+            d.qpos[m.jnt_qposadr[m.body_jntadr[b]]] = f * t.apertura if "riel" in n else f * 0.2855 if "empujador" in n else abajo + f * (arriba - abajo)
+        mujoco.mj_kinematics(m, d)
+        for g in suyos:
+            for h in fijos:
+                assert mujoco.mj_geomDistance(m, d, g, h, 0.001, None) > 0, (cuerpo(g), m.geom(h).name, f)
+
+
+def test_cada_ventosa_del_scara_sirve_para_los_formatos_de_su_lugar(torre, u):
+    assert final_mod.por_lugar(torre, torre.lugares_kit()) == {"F1": ("F1", "F2"), "F3": ("F3",), "F4": ("F4", "F5")}
+    assert final_mod.por_lugar(u, u.lugares_kit()) == {f: (f,) for f in u.lugares_kit()}
+    f = torre.formatos["F5"]
+    alto = dataclasses.replace(f, medias=(*f.medias[:2], f.medias[2] + 0.001))
+    with pytest.raises(ValueError, match="mismo alto"):
+        final_mod.por_lugar(dataclasses.replace(torre, formatos={**torre.formatos, "F5": alto}), torre.lugares_kit())
+
+
+# --- el delta con cuatro puestos -----------------------------------------------------------------
+
+class _Tray:
+    z = 0.0
+
+    def estado(self, t):
+        return np.array([0.0, 0.0, self.z]), None, 0.0
+
+
+def _plan(k=4):
+    """El planificador sin celda: solo la cuenta de los kits."""
+    p = PlanificadorPuestos.__new__(PlanificadorPuestos)
+    p.grupos = (("F1", "F2"), ("F3",), ("F4", "F5"))
+    p.lugar_de = {f: n for n, g in enumerate(p.grupos) for f in g}
+    p.puestos, p.avisos, p.completados, p.contadores = [{} for _ in range(k)], [], [], {"kits": 0}
+    p.tray, p.z_libre = _Tray(), 0.5
+
+    class _P:
+        recibe, avisado = True, False
+
+        def completar(self):
+            self.recibe, self.avisado = False, True
+    p.circuito = type("C", (), {"recibidores": [_P() for _ in range(k)]})()
+    return p
+
+
+def test_un_kit_lleva_una_caja_por_lugar_con_cualquiera_de_sus_formatos():
+    p = _plan()
+    p._dejada("F2", 1)
+    assert p.faltan(1) == ["F3", "F4", "F5"] and p.faltan(0) == ["F1", "F2", "F3", "F4", "F5"]
+    p._dejada("F4", 1)
+    p._dejada("F3", 3)
+    assert p.faltan(1) == ["F3"] and p.avisos == [] and p.esperados() == ["F1", "F2", "F3", "F4", "F5"]
+
+
+def test_avisa_del_kit_completo_recien_con_la_ventosa_arriba():
+    p = _plan()
+    for f in ("F1", "F3", "F5"):
+        p._dejada(f, 2)
+    p._avisar(0.0)
+    assert p.completados == [] and not p.circuito.recibidores[2].avisado and p.abiertos() == [0, 1, 3]
+    p.tray.z = 0.6
+    p._avisar(0.1)
+    assert p.completados == [2] and p.circuito.recibidores[2].avisado and p.contadores["kits"] == 1
+    assert p.puestos[2] == {} and p.abiertos() == [0, 1, 3]
+    p._avisar(0.2)
+    assert p.completados == []
+
+
+# --- la línea entera -----------------------------------------------------------------------------
+
+PARADAS = (Parada(12.9, 14.4, 14.9, 15.4), Parada(20.2, 21.7, 22.2, 22.7))      # con un cambio de bandeja en curso
+
+
+@pytest.fixture(scope="module")
+def corta(torre, tmp_path_factory):
+    """32 s con dos paradas. Arranca con la torre por terminarse, para que la pila entre enseguida."""
+    ruta = tmp_path_factory.mktemp("torre") / "planta.json"
+    ruta.write_text(json.dumps({"base": str(RAIZ / "modelos/disposiciones/en-u-torre.json"), "nombre": "corta",
+                                "bandejas": {"en_torre": 4, "apiladas": 8}}), encoding="utf-8")
+    sop = {**torre.soportes, "bandeja": dataclasses.replace(torre.soportes["bandeja"], grupo=20)}
+    return correr_linea(dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS))
+
+
+def test_los_kits_salen_completos_y_en_su_lugar(torre, corta):
+    assert len(corta.kits) >= 4 and len({k["puesto"] for k in corta.kits}) >= 2
+    lugares = [set(l) for l in torre.lugares]
+    for k in corta.kits:
+        f = [c["formato"] for c in k["cajas"]]
+        assert len(f) == 3 and all(sum(x in l for x in f) == 1 for l in lugares), f
+        assert all(math.hypot(*c["error"]) < 0.002 and abs(c["giro"]) < math.radians(1) for c in k["cajas"])
+
+
+def test_la_linea_con_puestos_no_tiene_fallas(corta):
+    c = corta.contadores
+    assert [e.nombre for e in corta.estaciones if any(x == FALLA for _, x, _ in e.cambios)] == []
+    assert c["perdidas"] == c["delta_tomas_fallidas"] == c["final_tomas_fallidas"] == c["final_bandejas_con_resto"] == 0
+    assert c["final_kits"] >= 1 and c["final_repartos"] >= 3
+    assert max(abs(e) for _, e in corta.errores_indexado) < 0.0015
+
+
+def test_la_pila_repone_la_torre_y_no_se_pierde_ninguna_bandeja(corta):
+    assert corta.contadores["final_alertas_bandejas"] == 1 and corta.contadores["final_reposiciones"] == 1
+    bandejas = [p for p in corta.soportes if p.forma == "bandeja"]
+    assert len(bandejas) == 20 and all(p.desaparece == corta.universo.duracion for p in bandejas)
+    assert all(min(q[2] for q in p.pos) > 0.44 for p in bandejas)
+
+
+def test_estaciones_y_senales_de_los_puestos(corta):
+    nombres = [e.nombre for e in corta.estaciones]
+    assert {"puestos", "torre", "apilador"} <= set(nombres) and nombres.index("puestos") < nombres.index("c2")
+    assert next(e.titulo for e in corta.estaciones if e.nombre == "c2") == "C2"
+    f = corta.senales.flancos
+    assert "elevadores_listos" not in f and all(f"puesto_{k + 1}_bandeja" in f for k in range(PUESTOS))
+    assert len(f["torre_pocas"]) >= 1 and sum(len(f[f"puesto_{k + 1}_empujar"]) // 2 for k in range(PUESTOS)) >= 4
+    for e in corta.estaciones:
+        assert any(x == PARADA for _, x, _ in e.cambios)
