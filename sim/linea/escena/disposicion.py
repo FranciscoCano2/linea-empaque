@@ -37,6 +37,7 @@ VERDE_ESTACION = [0.11, 0.62, 0.46, 1.0]
 GRIS_BRAZO = [0.78, 0.80, 0.83, 1.0]
 CARBONO = [0.15, 0.16, 0.18, 1.0]
 GOMA = [0.08, 0.08, 0.09, 1.0]
+NARANJA_CALOR = [0.85, 0.42, 0.18, 1.0]
 GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver el empujador
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
@@ -83,6 +84,9 @@ class Sensor:
     cinta: str
     pos: np.ndarray          # m, (x, y): el haz cruza la cinta por acá, perpendicular al avance
     altura: float = 0.005    # m sobre la cinta
+    # fotocélula que mira hacia abajo desde arriba de la cinta, donde a los costados no hay lugar para el
+    # emisor y el receptor. Es el lado del que cuelga: 1 a la izquierda del avance, -1 a la derecha
+    desde_arriba: int = 0
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,22 @@ class VolteadorD:
     rampa: float             # m/s², de su cinta
     t_giro: float            # s
     t_vuelta: float          # s
+
+
+@dataclass(frozen=True)
+class AgrupadoraD:
+    """Modo pack: el carril donde se junta cada fila, la cinta donde se arma el grupo, el túnel y la cinta de
+    revisión, que termina en C1 (`plc/agrupadora.py`). El empujador es `empujadores["agrupador"]`."""
+
+    carril: str
+    grupo: str
+    tunel: str
+    revision: str
+    rampa_carril: float      # m/s²
+    rampa: float             # m/s², de la cinta del grupo y la del túnel
+    tope: Compuerta          # retiene el grupo; sube para entregarlo
+    camara: np.ndarray       # m, (x, y): dónde ve el pack la cámara de la revisión
+    alto_tunel: float        # m sobre la cinta
 
 
 @dataclass(frozen=True)
@@ -167,6 +187,7 @@ class Guia:
     alto: float                          # m
     lados: tuple[int, ...] = (1, -1)     # +1: a la izquierda del avance; -1: a la derecha
     aberturas: tuple[tuple[int, float, float], ...] = ()     # (lado, avance desde, avance hasta), m
+    embudo: tuple[float, float] | None = None                # m: largo de la boca antes de la cinta y cuánto se abre de cada lado
 
 
 @dataclass(frozen=True)
@@ -246,6 +267,7 @@ class Disposicion:
     retorno: Retorno | None = None
     # chapas fijas a la altura de las cintas que cubren la luz entre dos cintas: x0, x1, y0, y1
     puentes: tuple[tuple[float, float, float, float], ...] = ()
+    mu_deslizante: dict[str, float] = field(default_factory=dict)      # fricción de los topes y puentes pulidos
     # final de la línea (solo si el universo encajona)
     scara: Scara | None = None
     paletizador: Paletizador | None = None
@@ -256,6 +278,7 @@ class Disposicion:
     formadora: FormadoraD | None = None
     transportador: TransportadorPalets | None = None
     volteador: VolteadorD | None = None
+    agrupadora: AgrupadoraD | None = None
 
     def recta(self, nombre: str) -> Tramo:
         """La cinta entera: la recta de una acumuladora o el tramo de una cinta común."""
@@ -306,7 +329,8 @@ def _leer(ruta: Path) -> dict:
 def cargar(ruta: str | Path) -> Disposicion:
     cfg = _leer(Path(ruta))
     cintas: dict[str, Tramo] = {}
-    sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"]), s.get("altura_mm", 5) / 1000) for n, s in cfg["sensores"].items()}
+    sensores = {n: Sensor(n, s["cinta"], _mm(s["pos_mm"]), s.get("altura_mm", 5) / 1000, int(s.get("desde_arriba_lado", 0)))
+                for n, s in cfg["sensores"].items()}
     acumuladoras = {}
     for n, c in cfg["cintas"].items():
         recta = Tramo(n, _mm(c["desde_mm"]), _mm(c["hasta_mm"]), c["ancho_mm"] / 1000,
@@ -357,21 +381,21 @@ def cargar(ruta: str | Path) -> Disposicion:
         topes={n: v["alto_mm"] / 1000 for n, v in cfg["topes"].items()},
         guias={n: Guia(v["separacion_mm"] / 1000, v["alto_mm"] / 1000, tuple(v.get("lados", (1, -1))),
                        tuple((int(a["lado"]), a["avance_mm"][0] / 1000, a["avance_mm"][1] / 1000)
-                             for a in v.get("aberturas", ())))
+                             for a in v.get("aberturas", ())),
+                       (v["embudo_mm"]["largo"] / 1000, v["embudo_mm"]["boca"] / 1000) if "embudo_mm" in v else None)
                for n, v in cfg.get("guias", {}).items()},
         empujadores={n: _cargar_empujador(v) for n, v in cfg.get("empujadores", {}).items()},
         puentes=tuple((v["x_mm"][0] / 1000, v["x_mm"][1] / 1000, v["y_mm"][0] / 1000, v["y_mm"][1] / 1000)
                       for v in cfg.get("puentes", ())),
+        mu_deslizante={**{f"tope_{n}": float(v["mu"]) for n, v in cfg["topes"].items() if "mu" in v},
+                       **{f"puente_{k}": float(v["mu"]) for k, v in enumerate(cfg.get("puentes", ())) if "mu" in v}},
         retorno=None if "retorno" not in cfg else Retorno(
             "retorno", cfg["retorno"]["frente_antes_del_sensor_mm"] / 1000, float(cfg["retorno"]["rampa_m_s2"]),
             int(cfg["retorno"]["zona_reingreso"])),
         zonas={n: Zona(n, _mm(z["centro_mm"]), z["radio_mm"] / 1000, z["alimenta"]) for n, z in cfg["zonas"].items()},
         palet=(p["x"][0] / 1000, p["x"][1] / 1000, p["y"][0] / 1000, p["y"][1] / 1000),
         config=cfg,
-        compuerta=None if "compuerta" not in cfg else Compuerta(
-            cfg["compuerta"]["cinta"], _mm(cfg["compuerta"]["cara_mm"]), cfg["compuerta"]["espesor_mm"] / 1000,
-            cfg["compuerta"]["alto_mm"] / 1000, cfg["compuerta"]["luz_mm"] / 1000,
-            cfg["compuerta"]["carrera_mm"] / 1000, cfg["compuerta"]["t_mov_ms"] / 1000),
+        compuerta=None if "compuerta" not in cfg else _cargar_compuerta(cfg["compuerta"], cfg["compuerta"]["cinta"]),
     )
     if "delta" in cfg:
         zona = disp.zonas.get("delta")
@@ -406,8 +430,18 @@ def cargar(ruta: str | Path) -> Disposicion:
         disp = dataclasses.replace(disp, volteador=VolteadorD(
             v["cinta"], _mm(v["esquina_mm"]), v["base_mm"] / 1000, v["frente_mm"] / 1000, float(v["rampa_m_s2"]),
             v["t_giro_ms"] / 1000, v["t_vuelta_ms"] / 1000))
+    if "agrupadora" in cfg:
+        a = cfg["agrupadora"]
+        disp = dataclasses.replace(disp, agrupadora=AgrupadoraD(
+            a["carril"], a["grupo"], a["tunel"], a["revision"], float(a["rampa_carril_m_s2"]), float(a["rampa_m_s2"]),
+            _cargar_compuerta(a["tope"], a["grupo"]), _mm(a["camara_mm"]), a["alto_tunel_mm"] / 1000))
     verificar(disp)
     return disp
+
+
+def _cargar_compuerta(c: dict, cinta: str) -> Compuerta:
+    return Compuerta(cinta, _mm(c["cara_mm"]), c["espesor_mm"] / 1000, c["alto_mm"] / 1000, c["luz_mm"] / 1000,
+                     c["carrera_mm"] / 1000, c["t_mov_ms"] / 1000)
 
 
 def _cargar_empujador(e: dict) -> Empujador:
@@ -453,6 +487,17 @@ def verificar(disp: Disposicion) -> None:
         s = t.avance(v.esquina)
         if s - v.base < 0 or s + v.frente > t.largo or t.banda is None or t.banda / 2 > Y_DEDOS - ANCHO_DEDO / 2 - 0.001:
             raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
+    if disp.agrupadora is not None:
+        a = disp.agrupadora
+        if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "s3"} <= set(disp.sensores) \
+                or "agrupador" not in disp.empujadores or a.carril not in disp.topes:
+            raise ValueError(f"disposición {disp.nombre}: la agrupadora necesita sus cuatro cintas, el tope del carril, el empujador "
+                             f"agrupador y los sensores g_fila, g_tope, t_llega y s3")
+        g, t, r = (disp.cintas[n] for n in (a.grupo, a.tunel, a.revision))
+        if not (np.allclose(g.hasta, t.desde) and np.allclose(t.hasta, r.desde) and np.allclose(r.hasta, disp.recta("c1").desde)):
+            raise ValueError(f"disposición {disp.nombre}: la cinta del grupo, el túnel, la revisión y C1 van una detrás de otra")
+        if not 0 < g.avance(a.tope.cara) < g.largo - a.tope.espesor or disp.cintas[a.carril].largo < g.avance(a.tope.cara):
+            raise ValueError(f"disposición {disp.nombre}: el tope del grupo va sobre su cinta")
     for a in disp.acumuladoras.values():
         if min(np.diff([0.0, *a.pos_sensores])) <= 0 or a.rampa <= 0:
             raise ValueError(f"disposición {disp.nombre}: zonas mal definidas en {a.recta.nombre!r}")
@@ -580,7 +625,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         t = disp.recta(n)
         fin = t.hasta + t.direccion * 0.006
         caja_fija(f"tope_{n}", [*fin, zc + alto / 2 - 0.002], [0.006, t.ancho / 2 + 0.01, alto / 2], t.angulo,
-                  rgba=VERDE_ESTACION)
+                  rgba=VERDE_ESTACION, **_deslizante(disp, f"tope_{n}"))
 
     # guías laterales: contienen la cola contra el tope, que si no se abre hacia los costados
     # (con aberturas frente a los empujadores del retorno, y del lado que haga falta)
@@ -598,12 +643,18 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                 nombre = f"guia_{n}_{k}" if len(tramos) == 1 else f"guia_{n}_{k}_{j}"
                 caja_fija(nombre, [*p, zc + 0.002 + gu.alto / 2], [(s1 - s0) / 2, 0.002, gu.alto / 2], t.angulo,
                           rgba=GRIS_ESTRUCTURA, friction=[0.15, 0.005, 0.0001], priority=1)
+            if gu.embudo is not None:
+                # la boca, antes del comienzo de la cinta: arrima las cajas que llegan corridas
+                largo, boca = gu.embudo
+                p = t.desde - t.direccion * (largo / 2) + lateral * lado * (gu.separacion / 2 + 0.002 + boca / 2)
+                caja_fija(f"embudo_{n}_{k}", [*p, zc + 0.002 + gu.alto / 2], [math.hypot(largo, boca) / 2, 0.002, gu.alto / 2],
+                          t.angulo - lado * math.atan2(boca, largo), rgba=GRIS_ESTRUCTURA, friction=[0.15, 0.005, 0.0001], priority=1)
 
     # puentes: chapa con la cara de arriba a la altura de las cintas (la caja empujada pasa por
     # encima de la luz entre dos cintas sin inclinarse)
     for k, (px0, px1, py0, py1) in enumerate(disp.puentes):
         caja_fija(f"puente_{k}", [(px0 + px1) / 2, (py0 + py1) / 2, zc - 0.005], [(px1 - px0) / 2, (py1 - py0) / 2, 0.005],
-                  rgba=ACERO, friction=[0.3, 0.005, 0.0001])
+                  rgba=ACERO, **(_deslizante(disp, f"puente_{k}") or {"friction": [0.3, 0.005, 0.0001]}))
 
     x0, x1, y0, y1, zp, alto = disp.tolva
     cx, cy, mx, my = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
@@ -627,6 +678,9 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     for s in disp.sensores.values():
         t = disp.cintas[s.cinta]
         lateral = np.array([-t.direccion[1], t.direccion[0]])
+        if s.desde_arriba:
+            _armar_fotocelula(s, t, zc, caja_fija)
+            continue
         for k, lado in enumerate((1, -1)):
             p = s.pos + lateral * lado * (t.ancho / 2 + 0.02)
             if any(a0 <= r.avance(s.pos) <= a1 and np.allclose(lat, lateral * lado) and np.dot(s.pos - r.desde, lat) < 1e-6
@@ -642,6 +696,8 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                 else next(iter(disp.cintas.values())))]
     if disp.camara2 is not None:
         camaras.append(("camara2", disp.camara2, disp.recta("c1")))
+    if disp.agrupadora is not None:
+        camaras.append(("camara_pack", disp.agrupadora.camara, disp.cintas[disp.agrupadora.revision]))
     for nombre, pos, t in camaras:
         lateral = np.array([-t.direccion[1], t.direccion[0]])
         for k, lado in enumerate((1, -1)):
@@ -660,28 +716,13 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
     # está cerrada (a `luz` de la cinta) y sube `carrera` para abrir
     cp = disp.compuerta
     if cp is not None:
-        t = disp.cintas[cp.cinta]
-        centro = cp.cara + t.direccion * (cp.espesor / 2)
-        z_cerrada = zc + cp.luz + cp.alto / 2
-        b = w.add_body(name="compuerta", pos=[*map(float, centro), z_cerrada],
-                       quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
-        b.add_joint(name="compuerta", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0.0, 0.0, 1.0],
-                    range=[0.0, cp.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
-        # cara de plástico de baja fricción (como el UHMW de las compuertas reales). La prioridad
-        # hace que mande su fricción: sin ella MuJoCo usa la mayor del par (la de la caja, 0,6), y
-        # al subir la paleta arrastraba la cara de la caja retenida y la giraba hasta 17°
-        b.add_geom(name="compuerta", type=mujoco.mjtGeom.mjGEOM_BOX, size=[cp.espesor / 2, t.ancho / 2, cp.alto / 2],
-                   mass=0.5, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA,
-                   friction=[MU_PALETA, 0.005, 0.0001], priority=2)
-        # pórtico con el cilindro arriba, solo visual
-        lateral = np.array([-t.direccion[1], t.direccion[0]])
-        z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.065
-        for k, lado in enumerate((1, -1)):
-            p = centro + lateral * lado * (t.ancho / 2 + 0.03)
-            caja_fija(f"compuerta_poste_{k}", [*p, (zc - esp + z_top) / 2], [0.01, 0.01, (z_top - zc + esp) / 2],
-                      t.angulo, choca=False)
-        caja_fija("compuerta_viga", [*centro, z_top], [0.015, t.ancho / 2 + 0.04, 0.012], t.angulo, choca=False)
-        caja_fija("compuerta_cilindro", [*centro, z_top - 0.035], [0.015, 0.025, 0.025], t.angulo, choca=False)
+        _armar_compuerta(w, "compuerta", cp, disp.cintas[cp.cinta], zc, esp, caja_fija)
+
+    if disp.agrupadora is not None:
+        a = disp.agrupadora
+        # el poste, de un solo lado: del otro está el carril
+        _armar_compuerta(w, "tope_grupo", a.tope, disp.cintas[a.grupo], zc, esp, caja_fija, lados=(1,), grupo=GRUPO_PALETAS)
+        _armar_tunel(w, a, disp.cintas[a.tunel], zc, esp, caja_fija)
 
     if disp.volteador is not None:
         _armar_volteador(w, disp.volteador, disp.cintas[disp.volteador.cinta], zc, caja_fija)
@@ -704,6 +745,67 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                       rgba=GRIS_ESTRUCTURA, choca=False)
 
     return {"empujador": "empujador", "balanza": disp.balanza}
+
+
+def _deslizante(disp: Disposicion, nombre: str) -> dict:
+    """Chapa pulida, si la disposición le da fricción propia: manda sobre la de la caja."""
+    mu = disp.mu_deslizante.get(nombre)
+    return {} if mu is None else {"friction": [mu, 0.005, 0.0001], "priority": 1}
+
+
+def _armar_compuerta(w, nombre: str, cp: Compuerta, t: Tramo, zc: float, esp: float, caja_fija, lados=(1, -1), grupo: int = 0) -> None:
+    centro = cp.cara + t.direccion * (cp.espesor / 2)
+    z_cerrada = zc + cp.luz + cp.alto / 2
+    b = w.add_body(name=nombre, pos=[*map(float, centro), z_cerrada],
+                   quat=[math.cos(t.angulo / 2), 0.0, 0.0, math.sin(t.angulo / 2)])
+    b.add_joint(name=nombre, type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[0.0, 0.0, 1.0],
+                range=[0.0, cp.carrera], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+    # cara de plástico de baja fricción (como el UHMW de las compuertas reales). La prioridad
+    # hace que mande su fricción: sin ella MuJoCo usa la mayor del par (la de la caja, 0,6), y
+    # al subir la paleta arrastraba la cara de la caja retenida y la giraba hasta 17°
+    b.add_geom(name=nombre, type=mujoco.mjtGeom.mjGEOM_BOX, size=[cp.espesor / 2, t.ancho / 2, cp.alto / 2],
+               mass=0.5, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA,
+               friction=[MU_PALETA, 0.005, 0.0001], priority=2, group=grupo)
+    # pórtico (o ménsula, con un solo poste) con el cilindro arriba, solo visual
+    lateral = np.array([-t.direccion[1], t.direccion[0]])
+    z_top = z_cerrada + cp.alto / 2 + cp.carrera + 0.065
+    for k, lado in enumerate(lados):
+        p = centro + lateral * lado * (t.ancho / 2 + 0.03)
+        caja_fija(f"{nombre}_poste_{k}", [*p, (zc - esp + z_top) / 2], [0.01, 0.01, (z_top - zc + esp) / 2],
+                  t.angulo, choca=False)
+    if len(lados) == 2:
+        viga, media = centro, t.ancho / 2 + 0.04
+    else:
+        media = (t.ancho / 2 + 0.04 + 0.025) / 2             # del cilindro al poste
+        viga = centro + lateral * lados[0] * (t.ancho / 2 + 0.04 - media)
+    caja_fija(f"{nombre}_viga", [*viga, z_top], [0.015, media, 0.012], t.angulo, choca=False)
+    caja_fija(f"{nombre}_cilindro", [*centro, z_top - 0.035], [0.015, 0.025, 0.025], t.angulo, choca=False)
+
+
+ALTURA_FOTOCELULA = 0.10     # m sobre la cinta
+
+
+def _armar_fotocelula(s: Sensor, t: Tramo, zc: float, caja_fija) -> None:
+    """La cabeza que mira hacia abajo, su brazo y el poste, de un lado de la cinta. Solo se dibuja."""
+    lat = np.array([-t.direccion[1], t.direccion[0]]) * s.desde_arriba
+    pie, z = t.ancho / 2 + 0.035, zc + ALTURA_FOTOCELULA + 0.02
+    caja_fija(f"sensor_{s.nombre}_0", [*s.pos, zc + ALTURA_FOTOCELULA], [0.008, 0.008, 0.012], t.angulo, rgba=VERDE_ESTACION, choca=False)
+    caja_fija(f"sensor_{s.nombre}_brazo", [*(s.pos + lat * pie / 2), z], [0.005, pie / 2 + 0.005, 0.008], t.angulo, choca=False)
+    z0 = zc - 0.08
+    caja_fija(f"sensor_{s.nombre}_poste", [*(s.pos + lat * pie), (z0 + z) / 2], [0.005, 0.005, (z - z0) / 2], t.angulo, choca=False)
+
+
+def _armar_tunel(w, a: AgrupadoraD, t: Tramo, zc: float, esp: float, caja_fija) -> None:
+    """La carcasa del túnel, con las resistencias a los costados. Las cajas pasan por adentro sin tocarla."""
+    lat = np.array([-t.direccion[1], t.direccion[0]])
+    centro, medio = (t.desde + t.hasta) / 2, t.largo / 2 - 0.02
+    y, alto = t.ancho / 2 + 0.045, a.alto_tunel
+    for k, lado in enumerate((1, -1)):
+        caja_fija(f"tunel_pared_{k}", [*(centro + lat * lado * y), zc - esp + (alto + esp) / 2], [medio, 0.003, (alto + esp) / 2], t.angulo,
+                  rgba=GUARDA, choca=False)
+        w.add_geom(name=f"tunel_resistencia_{k}", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[*map(float, centro + lat * lado * (y - 0.012)), zc + alto * 0.6],
+                   quat=_quat_eje(t.direccion), size=[0.004, medio - 0.01, 0.0], rgba=NARANJA_CALOR, contype=0, conaffinity=0)
+    caja_fija("tunel_techo", [*centro, zc + alto + 0.003], [medio, y + 0.003, 0.003], t.angulo, rgba=GUARDA, choca=False)
 
 
 def _armar_empujador(w, nombre: str, e: Empujador, t: Tramo, zc: float, caja_fija, grupo: int = 0) -> None:

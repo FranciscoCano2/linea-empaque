@@ -85,10 +85,12 @@ def lista(formatos) -> str:
 
 # --- cómo se mira cada estación ----------------------------------------------------------------
 
-def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=lambda: 0, volteador=None):
+def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=lambda: 0, volteador=None,
+            sin_lugar=lambda: "C1 no tiene lugar"):
     """`plc`: `Entrada`; `haces`: los de la entrada; `sa`: el de la compuerta; `empujando(t)`:
     si el empujador está en su ciclo; `perdidos()`: disparos con el empujador todavía afuera;
-    `volteador`: su PLC, si lo hay."""
+    `volteador`: su PLC, si lo hay; `acum`: la estación que recibe las cajas y da el permiso (C1, o la
+    agrupadora en modo pack) y `sin_lugar()`, por qué no lo da."""
     c = plc.contadores
     falla = Vigia(("una rechazada no se confirmó y siguió", lambda: c["sin_confirmar"]),
                   ("la cámara 1 no informó el formato", lambda: c["sin_formato"]),
@@ -113,7 +115,7 @@ def entrada(plc, haces: list, sa, empujando, puerta=None, acum=None, perdidos=la
             return TRABAJANDO, "pesa cajas"
         if frena:
             return BLOQUEADA, ("el volteador está detenido" if trabado else
-                               "vuelve una caja del retorno" if acum.reingreso_pendiente else "C1 no tiene lugar")
+                               "vuelve una caja del retorno" if acum.reingreso_pendiente else sin_lugar())
         if t - visto < T_SIN_CAJAS:
             return TRABAJANDO, "pesa cajas"
         return ESPERA, "sin cajas"
@@ -224,6 +226,20 @@ PASOS_VOLTEADOR = {
     "girando": (TRABAJANDO, "pone una caja de canto"),
     "entregando": (TRABAJANDO, "entrega la caja a C1"),
     "volviendo": (TRABAJANDO, "vuelve a buscar otra caja"),
+}
+PASOS_AGRUPADORA = {
+    "espera": (ESPERA, "faltan cajas para la fila"),
+    "juntando": (TRABAJANDO, "pasa una fila al grupo"),
+    "arrimando": (TRABAJANDO, "arrima el grupo contra el tope"),
+    "espera_tunel": (BLOQUEADA, "el túnel está ocupado"),
+    "entregando": (TRABAJANDO, "entrega el grupo al túnel"),
+}
+PASOS_TUNEL = {
+    "espera": (ESPERA, "falta un grupo"),
+    "recibiendo": (TRABAJANDO, "entra un grupo"),
+    "sellando": (TRABAJANDO, "envuelve el pack"),
+    "espera_c1": (BLOQUEADA, "C1 no tiene lugar"),
+    "entregando": (TRABAJANDO, "sale el pack"),
 }
 PASOS_SCARA = {
     "espera": (ESPERA, "falta un kit"),

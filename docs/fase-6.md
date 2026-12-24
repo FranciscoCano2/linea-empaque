@@ -46,10 +46,10 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 
 - [x] Prueba corta: 6 cajas chicas contra los topes de la agrupadora, para ver si quedan alineadas. Quedan (ver abajo) (agente: opus)
 - [x] Generador por lotes, con reposición de rechazos (`Lotes`, en `sim/linea/escena/generador.py`) (agente: sonnet)
-- [ ] Agrupadora: escena, estación del PLC y señales (agente: opus)
-- [ ] Túnel: el grupo pasa a ser un cuerpo rígido (agente: sonnet)
+- [x] Agrupadora: escena, estación del PLC y señales (`sim/linea/plc/agrupadora.py`, ver abajo) (agente: opus)
+- [x] Túnel: el grupo pasa a ser un cuerpo rígido. Falta dibujar el film, que va con el reproductor (agente: sonnet)
 - [ ] Cámara 2 simulada, con packs defectuosos y su rechazo (agente: sonnet)
-- [ ] Universo `linea-pack`, con su disposición (agente: opus)
+- [ ] Universo `linea-pack`, con su disposición. Hechos los dos; falta la tolva de packs y la corrida de 10 minutos (agente: opus)
 - [ ] Reproductor y HMI: packs, estaciones nuevas y contador de packs (agente: sonnet)
 - [ ] `scripts/criterio_f6.py` (agente: sonnet)
 
@@ -73,12 +73,12 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 
 ### Ubicación
 
-Todo lo nuevo va antes de C1 (x = 1300 mm), que queda donde está. La entrada se corre 960 mm hacia atrás y 120 mm de costado, para que el grupo quede centrado en C1.
+Todo lo nuevo va antes de C1 (x = 1300 mm), que queda donde está. La entrada se corre 960 mm hacia atrás y 120 mm de costado, para que el grupo quede centrado en C1. Está en `modelos/disposiciones/en-u-pack.json`.
 
 | Tramo | x (mm) | y (mm) |
 | --- | --- | --- |
 | Entrada, compuerta, balanza y salida con su rechazo | −960 a 340 | −120 |
-| Carril | 340 a 660 | −120 |
+| Carril, con su tope al final | 340 a 640 | −120 |
 | Cinta del grupo, con el tope en 640 | 480 a 660 | 0 |
 | Túnel | 660 a 880 | 0 |
 | Revisión: cámara y rechazo de packs | 880 a 1300 | 0 |
@@ -87,9 +87,26 @@ La tolva de packs usa el lugar que hoy tiene la de cajas, y la de cajas se corre
 
 ### Entrada por lotes
 
-El lote siguiente no empieza hasta que la balanza aceptó las 6 cajas del anterior. Si no, una caja repuesta llegaría detrás de otro formato y el pack quedaría incompleto. La espera cuesta entre 1 y 2 s por lote; por cuenta salen unos 7 packs por minuto y los 54 del palet en unos 8 minutos. Es justo: si no alcanza, la entrada pasa de 0,2 a 0,3 m/s.
+El lote siguiente no empieza hasta que la balanza aceptó las 6 cajas del anterior. Si no, una caja repuesta llegaría detrás de otro formato y el pack quedaría incompleto. La espera cuesta entre 1 y 2 s por lote. Medido en la línea: con la entrada a 0,2 m/s sale un pack cada 8 s, y a 0,3 m/s, uno cada 7,2 s. Queda en 0,3 m/s: los 54 packs del palet entran en unos 7 minutos.
 
 Así, además, la secuencia depende solo de los pesos y no de cuándo se decide cada rechazo.
+
+## La agrupadora en la línea (24/12/2026)
+
+Es el mecanismo del banco, con cuatro cambios para que sea una máquina posible:
+
+- **Dos topes separados.** El del carril es fijo y el del grupo sube. En el banco era uno solo que bajaba, y habría tenido que atravesar la cinta. Así, además, la fila siguiente se junta mientras el pack anterior sale.
+- **Fotocélulas que miran desde arriba.** A los costados del carril no hay lugar: de un lado está el empujador y del otro, la cinta del grupo.
+- **Cada caja aceptada se sigue por encoder hasta su fila.** Si una se pierde o llega una de más, la estación queda en falla antes de completar el pack con una caja de otro formato. Lo encontró un test.
+- **La compuerta le pide permiso a la agrupadora**, y el túnel, a C1. Si C1 se llena, quedan un pack en el túnel, otro juntado y una fila en el carril, y no entran más cajas.
+
+Al sellar, las 6 cajas desaparecen y aparece un pack en el mismo lugar, con la suma de sus pesos. Desde ahí la línea no distingue un pack de una caja.
+
+| Medido en la línea | Resultado |
+| --- | --- |
+| Error de lugar de cada caja en su pack | 0,13 mm como máximo (límite, 2) |
+| Con una parada de emergencia en medio de un empuje | 0,07 mm |
+| Entre donde el encoder espera cada caja y donde llega | 34 mm como máximo (tolerancia, 100) |
 
 ## Cierre de la fase (al final, todo junto)
 

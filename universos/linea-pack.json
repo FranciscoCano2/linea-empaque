@@ -1,0 +1,199 @@
+{
+  "version": 2,
+  "nombre": "linea-pack",
+  "descripcion": "La línea completa en modo pack: las cajas chicas entran por lotes de un formato, se pesan, se juntan de a 6 (2 × 3) en la agrupadora y salen del túnel como un pack; desde C1, la línea trabaja con packs. 10 min.",
+  "disposicion": "modelos/disposiciones/en-u-pack.json",
+  "duracion_s": 600,
+  "paso_s": 0.001,
+  "muestreo_hz": 100,
+  "mu_cinta": 0.6,
+  "cintas": {
+    "c1_entrada": {
+      "velocidad_m_s": 0.3
+    },
+    "espaciadora": {
+      "velocidad_m_s": 0.5
+    },
+    "balanza": {
+      "velocidad_m_s": 0.5
+    },
+    "salida": {
+      "velocidad_m_s": 0.5
+    },
+    "carril": {
+      "velocidad_m_s": 0.5
+    },
+    "grupo": {
+      "velocidad_m_s": 0.25
+    },
+    "tunel": {
+      "velocidad_m_s": 0.25
+    },
+    "revision": {
+      "velocidad_m_s": 0.25
+    },
+    "c1": {
+      "velocidad_m_s": 0.25,
+      "acumulacion": true
+    },
+    "retorno": {
+      "velocidad_m_s": 0.25
+    },
+    "c2": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 360,
+        "periodo_s": 1.0,
+        "velocidad_m_s": 0.6,
+        "aceleracion_m_s2": 2.0
+      }
+    },
+    "vuelta": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 810,
+        "periodo_s": 1.2,
+        "velocidad_m_s": 1.0,
+        "aceleracion_m_s2": 3.0
+      }
+    },
+    "c3": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 500,
+        "periodo_s": 1.5,
+        "velocidad_m_s": 0.5,
+        "aceleracion_m_s2": 1.5
+      }
+    }
+  },
+  "formatos": {
+    "F1": {
+      "medidas_mm": {
+        "avance": 50,
+        "ancho": 46,
+        "alto": 20
+      },
+      "peso_g": 12,
+      "sigma_g": 0.5
+    },
+    "F2": {
+      "medidas_mm": {
+        "avance": 50,
+        "ancho": 46,
+        "alto": 30
+      },
+      "peso_g": 18,
+      "sigma_g": 0.7
+    },
+    "F3": {
+      "medidas_mm": {
+        "avance": 50,
+        "ancho": 46,
+        "alto": 40
+      },
+      "peso_g": 24,
+      "sigma_g": 0.9
+    }
+  },
+  "generador": {
+    "semilla": 20261224,
+    "cinta": "c1_entrada",
+    "borde_trasero_mm": 10,
+    "mezcla": {
+      "F1": 0.3333333333333333,
+      "F2": 0.3333333333333333,
+      "F3": 0.33333333333333337
+    },
+    "lote": 6,
+    "hueco_mm": [
+      250,
+      260
+    ],
+    "desvio_lateral_mm": 5,
+    "desvio_giro_grados": 2,
+    "defectos": {
+      "tasa": 0.05,
+      "tipos": {
+        "sin_prospecto": {
+          "peso_relativo": -0.15,
+          "proporcion": 0.3333333333333333
+        },
+        "sin_blister": {
+          "peso_relativo": -0.4,
+          "proporcion": 0.3333333333333333
+        },
+        "sobrepeso": {
+          "peso_relativo": 0.15,
+          "proporcion": 0.3333333333333334
+        }
+      }
+    },
+    "grupo": {
+      "F1": 24,
+      "F2": 24,
+      "F3": 24
+    }
+  },
+  "pack": {
+    "fila": 2,
+    "filas": 3,
+    "t_sellado_s": 3.0,
+    "grupo": {
+      "F1": 16,
+      "F2": 16,
+      "F3": 16
+    }
+  },
+  "balanza": {
+    "tolerancia_sigma": 3,
+    "asentamiento_ms": 5,
+    "ventana_ms": 70
+  },
+  "compuerta": {
+    "periodo_min_s": 0.9
+  },
+  "final_c1": {
+    "estacion": "delta"
+  },
+  "retiro_perdidas_s": 3.0,
+  "vaciar_tolva_con": 6,
+  "soportes": {
+    "bandeja": {
+      "cinta": "c2",
+      "medidas_mm": {
+        "avance": 320,
+        "ancho": 200,
+        "alto": 15
+      },
+      "peso_g": 80,
+      "grupo": 12
+    },
+    "caja_envio": {
+      "cinta": "c3",
+      "medidas_mm": {
+        "avance": 390,
+        "ancho": 320,
+        "alto": 80
+      },
+      "pared_mm": 4,
+      "peso_g": 180,
+      "grupo": 4
+    }
+  },
+  "tolerancia_guion": {
+    "posicion_mm": 0.5,
+    "giro_grados": 0.5
+  },
+  "encajonado": {
+    "kits_por_caja": 2,
+    "puesto_carga": 1,
+    "puesto_cierre": 2,
+    "t_cierre_s": 2.0,
+    "capas_palet": 1,
+    "cajas_cerradas": 24,
+    "kits_iniciales": false,
+    "planchas": 40,
+    "palets_vacios": 3
+  }
+}

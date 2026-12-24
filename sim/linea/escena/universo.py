@@ -170,6 +170,20 @@ class Soporte:
 
 
 @dataclass(frozen=True)
+class Pack:
+    """Modo pack: las cajas de `formatos_entrada` se juntan en una capa de `fila` × `filas` y, desde el túnel,
+    la línea trabaja con los packs de `formatos`."""
+    fila: int                    # cajas a lo largo de la cinta
+    filas: int                   # cajas a lo ancho
+    t_sellado: float             # s en el túnel
+    grupo: dict[str, int]        # formato -> cuerpos de caja suelta que se reciclan
+
+    @property
+    def cajas(self) -> int:
+        return self.fila * self.filas
+
+
+@dataclass(frozen=True)
 class UniversoLinea:
     nombre: str
     disposicion: Path
@@ -178,7 +192,8 @@ class UniversoLinea:
     muestreo_hz: float
     mu_cinta: float
     cintas: dict[str, CintaU]
-    # las cajas como van desde C1. Con volteador van de canto, y como llegan está en `formatos_entrada`
+    # las cajas como van desde C1. Con volteador van de canto y en modo pack son los packs: como llegan
+    # está en `formatos_entrada`
     formatos: dict[str, Formato]
     generador: GeneradorLinea
     tolerancia_sigma: float
@@ -201,6 +216,7 @@ class UniversoLinea:
     formatos_entrada: dict[str, Formato] = dataclasses.field(default_factory=dict)
     acomodo: aco.Eleccion | None = None  # lo que eligió el optimizador (si encajona)
     arrastre_en_la_base: bool = False    # ver `cinta.py`
+    pack: Pack | None = None
 
     def lugares_kit(self) -> dict[str, float]:
         """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
@@ -237,8 +253,18 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         med = f["medidas_mm"]
         formatos[n] = Formato(n, (med["avance"] / 2000, med["ancho"] / 2000, med["alto"] / 2000),
                               f["peso_g"] / 1000, f["sigma_g"] / 1000)
+    entran, pack = formatos, None
+    if "pack" in cfg:
+        p = cfg["pack"]
+        pack = Pack(int(p["fila"]), int(p["filas"]), float(p["t_sellado_s"]), {k: int(v) for k, v in p["grupo"].items()})
+        if g.get("lote") != pack.cajas:
+            raise ValueError(f"en modo pack la entrada es por lotes de {pack.cajas} cajas (\"lote\")")
+        formatos = {n: Formato(n, (f.medias[0] * pack.fila, f.medias[1] * pack.filas, f.medias[2]), f.peso * pack.cajas,
+                               f.sigma * math.sqrt(pack.cajas)) for n, f in formatos.items()}
     from .disposicion import cargar as cargar_disposicion
     disp = cargar_disposicion(_ruta(cfg["disposicion"]))
+    if (pack is None) != (disp.agrupadora is None):
+        raise ValueError("el modo pack necesita la agrupadora en la disposición, y la agrupadora solo se usa en modo pack")
     cintas = {}
     for n, c in cfg["cintas"].items():
         ix = c.get("indexado")
@@ -341,8 +367,9 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         tol_posicion=tol["posicion_mm"] / 1000,
         tol_giro=math.radians(tol["giro_grados"]),
         config=cfg,
-        formatos_entrada=formatos,
+        formatos_entrada=entran,
         arrastre_en_la_base=bool(cfg.get("arrastre_en_la_base", False)),
+        pack=pack,
     )
     return u if encajonado is None else _acomodar(u, disp.volteador is not None)
 

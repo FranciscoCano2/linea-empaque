@@ -36,11 +36,32 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `volteador_girar` | DO | La L gira hacia adelante; sin la orden, vuelve |
 | `volteador_de_canto` | DI | Haz alto después de los dedos: la caja quedó parada |
 
+## Agrupadora
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `grupo_fila` | DI | Fotocélula sobre el último lugar de la fila: cuenta las cajas que llegan |
+| `grupo_tope` | DI | Fotocélula sobre el tope del carril: la primera de la fila está en su lugar |
+| `carril_cinta` | DO | Motor del carril |
+| `grupo_empujar` | DO | Empujador que pasa la fila a la cinta del grupo |
+| `grupo_cinta` | DO | Motor de la cinta del grupo |
+| `grupo_tope_subir` | DO | Tope del grupo arriba: puede salir hacia el túnel |
+| `permiso_grupo` | M | La agrupadora tiene lugar para otra caja: la compuerta puede liberar |
+
+## Túnel
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `tunel_llega` | DI | Haz del túnel: el frente del grupo llegó a su lugar |
+| `tunel_cinta` | DO | Motor de la cinta del túnel |
+| `tunel_calor` | DO | Sellado en curso |
+| `tunel_listo` | M | El túnel está vacío: la agrupadora puede entregar |
+
 ## C1 y retorno
 
 | Señal | Clase | Descripción |
 | --- | --- | --- |
-| `s3` | DI | Haz al final de la salida: una caja entra a C1 |
+| `s3` | DI | Haz justo antes de C1: una caja, o un pack, entra a C1 |
 | `camara2` | DI | Haz de la cámara 2: en el flanco vuelve a medir la pose |
 | `zona_01` | DI | Haz al final de la zona 1 de C1 |
 | `zona_02` | DI | Haz al final de la zona 2 de C1 |
