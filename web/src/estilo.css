@@ -38,6 +38,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 
 .escena canvas { display: block; touch-action: none; }
 
+#app .vista { position: absolute; left: 20px; bottom: 14px; z-index: 1; }
 #app .enlace { background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; }
 .universo { position: absolute; top: 14px; left: 20px; z-index: 2; }
 .universo h1 { display: inline; margin: 0 10px 0 0; font-size: 28px; font-weight: 600; }
@@ -174,6 +175,7 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .aviso, .diagnostico, .universo { z-index: 1; } /* la escena va después en el orden: que no los tape */
   .universo { z-index: 2; }
   #app .enlace { padding: 10px 0; }
+  #app .vista { left: 12px; bottom: 10px; }
   .aviso { top: 100px; left: 12px; padding: 6px 12px 8px 10px; }
   .aviso strong { font-size: 15px; }
   .aviso ol { margin: 0; }

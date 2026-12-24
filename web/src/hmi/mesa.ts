@@ -41,6 +41,8 @@ interface Universo {
 export class Mesa {
   /** Donde va el dibujo de la línea. */
   readonly escena = crear('div', 'escena');
+  /** Lo que hace el botón de la torre; lo pone quien arma la escena. */
+  alVerTorre: (si: boolean) => void = () => undefined;
   readonly registrador?: Registrador;
   private readonly pesos?: Pesos;
   private readonly numeros: { el: HTMLElement; valor: (t: number) => number }[] = [];
@@ -92,7 +94,10 @@ export class Mesa {
     if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
     this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
     if (enc.pesajes) this.armarCuentas();
-    if (enc.torre) this.torre = this.armarTorre(enc.torre);
+    if (enc.torre) {
+      this.torre = this.armarTorre(enc.torre);
+      this.armarVista();
+    }
     this.armarMando();
     this.armarSolapas();
     this.armarDiagnostico();
@@ -131,6 +136,19 @@ export class Mesa {
   /** Lo que queda en la torre de bandejas. No es una cuenta que crece: baja, avisa y se repone. */
   private armarTorre(torre: TorreGuion): { par: HTMLElement; texto: HTMLElement } {
     return this.agregarCuenta('', (t) => enTorre(torre, t).quedan, 'torre');
+  }
+
+  /** El botón que acerca la vista a la torre, que desde afuera queda tapada por las cintas. */
+  private armarVista(): void {
+    const boton = crear('button', 'tecla vista', 'Ver la torre');
+    boton.type = 'button';
+    let cerca = false;
+    boton.addEventListener('click', () => {
+      cerca = !cerca;
+      boton.textContent = cerca ? 'Ver toda la línea' : 'Ver la torre';
+      this.alVerTorre(cerca);
+    });
+    this.escena.append(boton);
   }
 
   private armarMando(): void {

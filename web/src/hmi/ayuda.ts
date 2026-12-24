@@ -40,7 +40,7 @@ const PASOS: Paso[] = [
     texto:
       '<p>El delta llena cuatro bandejas a la vez, en el orden que le convenga. Cuando una se completa, un empujador la pasa a la cinta y una horquilla sube la de repuesto.</p>' +
       '<p>Todas las bandejas salen de una sola torre, de a una, por la cinta de abajo. Las que vacía el SCARA se apilan en la otra punta y vuelven a la torre cuando quedan pocas.</p>',
-    probar: 'En la barra de abajo, los rombos ámbar son los avisos de pocas bandejas. Saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
+    probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra son los avisos de pocas bandejas; saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
   },
   {
     titulo: 'Elegir qué ver',

@@ -19,6 +19,7 @@ async function iniciar(): Promise<void> {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) reloj.reproduciendo = false;
   const mesa = new Mesa(app, reloj, guion.encabezado, guion.bytes);
   const escena = new Escena(mesa.escena, guion);
+  mesa.alVerTorre = (si) => escena.verTorre(si);
 
   // para medir desde Playwright / DevTools
   Object.assign(window, { linea: { reloj, mesa, escena, guion } });

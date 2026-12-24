@@ -104,6 +104,7 @@ Lo que se comprobó en la escena:
 
 - **Guion:** las horquillas llevan movimientos entre posiciones cualesquiera, y las tres cintas de abajo, tramos de aceleración constante. Comparado con la simulación en 32 s con dos paradas, cada mecanismo queda a menos de 0,5 mm.
 - **Alerta:** el contador “bandejas en la torre” pasa a “quedan pocas bandejas”, y cada aviso tiene su marca en la línea de tiempo. La ayuda explica los puestos y la torre.
+- **“Ver la torre”:** la torre está entre C1 y C2 y por debajo, así que desde afuera no se ve. El botón acerca la cámara y deja translúcido lo que la tapa; no cambia nada de la simulación.
 - **Estructura:** cada horquilla sale de un carro que corre por una columna, en los 11 mm libres entre la cinta de abajo y C2, y cuatro guías contienen a la torre. Son parte del modelo físico, no un dibujo.
 - **Costo:** dibujar un cuadro cuesta lo mismo que en `linea-suelto`.
 
