@@ -3,7 +3,7 @@
 Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección de cajas, modo opcional de packs termocontraídos, robot delta que arma kits, SCARA que encajona y paletizador. La línea se simula y se optimiza **fuera de línea** (Python + MuJoCo) sobre universos fijos, y el navegador **solo reproduce** el mejor resultado. Es la demo estrella del portfolio y se publica como sitio estático en arya, en `/linea`.
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
-- Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
+- Repo: https://github.com/FranciscoCano2/linea-empaque (público).
 - Fase actual: **F7 · Optimización, catálogo y publicación**. Consigna: `docs/fase-7.md` (confirmada el 24/12/2026). F6 cerrada: `docs/informes/2026-12-24-r07-fase-6-modo-pack.md`. F5 cerrada: `docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`. F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
 - **Cambio de plan del autor (22/12/2026):** primero la línea completa en versión simple, de punta a punta, y después mejorar cada parte. Lo adelantado de F4 y F5 está en `docs/linea-completa.md`.
 - La **línea mínima (v0.1)** descripta en el anteproyecto quedó cerrada en F6 (24/12/2026). F7 y F8 la mejoran.
