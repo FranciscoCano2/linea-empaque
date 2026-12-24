@@ -508,7 +508,7 @@ def test_el_pesaje_de_la_parada_va_a_rechazo_y_a_la_tolva(resultado):
     assert r.contadores["plc_sin_confirmar"] == 0 and r.contadores["aceptadas_en_tolva"] == 0
 
 
-SUELTA = [n for n in ESTACIONES if n not in ("volteador", "agrupadora", "tunel", "revision")]      # las de una línea con cajas sueltas y acostadas
+SUELTA = [n for n in ESTACIONES if n not in ("volteador", "agrupadora", "tunel", "revision", "puestos", "torre", "apilador")]      # las de una línea con cajas sueltas y acostadas
 
 
 def test_estados_durante_las_paradas(resultado):

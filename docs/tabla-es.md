@@ -113,6 +113,49 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `delta_tomada` | DI | Vacuostato del delta: hay una caja pegada |
 | `kit_completo` | M | La bandeja tiene sus tres cajas y el delta está arriba |
 
+## Puestos de armado
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `puesto_1_bandeja` | DI | Hay una bandeja en los rieles del puesto 1 |
+| `puesto_1_en_c2` | DI | Hay una bandeja en C2 frente al puesto 1 |
+| `puesto_1_llega` | DI | Llegó una bandeja sobre la horquilla baja del puesto 1 |
+| `puesto_1_completa` | M | El kit del puesto 1 está completo y espera pasar a C2 |
+| `puesto_1_empujar` | DO | Empujador del puesto 1 hacia C2 |
+| `puesto_1_abrir` | DO | Rieles del puesto 1 abiertos |
+| `puesto_2_bandeja` | DI | Hay una bandeja en los rieles del puesto 2 |
+| `puesto_2_en_c2` | DI | Hay una bandeja en C2 frente al puesto 2 |
+| `puesto_2_llega` | DI | Llegó una bandeja sobre la horquilla baja del puesto 2 |
+| `puesto_2_completa` | M | El kit del puesto 2 está completo y espera pasar a C2 |
+| `puesto_2_empujar` | DO | Empujador del puesto 2 hacia C2 |
+| `puesto_2_abrir` | DO | Rieles del puesto 2 abiertos |
+| `puesto_3_bandeja` | DI | Hay una bandeja en los rieles del puesto 3 |
+| `puesto_3_en_c2` | DI | Hay una bandeja en C2 frente al puesto 3 |
+| `puesto_3_llega` | DI | Llegó una bandeja sobre la horquilla baja del puesto 3 |
+| `puesto_3_completa` | M | El kit del puesto 3 está completo y espera pasar a C2 |
+| `puesto_3_empujar` | DO | Empujador del puesto 3 hacia C2 |
+| `puesto_3_abrir` | DO | Rieles del puesto 3 abiertos |
+| `puesto_4_bandeja` | DI | Hay una bandeja en los rieles del puesto 4 |
+| `puesto_4_en_c2` | DI | Hay una bandeja en C2 frente al puesto 4 |
+| `puesto_4_llega` | DI | Llegó una bandeja sobre la horquilla baja del puesto 4 |
+| `puesto_4_completa` | M | El kit del puesto 4 está completo y espera pasar a C2 |
+| `puesto_4_empujar` | DO | Empujador del puesto 4 hacia C2 |
+| `puesto_4_abrir` | DO | Rieles del puesto 4 abiertos |
+
+## Torre de bandejas
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `torre_bandeja` | DI | Hay una bandeja en los rieles de la torre |
+| `torre_solto` | DI | Hay una bandeja sobre la cinta de la torre |
+| `torre_pila` | DI | Llegó algo a su lugar debajo de la torre |
+| `torre_abrir` | DO | Rieles de la torre abiertos |
+| `torre_lista` | M | La bandeja que soltó la torre espera al reparto |
+| `torre_pocas` | M | Alerta: quedan pocas bandejas en la torre |
+| `reparto_cinta` | DO | Motor de la cinta que lleva las bandejas a los puestos |
+| `torre_cinta` | DO | Motor de la cinta de abajo de la torre |
+| `reposicion_cinta` | DO | Motor de la cinta que trae la pila de vacías |
+
 ## C2 y elevadores
 
 | Señal | Clase | Descripción |
@@ -136,6 +179,16 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `scara_apoyo_1` | DI | La ventosa 1 dejó de bajar: su caja apoyó |
 | `scara_apoyo_2` | DI | La ventosa 2 dejó de bajar: su caja apoyó |
 | `scara_apoyo_3` | DI | La ventosa 3 dejó de bajar: su caja apoyó |
+
+## Apilador
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `apilador_llega` | DI | Hay una bandeja en el último lugar de C2 |
+| `apilador_bandeja` | DI | Hay una bandeja en los rieles del apilador |
+| `apilador_empujar` | DO | Empujador del apilador: saca la vacía de C2 |
+| `apilador_abrir` | DO | Rieles del apilador abiertos |
+| `apilador_completa` | M | La pila de vacías está completa |
 
 ## Formadora
 

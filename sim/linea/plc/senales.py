@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 ZONAS_C1 = 12
 VENTOSAS_SCARA = 3
+PUESTOS = 4                  # de armado, en las líneas con torre de bandejas
 GRABADAS = ("DI", "DO", "M")
 
 
@@ -35,8 +36,11 @@ ESTACIONES: dict[str, str] = {
     "revision": "Revisión",
     "c1": "C1 y retorno",
     "delta": "Delta",
+    "puestos": "Puestos de armado",
+    "torre": "Torre de bandejas",
     "c2": "C2 y elevadores",
     "scara": "SCARA",
+    "apilador": "Apilador",
     "formadora": "Formadora",
     "c3": "C3",
     "cerradora": "Cerradora",
@@ -105,6 +109,23 @@ SENALES: tuple[Senal, ...] = tuple([
         ("delta_vacio", "DO", "Vacío de la ventosa del delta"),
         ("delta_tomada", "DI", "Vacuostato del delta: hay una caja pegada"),
         ("kit_completo", "M", "La bandeja tiene sus tres cajas y el delta está arriba")),
+    *_s("puestos", *(fila for k in range(1, PUESTOS + 1) for fila in (
+        (f"puesto_{k}_bandeja", "DI", f"Hay una bandeja en los rieles del puesto {k}"),
+        (f"puesto_{k}_en_c2", "DI", f"Hay una bandeja en C2 frente al puesto {k}"),
+        (f"puesto_{k}_llega", "DI", f"Llegó una bandeja sobre la horquilla baja del puesto {k}"),
+        (f"puesto_{k}_completa", "M", f"El kit del puesto {k} está completo y espera pasar a C2"),
+        (f"puesto_{k}_empujar", "DO", f"Empujador del puesto {k} hacia C2"),
+        (f"puesto_{k}_abrir", "DO", f"Rieles del puesto {k} abiertos")))),
+    *_s("torre",
+        ("torre_bandeja", "DI", "Hay una bandeja en los rieles de la torre"),
+        ("torre_solto", "DI", "Hay una bandeja sobre la cinta de la torre"),
+        ("torre_pila", "DI", "Llegó algo a su lugar debajo de la torre"),
+        ("torre_abrir", "DO", "Rieles de la torre abiertos"),
+        ("torre_lista", "M", "La bandeja que soltó la torre espera al reparto"),
+        ("torre_pocas", "M", "Alerta: quedan pocas bandejas en la torre"),
+        ("reparto_cinta", "DO", "Motor de la cinta que lleva las bandejas a los puestos"),
+        ("torre_cinta", "DO", "Motor de la cinta de abajo de la torre"),
+        ("reposicion_cinta", "DO", "Motor de la cinta que trae la pila de vacías")),
     *_s("c2",
         ("c2_quieta", "DI", "Fin de carrera del indexado de C2"),
         ("c2_indexar", "DO", "C2 avanza un puesto"),
@@ -119,6 +140,12 @@ SENALES: tuple[Senal, ...] = tuple([
         ("scara_sobre_c2", "M", "El SCARA está abajo, sobre la última bandeja"),
         ("scara_bajar", "DO", "Cilindros de las ventosas afuera"),
         *((f"scara_apoyo_{k + 1}", "DI", f"La ventosa {k + 1} dejó de bajar: su caja apoyó") for k in range(VENTOSAS_SCARA))),
+    *_s("apilador",
+        ("apilador_llega", "DI", "Hay una bandeja en el último lugar de C2"),
+        ("apilador_bandeja", "DI", "Hay una bandeja en los rieles del apilador"),
+        ("apilador_empujar", "DO", "Empujador del apilador: saca la vacía de C2"),
+        ("apilador_abrir", "DO", "Rieles del apilador abiertos"),
+        ("apilador_completa", "M", "La pila de vacías está completa")),
     *_s("formadora",
         ("plancha_vacio", "DO", "Vacío del carro de la formadora"),
         ("plancha_tomada", "DI", "Vacuostato del carro: tiene una plancha"),

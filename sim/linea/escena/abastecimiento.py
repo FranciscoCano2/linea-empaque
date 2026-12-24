@@ -75,26 +75,8 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]]) -> None
                         limited=mujoco.mjtLimited.mjLIMITED_TRUE)
         return b
 
-    # elevadores: plataforma con una cinta corta y un tope en la punta de afuera; qpos = 0 arriba
-    e, c2, vuelta = disp.elevadores, disp.cintas["c2"], disp.cintas["vuelta"]
-    y, bajada = c2.desde[1], zc - vuelta.z
-    medio_b = u.soportes["bandeja"].medidas[0] / 2
-    for n, x_b, afuera, fin in (("elevador_baja", e.x_baja, -1, c2.hasta[0]), ("elevador_sube", e.x_sube, 1, c2.desde[0])):
-        cara = x_b + afuera * medio_b                                # donde apoya la bandeja
-        x_in = fin + afuera * 0.012                                  # 12 mm de luz con C2 y con la vuelta
-        xm, hx = (cara + x_in) / 2, abs(cara - x_in) / 2
-        b = mecanismo(n, (xm, y, zc), z=([0, 0, 1], -bajada - 0.001, 0.001))
-        b.add_geom(name=n, type=_CAJA, pos=[0, 0, -0.01], size=[hx, e.ancho / 2, 0.01], mass=MASA_MECANISMO,
-                   rgba=dm.GRIS_CINTA, contype=dm.PALETA, conaffinity=dm.PALETA, friction=[0, 0, 0], condim=1, priority=1)
-        b.add_geom(name=f"{n}_tope", type=_CAJA, pos=[afuera * (hx + GROSOR_TOPE / 2), 0, 0.005],
-                   size=[GROSOR_TOPE / 2, e.ancho / 2, 0.02], mass=0.1, rgba=dm.VERDE_ESTACION, contype=dm.PALETA,
-                   conaffinity=dm.PALETA, friction=[dm.MU_PALETA, 0.005, 0.0001], priority=2)
-        adorno(f"{n}_bastidor", (0, 0, -0.035), (hx, e.ancho / 2 + 0.012, 0.015), padre=b)
-        adorno(f"{n}_carro", (afuera * (hx + GROSOR_TOPE + 0.012), 0, -0.03), (0.012, 0.07, 0.03), dm.GRIS_MOTOR, padre=b)
-        x_m = cara + afuera * (GROSOR_TOPE + 0.05)
-        for k, lado in enumerate((-1, 1)):
-            adorno(f"{n}_guia_{k}", (x_m, y + lado * 0.09, zc / 2 + 0.01), (0.018, 0.018, zc / 2 + 0.01))
-        adorno(f"{n}_cabezal", (x_m, y, zc + 0.035), (0.03, 0.12, 0.015), dm.GRIS_MOTOR)
+    if disp.elevadores is not None:
+        _agregar_elevadores(u, disp, mecanismo, adorno)
 
     # formadora: túnel al comienzo de C3, abierto del lado del cargador para que entre la plancha
     f, c3 = disp.formadora, disp.cintas["c3"]
@@ -151,6 +133,29 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]]) -> None
     for k, (sx, sy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
         adorno(f"pila_columna_{k}", (cx - tp.paso + sx * 0.40, cy + sy * ((y1 - y0) / 2 + 0.035), alto / 2), (0.03, 0.02, alto / 2),
                dm.VERDE_ESTACION)
+
+
+def _agregar_elevadores(u, disp, mecanismo, adorno) -> None:
+    """Plataforma con una cinta corta y un tope en la punta de afuera; qpos = 0 arriba."""
+    e, c2, vuelta, zc = disp.elevadores, disp.cintas["c2"], disp.cintas["vuelta"], disp.z_cinta
+    y, bajada = c2.desde[1], zc - vuelta.z
+    medio_b = u.soportes["bandeja"].medidas[0] / 2
+    for n, x_b, afuera, fin in (("elevador_baja", e.x_baja, -1, c2.hasta[0]), ("elevador_sube", e.x_sube, 1, c2.desde[0])):
+        cara = x_b + afuera * medio_b                                # donde apoya la bandeja
+        x_in = fin + afuera * 0.012                                  # 12 mm de luz con C2 y con la vuelta
+        xm, hx = (cara + x_in) / 2, abs(cara - x_in) / 2
+        b = mecanismo(n, (xm, y, zc), z=([0, 0, 1], -bajada - 0.001, 0.001))
+        b.add_geom(name=n, type=_CAJA, pos=[0, 0, -0.01], size=[hx, e.ancho / 2, 0.01], mass=MASA_MECANISMO,
+                   rgba=dm.GRIS_CINTA, contype=dm.PALETA, conaffinity=dm.PALETA, friction=[0, 0, 0], condim=1, priority=1)
+        b.add_geom(name=f"{n}_tope", type=_CAJA, pos=[afuera * (hx + GROSOR_TOPE / 2), 0, 0.005],
+                   size=[GROSOR_TOPE / 2, e.ancho / 2, 0.02], mass=0.1, rgba=dm.VERDE_ESTACION, contype=dm.PALETA,
+                   conaffinity=dm.PALETA, friction=[dm.MU_PALETA, 0.005, 0.0001], priority=2)
+        adorno(f"{n}_bastidor", (0, 0, -0.035), (hx, e.ancho / 2 + 0.012, 0.015), padre=b)
+        adorno(f"{n}_carro", (afuera * (hx + GROSOR_TOPE + 0.012), 0, -0.03), (0.012, 0.07, 0.03), dm.GRIS_MOTOR, padre=b)
+        x_m = cara + afuera * (GROSOR_TOPE + 0.05)
+        for k, lado in enumerate((-1, 1)):
+            adorno(f"{n}_guia_{k}", (x_m, y + lado * 0.09, zc / 2 + 0.01), (0.018, 0.018, zc / 2 + 0.01))
+        adorno(f"{n}_cabezal", (x_m, y, zc + 0.035), (0.03, 0.12, 0.015), dm.GRIS_MOTOR)
 
 
 def _inicio_palet(disp, k: int) -> tuple[float, float, float]:
@@ -214,6 +219,14 @@ class CircuitoBandejas:
         self.con_resto += resto > 0
         entra, self.sube, self.baja = self.sube, None, sale
         return entra
+
+    def senales(self) -> tuple[list[str], object]:
+        p = self.plc
+        return (["tope_baja", "tope_sube", "elevadores_arriba", "elevadores_listos"],
+                lambda: [p.tope_baja, p.tope_sube, not p.movimientos or p.movimientos[-1][1] == 1, p.lista])
+
+    def contadores(self) -> dict[str, float]:
+        return {"vueltas_bandejas": self.plc.vueltas, "bandejas_con_resto": self.con_resto}
 
     def mover(self, tm: float, ritmo: float, d: mujoco.MjData) -> None:
         p = self.plc
