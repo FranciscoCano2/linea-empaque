@@ -29,6 +29,7 @@ from ..plc.encajonado import CARRERA, SUELTA_SOBRE, Encajonador, Final, Lugar, P
 from . import abastecimiento as ab
 from . import disposicion as dm
 from . import puestos
+from .abastecimiento import MecanismoGrabado
 from .generador import Caja
 from .simulacion import Pieza
 from .ventosa import Ventosa, agregar_soldaduras
@@ -284,13 +285,17 @@ class RobotGrabado:
 @dataclass
 class ResultadoFinal:
     robots: list[RobotGrabado]
-    # mecanismos de dos posiciones: cuerpo, eje, carrera, tiempo, posición inicial y movimientos
-    mecanismos: list[tuple[str, tuple, float, float, int, list[tuple[float, int]]]]
+    mecanismos: list[MecanismoGrabado]
     encajonados: list[tuple[float, int]]         # kit dejado: t, cuántos van en la caja
     cierres: list[tuple[float, int, int]]        # t, id de la caja abierta y de la cerrada
     paletizadas: list[tuple[float, int]]         # t, cuántas van en el palet
     palets: list[float]                          # cuándo salió cada palet completo
     contadores: dict[str, float]
+    # con torre de bandejas: la marcha de sus cintas (t de máquina, m/s, m/s²), cuántas quedan en la torre (t, n) y con
+    # cuántas da la alerta
+    tramos_cintas: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)
+    en_torre: list[tuple[float, int]] = field(default_factory=list)
+    aviso_torre: int = 0
 
 
 class FinalDeLinea:
@@ -645,9 +650,13 @@ class FinalDeLinea:
                 "cajas_formadas": self.formadora.plc.cajas, "formadora_fallidas": self.formadora.plc.tomas_fallidas,
                 "planchas_quedan": self.formadora.plc.planchas}
         ci, fo = self.circuito, self.formadora
-        mec = [*([] if self.por_puestos else
-                 (((n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, 1, ci.plc.movimientos)) for n in ("elevador_baja", "elevador_sube"))),
-               ("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, 0, fo.plc.carro)]
+        dos = MecanismoGrabado.dos_posiciones
+        mec = [*(ci.grabados() if self.por_puestos else
+                 (dos(n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, ci.plc.movimientos, 1) for n in ("elevador_baja", "elevador_sube"))),
+               dos("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, fo.plc.carro)]
         dejadas, paletizadas = ([(real(t), n) for t, n in x.dejadas] for x in (self.scara, self.pale))
-        return ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas,
-                              self.palets, cont)
+        r = ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas, self.palets, cont)
+        if self.por_puestos:
+            r.tramos_cintas = ci.tramos_cintas(ci.plc.t)
+            r.en_torre, r.aviso_torre = [(real(t), n) for t, n in ci.plc.en_torre], ci.t.aviso
+        return r

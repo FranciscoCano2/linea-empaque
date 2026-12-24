@@ -12,10 +12,10 @@ import math
 import mujoco
 import numpy as np
 
-from ..plc.bandejas import KIT, VACIA, Alturas, Cinta, Circuito, Recorridos, Tiempos
+from ..plc.bandejas import KIT, VACIA, Alturas, Cinta, Circuito, Recorridos, Tiempos, tramos
 from ..plc.compuerta import perfil_tramos
 from . import disposicion as dm
-from .abastecimiento import _Junta
+from .abastecimiento import MecanismoGrabado, _Junta
 
 MU_RODILLOS = 0.01           # resistencia a rodar de los rieles; los de la torre son uñas comunes
 MU_UNAS = 0.6
@@ -27,6 +27,11 @@ EMPUJADOR = (0.11, 0.004, 0.0045)    # m, medias de la barra
 Z_EMPUJADOR = 0.008          # m sobre la cinta
 DIENTE = (0.010, 0.005)      # m, medias: ancho y alto
 DIENTES = (-0.09, 0.0, 0.09) # m desde el centro
+CARRO = (0.014, 0.007, 0.16) # m: de la bandeja a la placa que une los dientes, su espesor y su alto
+COLUMNA = (0.040, 0.030)     # m, ancho y fondo de la columna por la que corre
+LUZ = 0.001                  # m entre el carro y la columna
+GUIA = (0.028, 0.006)        # m, ancho y espesor de las cuatro guías de la torre
+LUZ_GUIA = 0.0035            # m entre la guía y la bandeja: la pila nueva entra por la cinta sin tocarlas
 CINTAS = ("reposicion", "torre", "reparto")
 _CAJA = mujoco.mjtGeom.mjGEOM_BOX
 
@@ -63,6 +68,7 @@ def agregar(spec: mujoco.MjSpec, u, disp) -> None:
         return b
 
     grosor, alto_riel = t.riel
+    z_columna = disp.z_cinta - disp.espesor - 0.045              # debajo del bastidor de C2
     for n, x, lado, apoyo in _estaciones(disp):
         y0, y1 = t.y - ancho / 2, (y_c2 - c2.ancho / 2 - 0.003) if lado else t.y + ancho / 2
         for q, sx in enumerate((-1, 1)):
@@ -75,10 +81,23 @@ def agregar(spec: mujoco.MjSpec, u, disp) -> None:
             b = deslizante(f"{n}_empujador", (x, cara - lado * EMPUJADOR[1], disp.z_cinta + Z_EMPUJADOR), [0, lado, 0])
             b.add_geom(name=f"{n}_empujador", type=_CAJA, size=list(EMPUJADOR), mass=50.0, rgba=dm.VERDE_ESTACION,
                        friction=[dm.MU_PALETA, 0.005, 0.0001], priority=1, **mec)
+        # la horquilla sale de un carro que corre por una columna, en la franja que queda entre la cinta de abajo y C2
         b = deslizante(f"{n}_horquilla", (x, t.y, 0.0), [0, 0, 1])
+        fuera, espesor, alto_carro = CARRO
+        y_carro = ancho / 2 + fuera
         for k, dx in enumerate(DIENTES):
-            b.add_geom(name=f"{n}_diente_{k}", type=_CAJA, size=[DIENTE[0], ancho / 2, DIENTE[1]], pos=[dx, 0, -DIENTE[1]], mass=20.0,
-                       rgba=dm.GRIS_BRAZO, friction=[MU_UNAS, 0.005, 0.0001], **mec)
+            b.add_geom(name=f"{n}_diente_{k}", type=_CAJA, size=[DIENTE[0], (ancho / 2 + y_carro) / 2, DIENTE[1]], pos=[dx, fuera / 2, -DIENTE[1]],
+                       mass=20.0, rgba=dm.GRIS_BRAZO, friction=[MU_UNAS, 0.005, 0.0001], **mec)
+        b.add_geom(name=f"{n}_carro", type=_CAJA, size=[DIENTES[-1] + DIENTE[0], espesor / 2, alto_carro / 2], pos=[0, y_carro + espesor / 2, -alto_carro / 2],
+                   mass=20.0, rgba=dm.GRIS_BRAZO, **mec)
+        w.add_geom(name=f"{n}_columna", type=_CAJA, size=[COLUMNA[0] / 2, COLUMNA[1] / 2, z_columna / 2],
+                   pos=[x, t.y + y_carro + espesor + LUZ + COLUMNA[1] / 2, z_columna / 2], contype=dm.FIJO, conaffinity=dm.FIJO, rgba=dm.ACERO)
+    # las guías de la torre, paradas en el bastidor de su cinta, llegan hasta la última bandeja de una torre llena
+    abajo, arriba = disp.cintas["torre"].z - disp.espesor, t.z_torre + (t.aviso + t.tope) * alto
+    for k, (sx, sy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+        w.add_geom(name=f"torre_guia_{k}", type=_CAJA, size=[GUIA[0] / 2, GUIA[1] / 2, (arriba - abajo) / 2],
+                   pos=[t.torre + sx * (DIENTES[-1] + DIENTE[0] + 0.004 + GUIA[0] / 2), t.y + sy * (ancho / 2 + LUZ_GUIA + GUIA[1] / 2), (abajo + arriba) / 2],
+                   contype=dm.FIJO, conaffinity=dm.FIJO, friction=[MU_RODILLOS, 0.005, 0.0001], rgba=dm.ACERO)
     # la vacía entra al apilador rodando: la para un tope fijo, no el empujador
     w.add_geom(name="apilador_tope", type=_CAJA, size=list(EMPUJADOR), pos=[t.apilador, t.y - ancho / 2 - JUEGO - EMPUJADOR[1], disp.z_cinta + Z_EMPUJADOR],
                contype=dm.FIJO, conaffinity=dm.FIJO, friction=[dm.MU_PALETA, 0.005, 0.0001], priority=1, rgba=dm.VERDE_ESTACION)
@@ -210,6 +229,25 @@ class CircuitoPuestos:
     def velocidades(self, tm: float) -> dict[str, float]:
         p = self.plc
         return {n: c.velocidad(tm) for n, c in zip(CINTAS, (p.cinta_reposicion, p.cinta_torre, p.cinta_reparto))}
+
+    def grabados(self) -> list[MecanismoGrabado]:
+        """Los movimientos de rieles, empujadores y horquillas, para el guion."""
+        out, dur = [], self.plc.torre.tm
+        for (n, _, lado, _), x in zip(_estaciones(self.disp), self.mecanismos):
+            out += [MecanismoGrabado.dos_posiciones(f"{n}_riel_{q}", (sx, 0.0, 0.0), x.apertura, dur.rieles, x.e.rieles)
+                    for q, sx in enumerate((-1.0, 1.0))]
+            if x.empujador is not None:
+                out.append(MecanismoGrabado.dos_posiciones(f"{n}_empujador", (0.0, float(lado), 0.0), x.carrera, dur.empuje, x.e.empujador,
+                                                           t_vuelta_s=dur.vuelta))
+            h = x.e.horquilla
+            out.append(MecanismoGrabado(f"{n}_horquilla", (0.0, 0.0, 1.0), {"tipo": "posiciones", "inicial": h.x0},
+                                        [(t, b, s) for t, _, b, s in h.movimientos]))
+        return out
+
+    def tramos_cintas(self, fin: float) -> dict[str, list[tuple[float, float, float]]]:
+        """La marcha de las cintas de abajo, hasta `fin` en tiempo de máquina."""
+        p = self.plc
+        return {n: tramos(c, fin) for n, c in zip(CINTAS, (p.cinta_reposicion, p.cinta_torre, p.cinta_reparto))}
 
     # --- lo que muestra la HMI ----------------------------------------------------------------
 

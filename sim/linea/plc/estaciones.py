@@ -178,6 +178,8 @@ def delta_puestos(plan):
         faltan = plan.esperados()
         if not faltan:
             return BLOQUEADA, "ningún puesto tiene una bandeja vacía"
+        if len(faltan) == len(plan.lugar_de):
+            return ESPERA, "faltan cajas"
         return ESPERA, f"falta {' o '.join(faltan)}"
     return mirar
 

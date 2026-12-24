@@ -2,8 +2,8 @@
 // registrador de estaciones y el histograma de pesos. Los guiones sin la sección `plc` se ven sin
 // el registrador, y los que no pesan, sin el histograma.
 
-import type { Encabezado } from '../reproductor/guion';
-import { contadores } from '../reproductor/movimientos';
+import type { Encabezado, TorreGuion } from '../reproductor/guion';
+import { contadores, enTorre } from '../reproductor/movimientos';
 import { pasoEn } from '../reproductor/plc';
 import type { Reloj } from '../reproductor/reloj';
 import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproductor/resumen';
@@ -19,6 +19,7 @@ const NOMBRE_HITO: Record<TipoHito, string> = {
   pack: 'Pack rechazado',
   cierre: 'Caja de envío cerrada',
   palet: 'Palet completo',
+  bandejas: 'Quedan pocas bandejas en la torre',
   parada: 'Parada de emergencia',
   marcha: 'Vuelve la marcha',
 };
@@ -43,6 +44,7 @@ export class Mesa {
   readonly registrador?: Registrador;
   private readonly pesos?: Pesos;
   private readonly numeros: { el: HTMLElement; valor: (t: number) => number }[] = [];
+  private readonly torre?: { par: HTMLElement; texto: HTMLElement };
   private readonly marcha: HTMLButtonElement;
   private readonly barra: HTMLInputElement;
   private readonly tiempo: HTMLElement;
@@ -57,6 +59,7 @@ export class Mesa {
   constructor(private readonly app: HTMLElement, private readonly reloj: Reloj, private readonly enc: Encabezado, private readonly bytes: number) {
     app.append(this.escena);
     if (enc.packs) app.dataset.modo = 'pack';
+    if (enc.torre) app.dataset.modo = 'torre';
     app.insertAdjacentHTML(
       'beforeend',
       `<div class="universo">
@@ -89,6 +92,7 @@ export class Mesa {
     if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
     this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
     if (enc.pesajes) this.armarCuentas();
+    if (enc.torre) this.torre = this.armarTorre(enc.torre);
     this.armarMando();
     this.armarSolapas();
     this.armarDiagnostico();
@@ -111,13 +115,22 @@ export class Mesa {
     if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], ['packs rechazados', (t) => c(t).packsRechazados ?? 0]);
     if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
     if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
-    for (const [texto, valor, clase] of cuentas) {
-      const el = crear('dd');
-      const par = crear('div', clase);
-      par.append(el, crear('dt', '', texto));
-      this.$('.cuentas').append(par);
-      this.numeros.push({ el, valor });
-    }
+    for (const [texto, valor, clase] of cuentas) this.agregarCuenta(texto, valor, clase);
+  }
+
+  private agregarCuenta(texto: string, valor: (t: number) => number, clase?: string): { par: HTMLElement; texto: HTMLElement } {
+    const el = crear('dd');
+    const par = crear('div', clase);
+    const dt = crear('dt', '', texto);
+    par.append(el, dt);
+    this.$('.cuentas').append(par);
+    this.numeros.push({ el, valor });
+    return { par, texto: dt };
+  }
+
+  /** Lo que queda en la torre de bandejas. No es una cuenta que crece: baja, avisa y se repone. */
+  private armarTorre(torre: TorreGuion): { par: HTMLElement; texto: HTMLElement } {
+    return this.agregarCuenta('', (t) => enTorre(torre, t).quedan, 'torre');
   }
 
   private armarMando(): void {
@@ -227,6 +240,11 @@ export class Mesa {
     const { reloj } = this;
     const t = reloj.t;
     for (const n of this.numeros) escribir(n.el, String(n.valor(t)));
+    if (this.torre) {
+      const { pocas } = enTorre(this.enc.torre!, t);
+      escribir(this.torre.texto, pocas ? 'quedan pocas bandejas' : 'bandejas en la torre');
+      this.torre.par.classList.toggle('alerta', pocas);
+    }
     escribir(this.tiempo, `${minutos(t)} de ${minutos(reloj.duracion)}`);
     escribir(this.marcha, reloj.reproduciendo ? 'Pausar' : 'Reproducir');
     if (Math.abs(Number(this.barra.value) - t) > 0.02) this.barra.value = String(t);

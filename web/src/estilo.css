@@ -49,10 +49,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .universo b { font-weight: 600; font-size: 17px; }
 .universo p { grid-column: 1 / -1; margin: 0; color: var(--tinta-2); line-height: 1.35; }
 
-.cuentas { position: absolute; top: 16px; right: 20px; margin: 0; display: flex; gap: 22px; }
+.cuentas { position: absolute; top: 10px; right: 10px; margin: 0; padding: 6px 10px; display: flex; gap: 22px; background: rgb(217 221 221 / 0.8); }
 .cuentas div { display: flex; flex-direction: column; max-width: 92px; }
 .cuentas dd { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .cuentas dt { font-size: 13px; line-height: 1.2; }
+
+.cuentas .torre { box-sizing: border-box; width: 92px; padding-left: 10px; border-left: 4px solid var(--borde); }
+.cuentas .torre.alerta { border-left-color: var(--bloqueada); }
+.cuentas .alerta dt { font-weight: 600; }
 
 .aviso { position: absolute; top: 74px; left: 20px; background: var(--seta); padding: 10px 16px 12px 14px; border-left: 8px solid var(--parada); }
 .aviso strong { font-size: 18px; font-weight: 600; }
@@ -64,7 +68,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .aviso li[aria-current] { opacity: 1; font-weight: 600; }
 .aviso li[aria-current]::before { background: var(--parada); }
 
-.diagnostico { position: absolute; right: 20px; top: 84px; display: flex; align-items: center; gap: 12px; }
+.diagnostico { position: absolute; right: 20px; top: 92px; display: flex; align-items: center; gap: 12px; }
 .diagnostico output { background: var(--papel); padding: 4px 10px; }
 
 .mesa { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px 20px; padding: 12px 20px 16px; background: var(--gabinete); border-top: 1px solid var(--borde); }
@@ -82,16 +86,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .marca.pack { height: 12px; width: 4px; background: var(--rechazadas); }
 .marca.cierre { height: 4px; }
 .marca.palet { height: 12px; width: 4px; }
+.marca.bandejas { height: 7px; width: 7px; margin-left: -3px; background: var(--bloqueada); transform: rotate(45deg) scale(0.8); }
 .marca.parada { height: 13px; width: 13px; margin-left: -6px; border-radius: 50%; background: var(--parada); box-shadow: 0 0 0 2px var(--seta); }
 .tiempo { min-width: 88px; text-align: right; font-variant-numeric: tabular-nums; }
 .solapas { display: none; }
 .mesa:has(.acomodo) { grid-template-columns: minmax(0, 1fr) 320px 210px; }
 
-.estaciones { align-self: start; position: relative; display: grid; grid-template-columns: 430px minmax(0, 1fr); background: var(--papel); border: 1px solid var(--borde); max-height: 38vh; overflow-y: auto; }
+.estaciones { align-self: start; position: relative; display: grid; grid-template-columns: 440px minmax(0, 1fr); background: var(--papel); border: 1px solid var(--borde); max-height: 38vh; overflow-y: auto; }
 .lista { padding-top: var(--escala); }
 .papel { position: relative; border-left: 1px solid var(--borde); }
 .papel canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.fila { box-sizing: border-box; width: 100%; height: var(--fila); padding: 0 10px; border: 0; background: none; display: grid; grid-template-columns: 118px 100px minmax(0, 1fr); align-items: center; text-align: left; white-space: nowrap; }
+.fila { box-sizing: border-box; width: 100%; height: var(--fila); padding: 0 10px; border: 0; background: none; display: grid; grid-template-columns: 128px 100px minmax(0, 1fr); align-items: center; text-align: left; white-space: nowrap; }
 .fila .nombre { font-weight: 600; }
 .fila .motivo { color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
@@ -160,10 +165,12 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .mesa { order: 4; }
   .universo h1 { font-size: 21px; }
   .diagnostico { flex-direction: column-reverse; align-items: flex-end; gap: 0; top: 90px; right: 12px; font-size: 13px; }
-  .cuentas { position: static; order: 2; padding: 4px 12px 8px; justify-content: space-between; gap: 8px; }
+  .cuentas { position: static; order: 2; background: none; padding: 4px 12px 8px; justify-content: space-between; gap: 8px; }
   .cuentas .extra { display: none; }
   .cuentas dd { font-size: 19px; }
   .cuentas dt { font-size: 11.5px; }
+  .cuentas .torre { width: 84px; padding-left: 7px; }
+  [data-modo='torre'] .diagnostico { top: 104px; }
   .aviso, .diagnostico, .universo { z-index: 1; } /* la escena va después en el orden: que no los tape */
   .universo { z-index: 2; }
   #app .enlace { padding: 10px 0; }

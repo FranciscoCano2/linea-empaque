@@ -1,10 +1,10 @@
 // Lo que la HMI calcula del guion, sin dibujar nada: las marcas de la línea de tiempo, los kits del
 // último minuto y el histograma de pesos. Todo es función del instante, así que saltar da lo mismo.
 
-import type { Encabezado } from './guion';
+import type { Encabezado, TorreGuion } from './guion';
 import { ultimoHasta } from './movimientos';
 
-export type TipoHito = 'rechazo' | 'interrumpido' | 'pack' | 'cierre' | 'palet' | 'parada' | 'marcha';
+export type TipoHito = 'rechazo' | 'interrumpido' | 'pack' | 'cierre' | 'palet' | 'bandejas' | 'parada' | 'marcha';
 export interface Hito {
   t: number;
   tipo: TipoHito;
@@ -22,9 +22,16 @@ export function hitos(enc: Encabezado): Hito[] {
     ...(enc.packs ?? []).flatMap(({ revision: r }): Hito[] => (r?.[1] ? [{ t: r[0], tipo: 'pack', detalle: r[1] }] : [])),
     ...de('cierre', enc.final?.cierres_s),
     ...de('palet', enc.final?.palets_s),
+    ...de('bandejas', alertasTorre(enc.torre)),
     ...de('parada', enc.plc?.paradas.map((p) => p[0])),
     ...de('marcha', enc.plc?.paradas.map((p) => p[3])),
   ].sort((a, b) => a.t - b.t);
+}
+
+/** Cuándo empieza cada alerta: a la torre le quedan pocas bandejas. */
+function alertasTorre(torre?: TorreGuion): number[] {
+  const { aviso, bandejas } = torre ?? { aviso: 0, bandejas: [] };
+  return bandejas.filter(([, n], k) => k > 0 && n <= aviso && bandejas[k - 1][1] > aviso).map(([t]) => t);
 }
 
 /** La marca siguiente (hacia = 1) o la anterior (hacia = -1), o null si no hay. Al retroceder no

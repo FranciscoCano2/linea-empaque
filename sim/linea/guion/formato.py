@@ -309,13 +309,15 @@ def armar_linea(r) -> Guion:
 
     - formas de varios tipos: "caja" (maciza) y "caja_abierta" (fondo y paredes, con `pared`);
     - por pieza, formato, defecto inyectado y destino (retirada, rechazo, perdida o "");
-    - cintas continuas (velocidad), indexadas (paso, perfil y comienzo de cada indexado) o con
-      arranques (rampa y órdenes al motor: las zonas de C1 y el retorno): el reproductor calcula
-      la posición de cada cinta en el tiempo con el mismo perfil;
+    - cintas continuas (velocidad), indexadas (paso, perfil y comienzo de cada indexado), con
+      arranques (rampa y órdenes al motor: las zonas de C1 y el retorno) o con `tramos` de aceleración
+      constante [t, m/s, m/s²] (las de bandejas): el reproductor calcula la posición de cada cinta en
+      el tiempo con el mismo perfil;
     - mecanismos: los empujadores (geom, pose en reposo, eje, perfil y disparos) y, si la
       disposición la tiene, la compuerta (pose cerrada, perfil de dos posiciones y movimientos).
       Los que tienen `pivote` (la L del volteador) no se corren: giran `carrera_rad` alrededor de
-      `eje`, que pasa por ese punto, y pueden tardar distinto al volver (`t_vuelta_s`);
+      `eje`, que pasa por ese punto, y pueden tardar distinto al volver (`t_vuelta_s`). Las horquillas
+      tienen el perfil "posiciones": cada movimiento es [t, hasta dónde, s que tarda], en m;
     - con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
@@ -327,6 +329,7 @@ def armar_linea(r) -> Guion:
       usan los marcos 2 y 3) y los hitos (kits encajonados, cierres, palets). El SCARA suma
       `ventosas`: por cilindro, su pieza, dónde está adentro (en el marco de la herramienta) y sus
       movimientos [t, desde, hasta] hacia abajo, en m;
+    - con torre de bandejas, `torre`: cuántas quedan [t, n] y con cuántas da la alerta (`aviso`);
     - `acomodo`: lo que eligió el optimizador para llenar la caja de envío y los tres candidatos;
     - flancos de los sensores (tiempos alternados, empezando por una subida), pesajes y
       métricas de la corrida;
@@ -394,7 +397,12 @@ def armar_linea(r) -> Guion:
             formas[n] |= {"tipo": "pack", "fila": u.pack.fila, "filas": u.pack.filas}
     for n, sop in u.soportes.items():
         medias = _r([v / 2 for v in sop.medidas])
-        if sop.pared == 0:
+        cuerpo = m.geom_bodyid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{n}_00" if sop.pared == 0 else f"{n}_00_fondo")]
+        if sop.pared == 0 and m.body_geomnum[cuerpo] > 1:            # la bandeja con alas
+            formas[n] = {"tipo": "compuesta", "partes": [
+                {"medias": _r(m.geom_size[g]), "pos": _r(m.geom_pos[g]), "color": _r(m.geom_rgba[g], 3)}
+                for g in range(m.body_geomadr[cuerpo], m.body_geomadr[cuerpo] + m.body_geomnum[cuerpo])]}
+        elif sop.pared == 0:
             g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{n}_00")
             formas[n] = {"tipo": "caja", "medias": medias, "color": _r(m.geom_rgba[g], 3)}
         else:
@@ -436,6 +444,8 @@ def armar_linea(r) -> Guion:
             js["velocidad_m_s"] = cu.velocidad
             if c.nombre in motores:
                 js["arranques"] = motores[c.nombre]
+            if r.final is not None and c.nombre in r.final.tramos_cintas:
+                js["tramos"] = [_r(x) for x in r.final.tramos_cintas[c.nombre]]
         else:
             ix, perfil = cu.indexado, PerfilIndexado(cu.indexado)
             inicios = []
@@ -502,12 +512,10 @@ def armar_linea(r) -> Guion:
                 "movimientos": [[_r(t), k] for t, k in vo.movimientos],
             })
 
-    # los elevadores de bandejas y el carro de la formadora: todas las piezas de cada uno van juntas
-    for n, eje, carrera, t_mov, inicial, movs in (r.final.mecanismos if r.final is not None else ()):
-        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
-        j0 = m.jnt_qposadr[m.body_jntadr[b]]
-        # la posición 0 del guion: los elevadores, abajo; el carro, sobre el cargador
-        d.qpos[j0] = -carrera if inicial else 0.0
+    # los del final (elevadores, puestos, torre, carro de la formadora): todas las piezas de cada uno van juntas
+    for mg in (r.final.mecanismos if r.final is not None else ()):
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, mg.cuerpo)
+        d.qpos[m.jnt_qposadr[m.body_jntadr[b]]] = mg.cero
         mujoco.mj_kinematics(m, d)
         for g in range(m.ngeom):
             if m.geom_bodyid[g] != b:
@@ -516,9 +524,9 @@ def armar_linea(r) -> Guion:
             mecanismos.append({
                 "nombre": mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g), "tipo": TIPOS[int(m.geom_type[g])],
                 "medias": _r(m.geom_size[g]), "pos": _r(d.geom_xpos[g]), "quat": _r(quat),
-                "color": _r(m.geom_rgba[g], 3), "eje": _r(eje),
-                "perfil": {"tipo": "dos_posiciones", "carrera_m": _r(carrera), "t_mov_s": t_mov, "inicial": inicial},
-                "movimientos": [[_r(t), k] for t, k in movs],
+                "color": _r(m.geom_rgba[g], 3), "eje": _r(mg.eje),
+                "perfil": {k: _r(v) if isinstance(v, float) else v for k, v in mg.perfil.items()},
+                "movimientos": [[_r(v) if isinstance(v, float) else v for v in mv] for mv in mg.movimientos],
             })
 
     flancos: dict[str, list[float]] = {"s1": [], "s2": []}
@@ -582,6 +590,8 @@ def armar_linea(r) -> Guion:
             "paletizadas": [[_r(t), n] for t, n in r.final.paletizadas],
             "palets_s": [_r(t) for t in r.final.palets],
         }
+        if r.final.en_torre:
+            extra["torre"] = {"aviso": r.final.aviso_torre, "bandejas": [[_r(t), n] for t, n in r.final.en_torre]}
 
     if u.acomodo is not None:
         extra["acomodo"] = {

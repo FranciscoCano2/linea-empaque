@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { abrirGuion, VERSION_LINEA, type CintaGuion, type Encabezado, type Mecanismo } from './guion';
-import { carreraEn, contadores, posicionCinta, tramoIndexado, ultimoHasta } from './movimientos';
+import { carreraEn, contadores, enTorre, posicionCinta, tramoIndexado, ultimoHasta } from './movimientos';
 
 // C2 de f1-suelto: paso 360 mm, 0,6 m/s, 2 m/s² (trapecio: 0,3 s acelerando, 0,3 s a velocidad)
 const c2 = { paso_m: 0.36, velocidad_m_s: 0.6, aceleracion_m_s2: 2, inicios_s: [0, 2, 4] };
@@ -96,6 +96,32 @@ describe('mecanismo que gira', () => {
     expect(carreraEn(ele, 1.9)).toBeCloseTo(Math.PI / 2, 9);
     expect(carreraEn(ele, 2.15)).toBeCloseTo(Math.PI / 4, 9);
     expect(carreraEn(ele, 2.31)).toBe(0);
+  });
+});
+
+describe('circuito de bandejas', () => {
+  it('la horquilla va de una posición a otra, cada vez desde donde quedó', () => {
+    const h: Mecanismo = {
+      nombre: 'torre_diente_0', tipo: 'caja', medias: [0.01, 0.1, 0.005], pos: [1.73, 0.27, -0.005], quat: [1, 0, 0, 0],
+      color: [1, 1, 1, 1], eje: [0, 0, 1],
+      perfil: { tipo: 'posiciones', inicial: 0.4 },
+      movimientos: [[1, 0.6, 0.5], [2, 0.5, 0.2]],
+    };
+    expect([0, 1.25, 1.8, 2.1, 9].map((t) => +carreraEn(h, t).toFixed(9))).toEqual([0.4, 0.5, 0.6, 0.55, 0.5]);
+  });
+
+  it('una cinta con tramos integra la velocidad de cada uno', () => {
+    // arranca en 1 s a 2 m/s², sigue a 0,8 m/s, frena y queda quieta
+    const cinta: CintaGuion = { geom: 'reparto', velocidad_m_s: 0, direccion: [1, 0, 0], tramos: [[1, 0, 2], [1.4, 0.8, 0], [2.4, 0.8, -2], [2.8, 0, 0]] };
+    expect([0.5, 1.2, 1.4, 2.4, 2.8, 50].map((t) => +posicionCinta(cinta, t).toFixed(9))).toEqual([0, 0.04, 0.16, 0.96, 1.12, 1.12]);
+    expect(posicionCinta({ ...cinta, tramos: [] }, 5)).toBe(0);
+  });
+
+  it('avisa cuando a la torre le quedan pocas', () => {
+    const torre = { aviso: 3, bandejas: [[0, 5], [10, 4], [20, 3], [30, 2], [40, 12]] as [number, number][] };
+    expect([0, 19.9, 20, 35, 41].map((t) => enTorre(torre, t))).toEqual([
+      { quedan: 5, pocas: false }, { quedan: 4, pocas: false }, { quedan: 3, pocas: true }, { quedan: 2, pocas: true }, { quedan: 12, pocas: false },
+    ]);
   });
 });
 

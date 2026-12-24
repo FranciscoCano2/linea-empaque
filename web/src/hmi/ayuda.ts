@@ -34,6 +34,15 @@ const PASOS: Paso[] = [
     probar: 'En la barra de abajo, las marcas magenta más altas son packs rechazados. Saltá a una con los botones de suceso y seguí la fila “Revisión”: dice el motivo.',
   },
   {
+    titulo: 'Los puestos y la torre de bandejas',
+    donde: '.escena',
+    requiere: '[data-modo="torre"] .escena',
+    texto:
+      '<p>El delta llena cuatro bandejas a la vez, en el orden que le convenga. Cuando una se completa, un empujador la pasa a la cinta y una horquilla sube la de repuesto.</p>' +
+      '<p>Todas las bandejas salen de una sola torre, de a una, por la cinta de abajo. Las que vacía el SCARA se apilan en la otra punta y vuelven a la torre cuando quedan pocas.</p>',
+    probar: 'En la barra de abajo, los rombos ámbar son los avisos de pocas bandejas. Saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
+  },
+  {
     titulo: 'Elegir qué ver',
     donde: '.universo',
     requiere: '.universo ul li',

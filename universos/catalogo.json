@@ -5,6 +5,11 @@
     "descripcion": "De la caja suelta al palet: pesaje, armado de kits, encajonado y paletizado."
   },
   {
+    "nombre": "linea-torre",
+    "titulo": "Cinco formatos y torre de bandejas",
+    "descripcion": "El delta arma cuatro kits a la vez, con cajas de cinco tamaños. Cada uno sale cuando se completa, y una sola torre repone las bandejas."
+  },
+  {
     "nombre": "linea-canto",
     "titulo": "Cajas de canto",
     "descripcion": "Con cajas de otro tamaño conviene ponerlas de canto: un volteador las gira 90° y entran 6 kits por caja de envío en lugar de 4."

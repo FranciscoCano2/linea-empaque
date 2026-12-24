@@ -23,10 +23,11 @@ from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea
 from linea.escena import final as final_mod  # noqa: E402
 from linea.escena.linea import armar_modelo, correr_linea  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
-from linea.plc.estaciones import FALLA, PARADA  # noqa: E402
+from linea.plc.estaciones import BLOQUEADA, ESPERA, FALLA, PARADA, delta_puestos  # noqa: E402
 from linea.plc.planificador_puestos import PlanificadorPuestos  # noqa: E402
 from linea.plc.senales import PUESTOS  # noqa: E402
-from linea.plc.bandejas import HUECO, KIT, Alturas, Cinta, CintaTorre, Circuito, Recorridos  # noqa: E402
+from linea.guion.formato import armar_linea  # noqa: E402
+from linea.plc.bandejas import HUECO, KIT, Alturas, Cinta, CintaTorre, Circuito, Recorridos, tramos  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -271,6 +272,24 @@ def test_la_cinta_de_la_torre_queda_quieta_cuando_se_va_la_bandeja():
         assert max(abs(s - c.recorrido(x)) for s, x in zip(suma, t)) < 0.002 and c.recorrido(3.0) == m
 
 
+def test_los_tramos_del_guion_repiten_la_marcha_de_las_cintas():
+    p, vistas = _Planta(), []
+
+    def mirar(ci, delta=_al_azar(5)):
+        delta(ci)
+        vistas.append((ci.t, [c.velocidad(ci.t) for c in (ci.cinta_reposicion, ci.cinta_torre, ci.cinta_reparto)]))
+    p.correr(300.0, mirar)
+    ci = p.ci
+    for k, c in enumerate((ci.cinta_reposicion, ci.cinta_torre, ci.cinta_reparto)):
+        tr = tramos(c, p.t)
+        inicios = [t for t, _, _ in tr]
+        assert len(tr) > 10 and inicios == sorted(inicios)
+        for t, v in vistas:
+            j = int(np.searchsorted(inicios, t + 1e-9)) - 1
+            t0, v0, a = tr[j] if j >= 0 else (0.0, 0.0, 0.0)
+            assert v0 + a * (t - t0) == pytest.approx(v[k], abs=1e-6), (k, t)
+
+
 def test_no_se_arranca_con_bandejas_de_mas():
     """Con 34 podrían llenarse el apilador y la espera sin que la torre acepte la pila."""
     assert _Planta(13, 10).ci.total == 31                             # el máximo de cada lugar no llega a trabarse
@@ -416,7 +435,7 @@ def test_los_mecanismos_no_chocan_con_nada_fijo(modelo):
     suyos = [g for g in range(m.ngeom) if cuerpo(g).split("_")[0] in ("puesto", "torre", "apilador")]
     # los dientes de las horquillas pasan entre los rodillos de las cintas de abajo
     fijos = [g for g in range(m.ngeom) if m.geom_bodyid[g] == 0 and m.geom(g).name not in ("piso", "reposicion", "torre", "reparto")]
-    assert len(suyos) == 6 * 2 + 5 + 6 * 3
+    assert len(suyos) == 6 * 2 + 5 + 6 * 4
     for f in np.linspace(0, 1, 9):
         for b in {int(m.geom_bodyid[g]) for g in suyos}:
             n = m.body(b).name
@@ -486,6 +505,18 @@ def test_avisa_del_kit_completo_recien_con_la_ventosa_arriba():
     assert p.completados == []
 
 
+def test_el_delta_dice_que_caja_le_falta():
+    p = _plan()
+    p.contadores["tomas_fallidas"], p.tarea_en = 0, lambda t: None
+    m = delta_puestos(p)
+    assert m(0) == (ESPERA, "faltan cajas")                           # cualquiera sirve
+    p.puestos = [{0: "F1", 1: "F3"} for _ in p.puestos]
+    assert m(0) == (ESPERA, "falta F4 o F5")
+    for e in p.circuito.recibidores:
+        e.recibe = False
+    assert m(0)[0] == BLOQUEADA
+
+
 # --- la línea entera -----------------------------------------------------------------------------
 
 PARADAS = (Parada(12.9, 14.4, 14.9, 15.4), Parada(20.2, 21.7, 22.2, 22.7))      # con un cambio de bandeja en curso
@@ -498,7 +529,14 @@ def corta(torre, tmp_path_factory):
     ruta.write_text(json.dumps({"base": str(RAIZ / "modelos/disposiciones/en-u-torre.json"), "nombre": "corta",
                                 "bandejas": {"en_torre": 4, "apiladas": 8}}), encoding="utf-8")
     sop = {**torre.soportes, "bandeja": dataclasses.replace(torre.soportes["bandeja"], grupo=20)}
-    return correr_linea(dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS))
+    vistas = []
+
+    def mirar(t, m, d, *_):
+        if round(t * 1000) % 50 == 0:
+            vistas.append((t, d.qpos.copy()))
+    r = correr_linea(dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS), mirar)
+    r.vistas = vistas
+    return r
 
 
 def test_los_kits_salen_completos_y_en_su_lugar(torre, corta):
@@ -523,6 +561,34 @@ def test_la_pila_repone_la_torre_y_no_se_pierde_ninguna_bandeja(corta):
     bandejas = [p for p in corta.soportes if p.forma == "bandeja"]
     assert len(bandejas) == 20 and all(p.desaparece == corta.universo.duracion for p in bandejas)
     assert all(min(q[2] for q in p.pos) > 0.44 for p in bandejas)
+
+
+def _carrera(mec: dict, t: float) -> float:
+    """Lo que hace el reproductor con el perfil de un mecanismo, en m."""
+    p, k = mec["perfil"], sum(mv[0] <= t for mv in mec["movimientos"])
+    dos = p["tipo"] == "dos_posiciones"
+    esc = p["carrera_m"] if dos else 1.0
+    a = esc * (p["inicial"] if k < 2 else mec["movimientos"][k - 2][1])
+    if k == 0:
+        return a
+    t0, b, *dura = mec["movimientos"][k - 1]
+    s = min((t - t0) / (dura[0] if dura else p["t_mov_s"] if b else p.get("t_vuelta_s", p["t_mov_s"])), 1.0)
+    return a + (esc * b - a) * s * s * (3 - 2 * s)
+
+
+def test_el_guion_mueve_los_mecanismos_como_la_simulacion(corta):
+    """También durante las paradas, que frenan a los mecanismos por la mitad."""
+    enc, m = armar_linea(corta).encabezado, corta.modelo
+    mecs = [x for x in enc["mecanismos"] if x["nombre"].split("_")[0] in ("puesto", "torre", "apilador")]
+    assert len(mecs) == 6 * 2 + 5 + 6 * 4 and {x["perfil"]["tipo"] for x in mecs} == {"dos_posiciones", "posiciones"}
+    for x in mecs:
+        q = m.jnt_qposadr[m.body_jntadr[m.geom_bodyid[m.geom(x["nombre"]).id]]]
+        peor = max(abs(_carrera(x, corta.reloj.de(t)) - qpos[q]) for t, qpos in corta.vistas)
+        assert peor < 0.0005, (x["nombre"], peor)
+    assert sum(len(c.get("tramos", [])) > 0 for c in enc["cintas"]) == 3
+    torre_js, bandeja = enc["torre"], enc["formas"]["bandeja"]
+    assert torre_js["aviso"] == 3 and torre_js["bandejas"][0] == [0.0, 4] and max(n for _, n in torre_js["bandejas"]) >= 10
+    assert bandeja["tipo"] == "compuesta" and len(bandeja["partes"]) == 2
 
 
 def test_estaciones_y_senales_de_los_puestos(corta):

@@ -10,6 +10,7 @@ ser un cuerpo de la simulación cuando la toma el carro.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import mujoco
 import numpy as np
@@ -175,6 +176,22 @@ class _Junta:
 
     def poner(self, d: mujoco.MjData, x: float, v: float) -> None:
         d.qpos[self.q], d.qvel[self.v] = x, v
+
+
+@dataclass
+class MecanismoGrabado:
+    """Lo que el guion necesita de un cuerpo con una junta deslizante."""
+    cuerpo: str
+    eje: tuple[float, float, float]
+    perfil: dict                                 # como va en el guion
+    movimientos: list[tuple]                     # t de máquina, destino y, si no es de dos posiciones, s que tarda
+    cero: float = 0.0                            # valor de la junta en la posición 0 del perfil
+
+    @classmethod
+    def dos_posiciones(cls, cuerpo: str, eje, carrera: float, t_mov: float, movimientos: list, inicial: int = 0, **extra) -> MecanismoGrabado:
+        """Con `inicial` 1 la junta está en 0 al empezar, así que la posición 0 queda una carrera más atrás."""
+        return cls(cuerpo, eje, {"tipo": "dos_posiciones", "carrera_m": carrera, "t_mov_s": t_mov, "inicial": inicial, **extra},
+                   movimientos, -carrera if inicial else 0.0)
 
 
 class CircuitoBandejas:

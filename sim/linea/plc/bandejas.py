@@ -66,7 +66,7 @@ class Eje:
     """Un movimiento por vez entre dos posiciones cualesquiera, con smoothstep."""
 
     def __init__(self, x: float):
-        self.x = x                                       # destino del último movimiento
+        self.x = self.x0 = x                             # destino del último movimiento, y dónde empezó
         self.movimientos: list[tuple[float, float, float, float]] = []   # t, desde, hasta, s
 
     def ir(self, t: float, hasta: float, dur: float) -> None:
@@ -81,6 +81,11 @@ class Eje:
         if s >= 1.0:
             return b, 0.0
         return a + (b - a) * s * s * (3 - 2 * s), (b - a) * 6 * s * (1 - s) / dur
+
+
+def _ultimo(lista: list, t: float):
+    """El último que empezó en `t` o antes, o None. Casi siempre es el del final."""
+    return next((x for x in reversed(lista) if x[0] <= t), None)
 
 
 class Cinta:
@@ -106,12 +111,23 @@ class Cinta:
         return self.a * s * s / 2 if s < rampa else self.a * rampa * (s - rampa / 2)
 
     def velocidad(self, t: float) -> float:
-        if self.arrimos and self.arrimos[-1][0] <= t < self.arrimos[-1][1]:
+        """m/s en `t`, que puede ser un instante que ya pasó."""
+        arrimo, avance = _ultimo(self.arrimos, t), _ultimo(self.avances, t)
+        if arrimo is not None and t < arrimo[1]:
             return self.v_arrimo
-        if not self.avances:
+        if avance is None:
             return 0.0
-        t0, m = self.avances[-1]
+        t0, m = avance
         return max(0.0, min(self.v, self.a * (t - t0), self.a * (t0 + self.duracion(m) - t)))
+
+    def quiebres(self) -> list[float]:
+        """Los instantes en que cambia la aceleración."""
+        out = [t for a in self.arrimos for t in a]
+        for t0, m in self.avances:
+            dur = self.duracion(m)
+            rampa = min(self.v / self.a, dur / 2)
+            out += [t0, t0 + rampa, t0 + dur - rampa, t0 + dur]
+        return out
 
 
 class CintaTorre:
@@ -127,10 +143,33 @@ class CintaTorre:
         self.ordenes[-1][2] = t
 
     def velocidad(self, t: float) -> float:
-        if not self.ordenes:
+        orden = _ultimo(self.ordenes, t)
+        if orden is None:
             return 0.0
-        _, cinta, hasta = self.ordenes[-1]
+        _, cinta, hasta = orden
         return cinta.velocidad(t) if t < hasta else max(0.0, cinta.velocidad(hasta) - cinta.a * (t - hasta))
+
+    def quiebres(self) -> list[float]:
+        out = []
+        for desde, cinta, hasta in self.ordenes:
+            out += [desde, *(t for t in cinta.quiebres() if desde < t < hasta)]
+            if hasta < math.inf:
+                out += [hasta, hasta + cinta.velocidad(hasta) / cinta.a]
+        return out
+
+
+def tramos(cinta, fin: float) -> list[tuple[float, float, float]]:
+    """La marcha de una cinta hasta `fin` como tramos de aceleración constante: t, m/s al empezar y m/s²."""
+    cortes = sorted({t for t in cinta.quiebres() if t < fin})
+    out: list[tuple[float, float, float]] = []
+    for a, b in zip(cortes, [*cortes[1:], fin]):
+        if b - a < 1e-7:
+            continue
+        # adentro del tramo es una recta: dos puntos alcanzan
+        v1, v2 = cinta.velocidad(a + (b - a) / 4), cinta.velocidad(b - (b - a) / 4)
+        ac = 2 * (v2 - v1) / (b - a)
+        out.append((a, max(0.0, v1 - ac * (b - a) / 4), ac))
+    return out
 
 
 class _ConHorquilla(Secuencia):
@@ -483,6 +522,7 @@ class Circuito:
         self.reposicion = Reposicion(self, cintas[0], x.reposicion, x.entrada, minimo)
         self.reparto = Reparto(self, cintas[1], list(x.reparto), x.sale)
         self.alertas: list[float] = []                   # s en que a la torre le quedaron pocas
+        self.en_torre: list[tuple[float, int]] = [(0.0, en_torre)]   # s y cuántas quedan desde ahí
 
     @property
     def estaciones(self) -> list[Secuencia]:
@@ -528,3 +568,5 @@ class Circuito:
             e.scan(t)
         if self.torre.alerta and not antes:
             self.alertas.append(t)
+        if self.torre.n != self.en_torre[-1][1]:
+            self.en_torre.append((t, self.torre.n))
