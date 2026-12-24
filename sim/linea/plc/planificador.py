@@ -54,6 +54,7 @@ VENTAJA_PULMON = 0.15    # s que se le descuentan a una toma del pulmón al eleg
 CASTIGO_REPETIDO = 0.3   # s que se le suman por cada caja del mismo formato que ya hay en el pulmón
 PASO_ESPERA = 0.02       # s entre dos miradas cuando espera
 TOPE_PULMON = 2          # cajas de un mismo formato que guarda el pulmón como mucho
+TORCIDA = math.radians(5)   # desde este giro, una caja ocupa a lo largo de C1 más que su largo
 
 
 @dataclass(frozen=True)
@@ -202,8 +203,7 @@ class Planificador:
             self.contadores["tomas"] += 1
             if o.pista is not None and o.pista in rastreo.pistas:
                 # la caja sale de su zona de C1: el PLC de las zonas lo tiene que saber
-                s = self.celda.c1.avance(o.pista.p)
-                self.acum.retirar(t, s - o.pista.largo / 2, s + o.pista.largo / 2, en_marcha=not o.quieta)
+                self.acum.retirar(t, *self._extremos(o.pista), en_marcha=not o.quieta)
                 rastreo.quitar(o.pista)
             if o.tipo == "pulmon":
                 self.pulmon[o.lugar] = None
@@ -216,6 +216,14 @@ class Planificador:
                 self.pulmon[plan.lugar] = o.formato
                 self.contadores["pulmon_max"] = max(self.contadores["pulmon_max"],
                                                     sum(f is not None for f in self.pulmon))
+
+    def _extremos(self, pi: Pista) -> tuple[float, float]:
+        """Dónde empieza y dónde termina la caja en la recta de C1. Una de canto es angosta: girada
+        tapa sensores que derecha no tapa, y sin contarlo parece que su zona estuviera por arrancar."""
+        s, medio = self.celda.c1.avance(pi.p), pi.largo / 2
+        if abs(pi.giro) > TORCIDA:
+            medio = (pi.largo * abs(math.cos(pi.giro)) + self.celda.anchos[pi.formato] * abs(math.sin(pi.giro))) / 2
+        return s - medio, s + medio
 
     # --- planear -----------------------------------------------------------------------------
 
@@ -298,7 +306,7 @@ class Planificador:
             for pi in rastreo.pistas:
                 s = c.c1.avance(pi.p)
                 if -pi.largo / 2 <= s <= c.tope:
-                    cajas.append((pi.id, s - pi.largo / 2, s + pi.largo / 2))
+                    cajas.append((pi.id, *self._extremos(pi)))
             self._prevision = self.acum.prever(t, cajas, HORIZONTE)
         return self._prevision
 

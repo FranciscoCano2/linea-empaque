@@ -125,6 +125,20 @@ El optimizador intercalaba los kits con 3 mm entre cajas. En las corridas cortas
 - **El optimizador exige 5 mm como mínimo** entre cajas intercaladas y reparte los kits parejos. Si no hay lugar, pone un kit menos.
 - **Cada orientación se compara con su propia pinza.** Con 120 mm entre ventosas, el kit acostado no entra en la bandeja, así que se evalúa con las cajas repartidas.
 
+## Entrada desde el retorno (23/12/2026)
+
+Con la luz corregida, la segunda corrida de 10 minutos llegó al final, pero la línea se trabó a los 287 s: 39 kits y ningún palet completo.
+
+**Una caja quedaba girada.** La guía de C1 se corta frente al empujador del reingreso y se reanuda enseguida. Para que las cajas de canto no volcaran, el empujador se había suavizado de 0,35 a 0,45 s; así las deja justo en la línea de la guía (antes las lanzaba unos 20 mm más adentro). Al arrancar C1, la esquina se enganchaba en la punta y la caja giraba 32° o más. `sim/experimentos/f5_reingreso.py` lo reproduce con una caja por vez:
+
+| Carrera y tiempo de salida | Luz contra la guía | Giro al entrar a C1, si vuelve derecha |
+| --- | --- | --- |
+| 240 mm en 0,45 s | 0 mm | **hasta 42°** |
+| 252 mm en 0,45 s | 10 mm | 0° |
+| **255 mm en 0,50 s** | **13 mm** | **0°** (hasta 3,5° si vuelve torcida 3°) |
+
+**Y el PLC no sabía seguir con una caja girada.** Una F3 de canto ocupa 32 mm de C1; girada 32°, 102 mm. El planificador la contaba con 32, no le cerraba que el haz de la última zona siguiera cortado y suponía que todas las cajas quietas estaban por arrancar: no tomaba ninguna. Ahora, si una caja está girada más de 5°, usa lo que ocupa de verdad. Acostadas nunca pasaron de 2,4° en 10 minutos, así que los demás universos no cambian.
+
 ## Cierre de la fase (al final, todo junto)
 
 1. **Tests:** optimizador contra casos resueltos a mano; límites y choques del paletizador; volteador, con su falla; parada con una caja a medio voltear.

@@ -365,5 +365,33 @@ def test_el_guion_repite_la_l(con_parada):
         R = np.eye(3) + math.sin(x) * K + (1 - math.cos(x)) * K @ K
         assert np.abs(piv + R @ (np.array(mec["pos"]) - piv) - mira.geom[k][:3]).max() < 1e-4
     cinta = next(c for c in enc["cintas"] if c["geom"] == "volteador")
+    assert "volteador" in [e["nombre"] for e in enc["plc"]["estaciones"]]
     assert len(cinta["arranques"]["movimientos"]) == 2 * len([1 for _, k in mec["movimientos"] if k])
     assert enc["acomodo"]["elegida"] == "canto" and [c["kits"] for c in enc["acomodo"]["candidatos"]] == [4, 6, 0]
+
+
+# --- cajas giradas en C1 (docs/fase-5.md, "Entrada desde el retorno") ----------------------------
+
+
+def test_el_empujador_del_reingreso_deja_la_caja_pasada_la_guia(canto):
+    """Si no, la esquina se engancha donde la guía se reanuda y la caja gira."""
+    from linea.escena.disposicion import cargar as cargar_disposicion
+    d = cargar_disposicion(canto.disposicion)
+    e, ret, c1 = d.empujadores["reingreso"], d.cintas["retorno"], d.recta("c1")
+    cara = (e.pos - e.hacia * (ret.ancho / 2 + 0.002) + e.hacia * e.carrera)[1]
+    guia = c1.desde[1] - d.guias["c1"].separacion / 2
+    assert cara - guia >= 0.010
+    ancha = max(2 * f.medias[1] for f in canto.formatos.values())
+    assert cara + ancha <= c1.desde[1] + d.guias["c1"].separacion / 2 - 0.010      # ni toca la de enfrente
+
+
+@pytest.mark.parametrize("giro", [0.0, -32.3, 38.4, 90.0])
+def test_una_caja_girada_en_la_ultima_zona_no_traba_la_linea(con_parada, giro):
+    """A 32°, una F3 de canto ocupa 102 mm de C1 y no 32: el PLC de la primera versión creía que su
+    zona estaba por arrancar y no tomaba más ninguna caja quieta."""
+    from linea.escena.disposicion import cargar as cargar_disposicion
+    from test_f2 import PlantaDeJuguete
+    r, _ = con_parada
+    p = PlantaDeJuguete(cargar_disposicion(r.universo.disposicion), r.planificador.celda,
+                        ["F3", "F3", "F3", "F1", "F2", "F1", "F2"], {1: math.radians(giro)}).correr(45)
+    assert len(p.kits) == 2 and p.plan.contadores["tomas_fallidas"] == 0

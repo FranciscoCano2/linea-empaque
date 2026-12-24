@@ -77,7 +77,8 @@
       "t_salida_ms": 450
     },
     "reingreso": {
-      "t_salida_ms": 450
+      "carrera_mm": 255,
+      "t_salida_ms": 500
     }
   },
   "retorno": {

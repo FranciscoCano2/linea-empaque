@@ -333,11 +333,12 @@ def test_retorno_lleno():
 # --- planificador, con secuencias armadas a mano ---------------------------------------------------
 
 class PlantaDeJuguete:
-    """C1 en una dimensión: las cajas siguen a su zona, la ventosa siempre agarra, C2 siempre lista."""
+    """C1 en una dimensión: las cajas siguen a su zona, la ventosa siempre agarra, C2 siempre lista.
+    `giradas`: con cuánto giro entra cada una (por su orden en la secuencia)."""
 
     DT = 0.005
 
-    def __init__(self, disp, celda, secuencia: list[str]):
+    def __init__(self, disp, celda, secuencia: list[str], giradas: dict[int, float] | None = None):
         acu = disp.acumuladoras["c1"]
         self.c1 = disp.recta("c1")
         self.zonas = [disp.cintas[n] for n in acu.zonas]
@@ -347,6 +348,11 @@ class PlantaDeJuguete:
         self.faltan, self.cajas = list(secuencia), []        # [pista, s]
         self.enc = {z.nombre: 0.0 for z in self.zonas}
         self.celda, self.k, self.kits, self.vacio = celda, 0, [], False
+        self.giros = [(giradas or {}).get(k, 0.0) for k in range(len(secuencia))]
+
+    def _medio(self, pi) -> float:
+        """Media extensión de la caja a lo largo de C1, tal como la ven los haces."""
+        return (pi.largo * abs(math.cos(pi.giro)) + self.celda.anchos[pi.formato] * abs(math.sin(pi.giro))) / 2
 
     def correr(self, dur: float) -> "PlantaDeJuguete":
         for _ in range(int(round(dur / self.DT))):
@@ -359,21 +365,21 @@ class PlantaDeJuguete:
         if self.faltan and a.permiso() and a.e.cuenta[0] == 0 and all(s > 0.2 for _, s in self.cajas):
             f = self.faltan.pop(0)
             s = self.celda.largos[f] / 2 + 0.001
-            pi = self.rastreo.captura(t, f, self.celda.largos[f], c1.desde + c1.direccion * s, 0.0, caja_id=self.k)
+            pi = self.rastreo.captura(t, f, self.celda.largos[f], c1.desde + c1.direccion * s, self.giros.pop(0), caja_id=self.k)
             pi.aceptada = pi.vista_c1 = True
             self.cajas.append([pi, s])
             a.liberada()
             entra = True
         if entra:
             a.scan(t, True, list(a.e.sensor))                # corta s3 y lo libera
-        a.scan(t, False, [any(abs(s - p) <= pi.largo / 2 for pi, s in self.cajas) for p in a.pos])
+        a.scan(t, False, [any(abs(s - p) <= self._medio(pi) for pi, s in self.cajas) for p in a.pos])
         medias = a.avanzar(self.DT)
         for caja in self.cajas:
             caja[1] += medias[min(int(caja[1] / a.largo_zona), a.n - 1)] * self.DT
         for z, v in zip(self.zonas, medias):
             self.enc[z.nombre] += v * self.DT
         self.rastreo.scan(self.enc, t)
-        self.rastreo.medir_cola(t, [(pi.formato, c1.desde + c1.direccion * s, 0.0) for pi, s in self.cajas], 0.035)
+        self.rastreo.medir_cola(t, [(pi.formato, c1.desde + c1.direccion * s, pi.giro) for pi, s in self.cajas], 0.035)
         listo = self.plan.kit_listo(t)
         self.vacio = self.plan(t, self.rastreo, self.vacio, listo).vacio
         if listo:
