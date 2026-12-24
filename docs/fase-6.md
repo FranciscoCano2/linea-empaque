@@ -44,7 +44,7 @@ Cuentas hechas con las medidas actuales:
 
 Se hacen en la sesión principal; el agente indica con qué modelo delegar si conviene.
 
-- [ ] Prueba corta: 6 cajas chicas contra los topes de la agrupadora, para ver si quedan alineadas (agente: opus)
+- [x] Prueba corta: 6 cajas chicas contra los topes de la agrupadora, para ver si quedan alineadas. Quedan (ver abajo) (agente: opus)
 - [ ] Generador por lotes, con reposición de rechazos (agente: sonnet)
 - [ ] Agrupadora: escena, estación del PLC y señales (agente: opus)
 - [ ] Túnel: el grupo pasa a ser un cuerpo rígido (agente: sonnet)
@@ -52,6 +52,44 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [ ] Universo `linea-pack`, con su disposición (agente: opus)
 - [ ] Reproductor y HMI: packs, estaciones nuevas y contador de packs (agente: sonnet)
 - [ ] `scripts/criterio_f6.py` (agente: sonnet)
+
+## Prueba de la agrupadora (23/12/2026)
+
+`sim/experimentos/f6_agrupadora.py` arma un pack por vez, con las cintas y los contactos de la línea. **Funciona:** ninguna caja queda a más de 0,11 mm de su lugar.
+
+1. Las cajas llegan en fila por un carril angosto, entre dos guías, y se frenan contra un tope.
+2. Con dos juntas, el carril para y un empujador lateral las pasa a la cinta del grupo, que está quieta. Cada empuje corre las filas anteriores.
+3. Con tres empujes, la cinta del grupo avanza 0,15 s contra el tope y arrima las tres filas. El tope baja y el pack sale.
+
+| Ensayo | Error de lugar máximo |
+| --- | --- |
+| Sin el arrime final | **2,2 mm:** queda luz entre las dos cajas de una fila |
+| Con arrime, fricción de 0,4 a 0,9 | 0,08 mm |
+| Con arrime, cajas que llegan torcidas hasta 4° | 0,06 mm |
+| Con arrime y empuje en 0,25 s (en vez de 0,35) | 0,11 mm; el pack queda 0,4 mm corrido |
+| Otras disposiciones: 3 × 2, 1 × 6 y 6 × 1 | 0,06 mm |
+
+**Ritmo:** arma bien los packs con una caja cada 0,7 s; con 0,6 s a veces se traba. La línea va a usar una por segundo.
+
+### Ubicación
+
+Todo lo nuevo va antes de C1 (x = 1300 mm), que queda donde está. La entrada se corre 960 mm hacia atrás y 120 mm de costado, para que el grupo quede centrado en C1.
+
+| Tramo | x (mm) | y (mm) |
+| --- | --- | --- |
+| Entrada, compuerta, balanza y salida con su rechazo | −960 a 340 | −120 |
+| Carril | 340 a 660 | −120 |
+| Cinta del grupo, con el tope en 640 | 480 a 660 | 0 |
+| Túnel | 660 a 880 | 0 |
+| Revisión: cámara y rechazo de packs | 880 a 1300 | 0 |
+
+La tolva de packs usa el lugar que hoy tiene la de cajas, y la de cajas se corre con la entrada.
+
+### Entrada por lotes
+
+El lote siguiente no empieza hasta que la balanza aceptó las 6 cajas del anterior. Si no, una caja repuesta llegaría detrás de otro formato y el pack quedaría incompleto. La espera cuesta entre 1 y 2 s por lote; por cuenta salen unos 7 packs por minuto y los 54 del palet en unos 8 minutos. Es justo: si no alcanza, la entrada pasa de 0,2 a 0,3 m/s.
+
+Así, además, la secuencia depende solo de los pesos y no de cuándo se decide cada rechazo.
 
 ## Cierre de la fase (al final, todo junto)
 
