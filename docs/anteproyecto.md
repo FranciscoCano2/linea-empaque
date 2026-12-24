@@ -164,7 +164,7 @@ La demo es un sitio estático: el navegador solo reproduce guiones precalculados
 
 Fuera de línea, el PLC virtual lee los sensores de la simulación y las detecciones de visión, y manda órdenes a la cinemática, que mueve los ejes en MuJoCo. Todo eso queda grabado en el guion; la HMI del navegador lo muestra sincronizado con la animación y no le escribe a nada.
 
-**Repo:** `linea-empaque` en GitHub (privado por ahora; pasarlo a público queda por decidir)
+**Repo:** `linea-empaque` en GitHub (público)
 
 ```
 linea-empaque/

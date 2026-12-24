@@ -192,31 +192,18 @@ def ejes_medidos(rob, paso: float) -> dict[str, np.ndarray]:
     return {"v": np.abs(v[seguidos]).max(axis=0), "a": np.abs(a).max(axis=0), "recorrido": np.ptp(rob.q, axis=0)}
 
 
-def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("universo")
-    ap.add_argument("--duracion", type=float)
-    args = ap.parse_args()
-    u = cargar(args.universo)
-    if args.duracion is not None:
-        u = dataclasses.replace(u, duracion=args.duracion)
-    disp = disposicion.cargar(u.disposicion)
-    lugares = u.lugares_kit()
-    mira = Mirada(u)
-    t0 = time.perf_counter()
-    r = correr_linea(u, observador=mira)
-    reloj = time.perf_counter() - t0
-    datos = armar_linea(r).a_bytes()
-    sha = hashlib.sha256(datos).hexdigest()
-    ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
-    igual = NO_VA if args.duracion is not None else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
-    f = lambda x, nd=2: f"{x:.{nd}f}".replace(".", ",")
+def coma(x: float, nd: int = 2) -> str:
+    return f"{x:.{nd}f}".replace(".", ",")
+
+
+def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
+    """El criterio del SCARA y la caja de envío sobre una corrida: qué se pide, lo medido y si cumple."""
+    f, lugares = coma, u.lugares_kit()
     cfg, cont, rob = u.encajonado, r.contadores, r.final.robots[0]
 
     # los kits, en el orden en que los dejó: el n.º dentro de la caja sale de la receta
     por_kit = sorted((c for c in mira.cajas.values() if c["suelta"]), key=lambda c: c["suelta"])
-    n_v = len(lugares)
+    n_v = len(u.recetas[0])
     # las del último instante todavía no se midieron: la pose se mira cada CADA_POSE pasos
     medibles = [c for c in por_kit if c["suelta"] < u.duracion - 2 * mira.CADA_POSE * u.paso]
     lejos, torcida, medidas = 0.0, 0.0, 0
@@ -258,9 +245,7 @@ def main() -> int:
 
     fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
     anom = {k: cont[k] for k in (*ANOMALIAS, "final_sin_apoyo") if cont.get(k)}
-    ritmo = len(r.kits) / (u.duracion / 60)
-    mb = len(datos) / 1e6 / (u.duracion / 60)
-    filas = [
+    return [
         ("Las cajas cerradas llevan los kits de la receta", f"{len(r.final.cierres)} cerradas, {cont['final_cajas_incompletas']} incompletas",
          cont["final_cajas_incompletas"] == 0 if r.final.cierres else None),
         ("C3 saca cada caja llena y trae una vacía", f"{len(inicios)} avances, {len(a_medias)} mal", not a_medias if inicios else None),
@@ -276,6 +261,34 @@ def main() -> int:
          mira.luz["scara"][0] >= LUZ_MIN if mira.mide["scara"] else None),
         ("El kit que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
+    ]
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("universo")
+    ap.add_argument("--duracion", type=float)
+    args = ap.parse_args()
+    u = cargar(args.universo)
+    if args.duracion is not None:
+        u = dataclasses.replace(u, duracion=args.duracion)
+    disp = disposicion.cargar(u.disposicion)
+    mira = Mirada(u)
+    t0 = time.perf_counter()
+    r = correr_linea(u, observador=mira)
+    reloj = time.perf_counter() - t0
+    datos = armar_linea(r).a_bytes()
+    sha = hashlib.sha256(datos).hexdigest()
+    ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
+    igual = NO_VA if args.duracion is not None else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
+    f, cont = coma, r.contadores
+
+    fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
+    ritmo = len(r.kits) / (u.duracion / 60)
+    mb = len(datos) / 1e6 / (u.duracion / 60)
+    filas = [
+        *filas_scara(u, disp, mira, r),
         (f"Al menos 10 kits por minuto, en `{RITMO_DE}`", f"{f(ritmo, 1)}", ritmo >= RITMO_MIN if u.nombre == RITMO_DE else NO_VA),
         ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
         ("Guion idéntico al repetir", sha[:16], igual),

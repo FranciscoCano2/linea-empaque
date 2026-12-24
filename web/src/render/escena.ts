@@ -25,6 +25,12 @@ interface MecanismoDibujado {
   mecanismo: Mecanismo;
 }
 
+/** Lo que queda entero en la vista de la torre: los puestos, la torre, el apilador y las cintas de abajo. */
+const DE_LAS_BANDEJAS = /^(puesto_|apilador_|torre_)|^((bastidor|rodillo|motor|pata)_)?(torre|reposicion|reparto)(_|$)/;
+/** Las formas que en esa vista se ven translúcidas: están en C3 y en el palet, delante o detrás de la torre. */
+const FORMAS_DE_FONDO = ['caja_envio', 'caja_cerrada', 'cargador', 'plancha', 'palet'];
+const TRANSLUCIDO = 0.05;
+
 export class Escena {
   readonly renderer: THREE.WebGLRenderer;
   readonly camara: THREE.PerspectiveCamera;
@@ -52,6 +58,8 @@ export class Escena {
   private readonly eje = new THREE.Vector3();
   private readonly uno = new THREE.Vector3(1, 1, 1);
   private movida = false; // el visitante ya eligió su vista
+  private readonly sol = new THREE.DirectionalLight(0xffffff, 2.0);
+  private conTorre = false; // la vista de la torre: de cerca y con lo que la tapa translúcido
   visibles = 0;
 
   constructor(contenedor: HTMLElement, private readonly guion: Guion) {
@@ -74,7 +82,7 @@ export class Escena {
     this.controles = new OrbitControls(this.camara, this.renderer.domElement);
 
     this.escena.add(new THREE.HemisphereLight(0xdfe6ee, 0x2a2d31, 1.6));
-    const sol = new THREE.DirectionalLight(0xffffff, 2.0);
+    const sol = this.sol;
     sol.position.set(centro.x + 0.4, centro.y + (guion.encabezado.robots?.length ? 1.4 : -1.4), 3.5);
     sol.target.position.set(centro.x, centro.y, 0.6);
     sol.castShadow = true;
@@ -96,11 +104,32 @@ export class Escena {
     this.controles.addEventListener('start', () => (this.movida = true));
   }
 
-  /** Acerca o aleja la cámara hasta que la línea entera entre en el cuadro. En vertical la mira a lo
-   * largo, para aprovechar el alto. */
+  /** Acerca la cámara a la torre de bandejas y a los puestos, que están entre C1 y C2 y por debajo, y
+   * vuelve translúcido lo que los tapa. Con `false`, vuelve a la línea entera. */
+  verTorre(si: boolean): void {
+    if (si !== this.conTorre) this.sol.position.y = 2 * this.sol.target.position.y - this.sol.position.y; // se la mira desde el otro lado
+    this.conTorre = si;
+    this.movida = false;
+    this.escena.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || !o.userData.fondo) return;
+      const m = o.material as THREE.MeshStandardMaterial;
+      const antes = (m.userData.antes ??= { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite });
+      o.userData.sombra ??= o.castShadow;
+      Object.assign(m, si ? { transparent: true, opacity: Math.min(TRANSLUCIDO, antes.opacity), depthWrite: false } : antes);
+      m.needsUpdate = true;
+      o.castShadow = !si && o.userData.sombra;
+    });
+    this.encuadrar();
+  }
+
+  /** Acerca o aleja la cámara hasta que la línea entera, o la torre con sus puestos, entre en el
+   * cuadro. En vertical la mira a lo largo, para aprovechar el alto. */
   private encuadrar(): void {
     const puntos: THREE.Vector3[] = [];
-    for (const g of this.guion.encabezado.escena) {
+    const { escena, mecanismos } = this.guion.encabezado;
+    // de cerca, desde las guías de la torre hasta los rieles del último puesto
+    const entran = this.conTorre ? [...escena, ...(mecanismos ?? [])].filter((g) => /^(torre_guia|puesto_\d+_riel)_/.test(g.nombre)) : escena;
+    for (const g of entran) {
       if (g.tipo === 'plano') continue;
       const q = new THREE.Quaternion(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
       const m = g.tipo === 'cilindro' ? [g.medias[0], g.medias[0], g.medias[1]] : g.medias;
@@ -111,7 +140,7 @@ export class Escena {
     const objetivo = caja.getCenter(new THREE.Vector3());
     const completa = !!this.guion.encabezado.robots?.length;
     const lado = completa ? 1 : -1;
-    const dir = (this.camara.aspect < 1 ? new THREE.Vector3(-1, 0.42 * lado, 1.25) : new THREE.Vector3(-0.42, lado, 0.85)).normalize();
+    const dir = (this.conTorre ? new THREE.Vector3(-0.5, -1, 0.55) : this.camara.aspect < 1 ? new THREE.Vector3(-1, 0.42 * lado, 1.25) : new THREE.Vector3(-0.42, lado, 0.85)).normalize();
     const entra = { x: 0.95, arriba: 0.94, abajo: 0.97 };
     const v = new THREE.Vector3();
     for (let pasada = 0; pasada < 4; pasada++) {
@@ -183,6 +212,7 @@ export class Escena {
       }
       malla.position.set(...g.pos);
       malla.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
+      malla.userData.fondo = g.tipo !== 'plano' && !DE_LAS_BANDEJAS.test(g.nombre);
       this.escena.add(malla);
     }
     for (const m of this.guion.encabezado.mecanismos ?? []) {
@@ -190,6 +220,7 @@ export class Escena {
       const malla = new THREE.Mesh(m.tipo === 'cilindro' ? geometriaRedonda(m) : new THREE.BoxGeometry(2 * m.medias[0], 2 * m.medias[1], 2 * m.medias[2]), mat);
       malla.quaternion.set(m.quat[1], m.quat[2], m.quat[3], m.quat[0]);
       malla.castShadow = true;
+      malla.userData.fondo = !DE_LAS_BANDEJAS.test(m.nombre);
       this.escena.add(malla);
       this.mecanismos.push({ malla, mecanismo: m });
     }
@@ -229,6 +260,7 @@ export class Escena {
           malla.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
           malla.castShadow = true;
           malla.receiveShadow = true;
+          malla.userData.fondo = true;
           return malla;
         }),
       );
@@ -270,7 +302,9 @@ export class Escena {
       // la cinta de la caja cerrada va en el color de los vértices
       const color = f.tipo === 'compuesta' ? new THREE.Color(1, 1, 1) : new THREE.Color(f.color[0], f.color[1], f.color[2]);
       const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, vertexColors: f.tipo === 'caja_cerrada' || f.tipo === 'compuesta' });
-      this.instancias.set(nombre, instanciar(geo, mat, max_en_escena + 4));
+      const im = instanciar(geo, mat, max_en_escena + 4);
+      im.userData.fondo = FORMAS_DE_FONDO.includes(nombre);
+      this.instancias.set(nombre, im);
     }
   }
 

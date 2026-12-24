@@ -24,6 +24,13 @@ describe('marcas', () => {
   });
 });
 
+describe('alerta de la torre', () => {
+  it('se marca una vez, cuando baja al límite', () => {
+    const torre = { aviso: 3, bandejas: [[0, 5], [10, 4], [20, 3], [30, 2], [40, 12], [60, 3]] };
+    expect(hitos({ torre } as unknown as Encabezado)).toEqual([{ t: 20, tipo: 'bandejas' }, { t: 60, tipo: 'bandejas' }]);
+  });
+});
+
 describe('kits del último minuto', () => {
   it('cuenta una ventana de 60 s', () => {
     const k = kitsUltimoMinuto(enc);

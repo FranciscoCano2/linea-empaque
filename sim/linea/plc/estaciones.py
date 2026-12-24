@@ -31,9 +31,9 @@ T_RETENIDA = 0.5         # s con las cajas paradas para darla por bloqueada: men
 
 
 class Estacion:
-    def __init__(self, nombre: str, mirar):
+    def __init__(self, nombre: str, mirar, titulo: str | None = None):
         """`mirar(t)` -> (estado, motivo), en tiempo de máquina."""
-        self.nombre, self.titulo, self._mirar = nombre, ESTACIONES[nombre], mirar
+        self.nombre, self.titulo, self._mirar = nombre, titulo or ESTACIONES[nombre], mirar
         self.actual: tuple[str, str] = ("", "")
         self.cambios: list[tuple[float, str, str]] = []      # s de tiempo real, estado, motivo
 
@@ -164,6 +164,80 @@ def delta(plan):
         faltan = [f for f in plan.formatos_kit if f not in plan.en_kit]
         return ESPERA, f"{'falta' if len(faltan) == 1 else 'faltan'} {lista(faltan)}"
     return mirar
+
+
+def delta_puestos(plan):
+    """El delta que llena varios puestos."""
+    falla = Vigia(("la ventosa no tomó la caja", lambda: plan.contadores["tomas_fallidas"]))
+
+    def mirar(t: float) -> tuple[str, str]:
+        if (m := falla(t)) is not None:
+            return FALLA, m
+        if (tarea := plan.tarea_en(t)) is not None:
+            return TRABAJANDO, tarea
+        faltan = plan.esperados()
+        if not faltan:
+            return BLOQUEADA, "ningún puesto tiene una bandeja vacía"
+        if len(faltan) == len(plan.lugar_de):
+            return ESPERA, "faltan cajas"
+        return ESPERA, f"falta {' o '.join(faltan)}"
+    return mirar
+
+
+def de_bandejas(ci, perfil_c2, scara) -> dict[str, object]:
+    """Los puestos de armado, C2, la torre con sus cintas y el apilador."""
+    pu, torre, ap, rep, repo = ci.recibidores, ci.torre, ci.apilador, ci.reparto, ci.reposicion
+
+    def puestos(t: float) -> tuple[str, str]:
+        if (m := next((p.motivo_falla for p in pu if p.motivo_falla), "")):
+            return FALLA, m
+        if any(p.estado in ("pasando", "volviendo") for p in pu):
+            return TRABAJANDO, "pasa un kit a C2"
+        if any(p.estado == "cambiando" for p in pu):
+            return TRABAJANDO, "pone una bandeja vacía"
+        if any(p.horquilla.en(p.t)[1] for p in pu):
+            return TRABAJANDO, "busca una bandeja vacía"
+        if any(p.estado == "llenando" for p in pu):
+            return ESPERA, "los kits no están completos"
+        if any(p.estado == "espera_bandeja" for p in pu):
+            return ESPERA, "faltan bandejas vacías"
+        return BLOQUEADA, "C2 no tiene lugar"
+
+    def c2(t: float) -> tuple[str, str]:
+        if perfil_c2.en_movimiento(t):
+            return TRABAJANDO, "avanza un puesto"
+        if ci.ocupan:
+            return TRABAJANDO, "recibe o entrega una bandeja"
+        if ci.puestos[-2] == "kit":
+            return BLOQUEADA, "queda un kit sin tomar al final"
+        if ci.puestos[-1]:
+            return BLOQUEADA, "el apilador no sacó la bandeja vacía"
+        return ESPERA, "faltan kits"
+
+    def de_torre(t: float) -> tuple[str, str]:
+        if (m := torre.motivo_falla or rep.motivo_falla or repo.motivo_falla):
+            return FALLA, m
+        if rep.estado == "llevando":
+            return TRABAJANDO, "lleva una bandeja a un puesto"
+        if torre.estado == "recibiendo":
+            return TRABAJANDO, "entra una pila de vacías"
+        if torre.estado == "soltando":
+            return TRABAJANDO, "suelta una bandeja"
+        if repo.estado in ("llevando", "entrando"):
+            return TRABAJANDO, "trae una pila de vacías"
+        if torre.estado == "sin_bandejas":
+            return ESPERA, "no quedan bandejas vacías"
+        return (ESPERA, "quedan pocas bandejas") if torre.alerta else (ESPERA, "los puestos tienen sus bandejas")
+
+    def apilador(t: float) -> tuple[str, str]:
+        if ap.motivo_falla:
+            return FALLA, ap.motivo_falla
+        if ap.estado == "apilando":
+            return TRABAJANDO, "apila una bandeja vacía"
+        if ap.estado == "entregando":
+            return TRABAJANDO, "manda la pila a la torre"
+        return (BLOQUEADA, "la pila está completa") if ap.n >= ap.tope else (ESPERA, "falta una bandeja vacía")
+    return {"puestos": puestos, "c2": c2, "torre": de_torre, "apilador": apilador}
 
 
 def por_reloj(perfil):

@@ -42,6 +42,7 @@ GUARDA = [0.62, 0.72, 0.80, 0.28]          # policarbonato de la tolva: deja ver
 LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan en los vecinos
 
 MU_PALETA = 0.15         # fricción de la cara de la compuerta contra las cajas
+DESNIVEL = (0.00019, 0.001) # m que cada cinta de abajo va por debajo de la anterior
 # grupo de geoms de las paletas de los empujadores del retorno: los haces no lo ven (la paleta
 # en reposo queda donde está el emisor del sensor de la zona)
 GRUPO_PALETAS = 3
@@ -99,6 +100,10 @@ class Empujador:
     t_salida: float          # s que tarda en salir toda la carrera (y lo mismo en volver)
     t_espera: float          # s que queda afuera
     hacia: np.ndarray        # vector unitario en el plano
+    # donde no entra el cilindro común con su poste: uno delgado, tomado por el frente. m: cuánto va corrido del centro de
+    # la paleta a lo largo de la cinta, largo y radio
+    delgado: tuple[float, float, float] | None = None
+    poste: float = 0.06      # m, del borde de la cinta al eje del poste del cilindro común
 
 
 @dataclass(frozen=True)
@@ -211,6 +216,36 @@ class Elevadores:
 
 
 @dataclass(frozen=True)
+class BandejasD:
+    """Puestos de armado entre C1 y C2, bajo el delta; la torre que los abastece y el apilador, en la otra punta de C2.
+
+    En cada estación, dos rieles con rodillos sostienen una bandeja por sus alas; en los puestos y en el apilador, un
+    empujador la pasa de costado entre los rieles y C2. Una horquilla las sube y las baja desde la cinta inferior,
+    que son tres tramos: "reposicion", "torre" y "reparto"."""
+    centros: tuple[float, ...]       # m, x de cada puesto, en el sentido de avance de C2
+    torre: float                     # m, x de la torre
+    espera: float                    # m, x donde espera la pila nueva
+    apilador: float                  # m, x del apilador
+    puesto_scara: float              # m, x del lugar de C2 donde toma el SCARA
+    y: float                         # m, centro de todas las estaciones y de la cinta inferior
+    z_torre: float                   # m, apoyo de la última bandeja de la torre
+    tope: int                        # bandejas de una pila completa del apilador
+    minimo: int                      # las que tiene que haber juntado para ir a reponer
+    aviso: int                       # con cuántas en la torre suena la alerta
+    en_torre: int                    # bandejas de la torre al arrancar
+    apiladas: int                    # y del apilador
+    ala: float                       # m que sobresale la tapa de la bandeja en cada punta
+    alto_ala: float                  # m
+    riel: tuple[float, float]        # m: grosor y alto
+    luz_riel: float                  # m entre el riel cerrado y la base de la bandeja: al cerrarse la centran
+    apertura: float                  # m que se abre cada riel
+    escalon: float                   # m que baja la bandeja al pasar de los rieles a C2, y de C2 al apilador
+    hundida: float                   # m que baja la horquilla por debajo de la cinta inferior
+    reposicion: tuple[float, float, float]   # esa cinta: m/s, m/s² y m/s en el arrimo
+    reparto: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
 class FormadoraD:
     """Túnel que arma la caja de envío desde una plancha, y el cargador de planchas al costado."""
     largo: float             # m
@@ -279,6 +314,7 @@ class Disposicion:
     formadora: FormadoraD | None = None
     transportador: TransportadorPalets | None = None
     volteador: VolteadorD | None = None
+    bandejas: BandejasD | None = None        # los puestos donde el delta arma varios kits a la vez
     agrupadora: AgrupadoraD | None = None
     tolva_packs: tuple[float, float, float, float, float, float] | None = None      # como `tolva`: los packs rechazados
 
@@ -323,8 +359,10 @@ def _leer(ruta: Path) -> dict:
         return cfg
 
     def mezclar(a: dict, b: dict) -> dict:
-        return {**a, **{k: mezclar(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
-                        for k, v in b.items()}}
+        # una clave en null saca la de la base
+        out = {**a, **{k: mezclar(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+                       for k, v in b.items()}}
+        return {k: v for k, v in out.items() if v is not None}
     return mezclar(_leer(ruta.parent / cfg.pop("base")), cfg)
 
 
@@ -416,11 +454,11 @@ def cargar(ruta: str | Path) -> Disposicion:
             r_ventosa_scara=s.get("ventosa_mm", 36) / 2000,
             cerradora=(ce["largo_mm"] / 1000, ce["alto_mm"] / 1000),
             alto_palet=p["alto"] / 1000)
-        e, f, tp = cfg["elevadores"], cfg["formadora"], cfg["transportador_palets"]
+        e, f, tp = cfg.get("elevadores"), cfg["formadora"], cfg["transportador_palets"]
         disp = dataclasses.replace(
             disp,
-            elevadores=Elevadores(e["x_baja_mm"] / 1000, e["x_sube_mm"] / 1000, e["arrimo_mm"] / 1000,
-                                  float(e["v_arrimo_m_s"]), e["ancho_mm"] / 1000, float(e["t_mov_s"])),
+            elevadores=None if e is None else Elevadores(
+                e["x_baja_mm"] / 1000, e["x_sube_mm"] / 1000, e["arrimo_mm"] / 1000, float(e["v_arrimo_m_s"]), e["ancho_mm"] / 1000, float(e["t_mov_s"])),
             formadora=FormadoraD(f["largo_mm"] / 1000, (f["techo_mm"][0] / 1000, f["techo_mm"][1] / 1000),
                                  float(f["t_forma_s"]), _mm(f["cargador_mm"]), f["luz_plancha_mm"] / 1000,
                                  f["despegue_mm"] / 1000, float(f["t_carro_s"]), float(f["t_cargador_s"])),
@@ -436,6 +474,14 @@ def cargar(ruta: str | Path) -> Disposicion:
         disp = dataclasses.replace(disp, agrupadora=AgrupadoraD(
             a["carril"], a["grupo"], a["tunel"], a["revision"], float(a["rampa_carril_m_s2"]), float(a["rampa_m_s2"]),
             _cargar_compuerta(a["tope"], a["grupo"]), _mm(a["camara_mm"]), a["alto_tunel_mm"] / 1000))
+    if "bandejas" in cfg:
+        t = cfg["bandejas"]
+        mm = lambda *n: [t[f"{k}_mm"] / 1000 for k in n]      # noqa: E731
+        marcha = lambda n: tuple(float(t[n][k]) for k in ("velocidad_m_s", "aceleracion_m_s2", "arrimo_m_s"))      # noqa: E731
+        disp = dataclasses.replace(disp, bandejas=BandejasD(
+            tuple(v / 1000 for v in t["puestos_x_mm"]), *mm("torre_x", "espera_x", "apilador_x", "puesto_scara_x", "y", "torre_z"),
+            *(int(t[k]) for k in ("tope", "minimo", "aviso", "en_torre", "apiladas")), *mm("ala", "alto_ala"),
+            tuple(v / 1000 for v in t["riel_mm"]), *mm("luz_riel", "apertura", "escalon", "hundida"), marcha("reposicion"), marcha("reparto")))
     verificar(disp)
     return disp
 
@@ -453,7 +499,8 @@ def _cargar_empujador(e: dict) -> Empujador:
     hacia = np.asarray(e["empuja_hacia"], dtype=float)
     return Empujador(e["cinta"], _mm(e["pos_mm"]), e["largo_mm"] / 1000, e["alto_mm"] / 1000,
                      e["carrera_mm"] / 1000, e["t_salida_ms"] / 1000, e["t_espera_ms"] / 1000,
-                     hacia / np.linalg.norm(hacia))
+                     hacia / np.linalg.norm(hacia), tuple(v / 1000 for v in e["cilindro_delgado_mm"]) if "cilindro_delgado_mm" in e else None,
+                     e.get("poste_mm", 60) / 1000)
 
 
 def _cargar_pulmon(c: dict) -> Pulmon:
@@ -492,6 +539,8 @@ def verificar(disp: Disposicion) -> None:
         s = t.avance(v.esquina)
         if s - v.base < 0 or s + v.frente > t.largo or t.banda is None or t.banda / 2 > Y_DEDOS - ANCHO_DEDO / 2 - 0.001:
             raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
+    if disp.bandejas is not None:
+        _verificar_bandejas(disp)
     if disp.agrupadora is not None:
         a = disp.agrupadora
         if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "r_pack", "r_fila", "s3"} <= set(disp.sensores) \
@@ -510,6 +559,8 @@ def verificar(disp: Disposicion) -> None:
         if z.alimenta not in disp.cintas and z.alimenta not in disp.acumuladoras:
             raise ValueError(f"zona {z.nombre}: no hay una cinta {z.alimenta!r}")
         fin = disp.recta(z.alimenta).hasta
+        if disp.bandejas is not None and z.nombre == "scara":       # después de su puesto, C2 sigue hasta el apilador
+            fin = np.array([disp.bandejas.puesto_scara, fin[1]])
         dist = float(np.linalg.norm(fin - z.centro))
         if dist > z.radio:
             raise ValueError(
@@ -535,6 +586,34 @@ def verificar(disp: Disposicion) -> None:
                     q = np.array([px, py])
                     if 0 <= t.avance(q) <= t.largo and abs(np.dot(q - t.desde, lat)) < t.ancho / 2 + 0.02:
                         raise ValueError(f"disposición {disp.nombre}: el pulmón se mete en la cinta {t.nombre}")
+
+
+def _verificar_bandejas(disp: Disposicion) -> None:
+    t, c2 = disp.bandejas, disp.cintas["c2"]
+    abajo = [disp.cintas.get(n) for n in ("reposicion", "torre", "reparto")]
+    if disp.delta is None or disp.pulmon is not None or disp.elevadores is not None or any(c is None or c.z is None for c in abajo):
+        raise ValueError(f"disposición {disp.nombre}: los puestos de bandejas son del delta, reemplazan al pulmón y a los elevadores, y "
+                         f"necesitan las cintas \"reposicion\", \"torre\" y \"reparto\" con su altura")
+    paso = np.diff(t.centros) * c2.direccion[0]
+    if len(t.centros) < 2 or np.ptp(paso) > 1e-9 or paso[0] <= 0:
+        raise ValueError(f"disposición {disp.nombre}: los puestos van a la misma distancia uno de otro, en el sentido de C2")
+    paso = float(paso[0])
+    n = [(x - t.centros[0]) * c2.direccion[0] / paso for x in (t.puesto_scara, t.apilador)]
+    if any(abs(v - round(v)) > 1e-6 for v in n) or round(n[1]) != round(n[0]) + 1 or round(n[0]) < len(t.centros):
+        raise ValueError(f"disposición {disp.nombre}: el SCARA y el apilador van en dos lugares seguidos de C2, después de los puestos")
+    a, b, c = abajo
+    if any(abs(x.desde[1] - t.y) + abs(x.hasta[1] - t.y) > 1e-9 or x.direccion[0] * c2.direccion[0] >= 0 for x in abajo) \
+            or not np.allclose(a.hasta, b.desde) or not np.allclose(b.hasta, c.desde):
+        raise ValueError(f"disposición {disp.nombre}: las tres cintas de abajo van seguidas, por el centro de los puestos y al revés que C2")
+    if any(not DESNIVEL[0] <= x.z - y.z <= DESNIVEL[1] for x, y in ((a, b), (b, c))):
+        raise ValueError(f"disposición {disp.nombre}: cada cinta de abajo va entre {1000 * DESNIVEL[0]:g} y {1000 * DESNIVEL[1]:g} mm más baja que la "
+                         f"anterior: a la misma altura, la bandeja choca con el canto de la siguiente y se tuerce")
+    if abs(b.avance(np.array([t.torre, t.y])) - b.largo / 2) > 1e-9 or not 0 < a.avance(np.array([t.apilador, t.y])) < a.avance(np.array([t.espera, t.y])) < a.largo \
+            or not all(0 < c.avance(np.array([x, t.y])) < c.largo for x in t.centros):
+        raise ValueError(f"disposición {disp.nombre}: la torre va en el centro de su cinta; el apilador y la espera, en la de reposición, y los "
+                         f"puestos, en la de reparto")
+    if t.luz_riel >= t.ala or t.luz_riel + t.apertura <= t.ala:
+        raise ValueError(f"disposición {disp.nombre}: cerrados, los rieles toman las alas de la bandeja; abiertos, la dejan pasar")
 
 
 def _verificar_delta(disp: Disposicion) -> None:
@@ -831,11 +910,36 @@ def _armar_empujador(w, nombre: str, e: Empujador, t: Tramo, zc: float, caja_fij
     b.add_geom(name=nombre, type=mujoco.mjtGeom.mjGEOM_BOX, size=[e.largo / 2, 0.01, e.alto / 2],
                mass=2.0, rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[0.3, 0.005, 0.0001],
                group=grupo)
+    if e.delgado is not None:
+        _armar_cilindro_delgado(w, b, nombre, e, t, zc, reposo, caja_fija)
+        return
     cuerpo_fijo = reposo - e.hacia * 0.06
     z_cil = zc + e.alto / 2 + 0.002
     caja_fija(f"{nombre}_cilindro", [*cuerpo_fijo, z_cil], [0.03, 0.05, 0.02], t.angulo, choca=False)
-    caja_fija(f"{nombre}_soporte", [*cuerpo_fijo, (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
+    caja_fija(f"{nombre}_soporte", [*(reposo - e.hacia * e.poste), (z_cil - 0.02) / 2], [0.015, 0.015, (z_cil - 0.02) / 2], t.angulo,
               choca=False)
+
+
+def _armar_cilindro_delgado(w, b, nombre: str, e: Empujador, t: Tramo, zc: float, reposo: np.ndarray, caja_fija) -> None:
+    """Entra entre dos puestos de bandejas, por encima de los rieles, y lo sostiene una escuadra del bastidor de la cinta."""
+    corrido, largo, r = e.delgado
+    if largo < e.carrera + 0.03 or 2 * abs(corrido) + 0.02 > e.largo:
+        raise ValueError(f"{nombre}: el cilindro es más corto que la carrera, o empuja afuera de la paleta")
+    z = zc + 0.014 + r
+    atras = -e.hacia * 0.012                                     # la cara de atrás de la paleta, en el plano
+    centro = reposo + atras + t.direccion * corrido - e.hacia * largo / 2
+    w.add_geom(name=f"{nombre}_cilindro", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[*map(float, centro), z], quat=_quat_eje(e.hacia),
+               size=[r, largo / 2, 0.0], rgba=ACERO, contype=0, conaffinity=0)
+    ca, sa = math.cos(t.angulo), math.sin(t.angulo)
+    # el vástago sale con la paleta, adentro del cilindro cuando está en reposo
+    q = atras + t.direccion * corrido - e.hacia * (e.carrera / 2)
+    local = [ca * q[0] + sa * q[1], -sa * q[0] + ca * q[1], z - (zc + e.alto / 2 + 0.002)]
+    eje = np.array([ca * e.hacia[0] + sa * e.hacia[1], -sa * e.hacia[0] + ca * e.hacia[1]])
+    b.add_geom(name=f"{nombre}_vastago", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=list(map(float, local)), quat=_quat_eje(eje),
+               size=[0.4 * r, e.carrera / 2, 0.0], mass=0.0, rgba=ACERO, contype=0, conaffinity=0)
+    alto = z - (zc - 0.05)
+    pie = reposo + atras + t.direccion * corrido - e.hacia * 0.012
+    caja_fija(f"{nombre}_escuadra", [*pie, z - alto / 2], [r, 0.010, alto / 2], t.angulo, rgba=GRIS_MOTOR, choca=False)
 
 
 # volteador: medidas de la L, a cada lado de la banda

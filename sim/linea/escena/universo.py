@@ -6,6 +6,7 @@ La configuración que ve el usuario está en mm, g y grados; acá se pasa todo a
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
 from dataclasses import dataclass
@@ -221,10 +222,25 @@ class UniversoLinea:
     acomodo: aco.Eleccion | None = None  # lo que eligió el optimizador (si encajona)
     arrastre_en_la_base: bool = False    # ver `cinta.py`
     pack: Pack | None = None
+    # qué formatos pueden ir en cada lugar del kit, de adelante para atrás. Vacío: un kit lleva una caja de
+    # cada formato, el más chico adelante
+    lugares: tuple[tuple[str, ...], ...] = ()
+
+    @property
+    def recetas(self) -> tuple[tuple[str, ...], ...]:
+        """Los kits que puede armar la línea: los formatos de cada uno, de adelante para atrás."""
+        if self.lugares:
+            return tuple(itertools.product(*self.lugares))
+        return (tuple(sorted(f for f, p in self.generador.mezcla.items() if p > 0)),)
 
     def lugares_kit(self) -> dict[str, float]:
         """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
-        avanza), en fila y del formato más chico adelante."""
+        avanza), en fila y del formato más chico adelante. Los formatos que se turnan en un lugar van
+        centrados en el mismo punto."""
+        if self.lugares:
+            largos = {n: max(2 * self.formatos[f].medias[0] for f in l) for n, l in enumerate(self.lugares)}
+            pos = aco.lugares_kit(largos, self.soportes["bandeja"].medidas[0], self.encajonado.paso_kit)
+            return {f: pos[n] for n, l in enumerate(self.lugares) for f in l}
         fmts = sorted(f for f, p in self.generador.mezcla.items() if p > 0)
         largos = {f: 2 * self.formatos[f].medias[0] for f in fmts}
         bandeja = self.soportes["bandeja"].medidas[0]
@@ -332,6 +348,28 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         raise ValueError("con el delta al final de C1, C2 indexa a demanda (\"a_demanda\": true)")
     if fc1.get("estacion") == "delta" and not cfg["cintas"]["c1"].get("acumulacion", False):
         raise ValueError("con el delta al final de C1, C1 acumula sin presión (\"acumulacion\": true)")
+    lugares = tuple(tuple(l) for l in cfg.get("kit", ()))
+    if lugares:
+        usados = [f for l in lugares for f in l]
+        if sorted(usados) != sorted(f for f, p in mezcla.items() if p > 0) or not all(lugares):
+            raise ValueError("en el kit, cada formato de la mezcla va en un lugar y en uno solo")
+        for l in lugares:
+            # si no, las cajas de un formato sobrarían cada vez más
+            if not math.isclose(sum(mezcla[f] for f in l), 1 / len(lugares), abs_tol=1e-9):
+                raise ValueError(f"la mezcla no alcanza para el kit: {' y '.join(l)} tienen que sumar 1/{len(lugares)}")
+        if encajonado is None or disp.bandejas is None:
+            raise ValueError("un kit con formatos que se turnan necesita los puestos de bandejas")
+    if disp.bandejas is not None:
+        t, b, paso = disp.bandejas, soportes["bandeja"].medidas, abs(disp.bandejas.centros[1] - disp.bandejas.centros[0])
+        cinta = disp.cintas["torre"]
+        if abs(cintas["c2"].indexado.paso - paso) > 1e-9:
+            raise ValueError("C2 avanza de a un puesto: el paso del indexado es la distancia entre puestos")
+        if t.riel[1] + t.escalon >= b[2] - t.alto_ala or b[0] - 2 * t.ala + 2 * (t.luz_riel + t.apertura + t.riel[0]) >= paso:
+            raise ValueError("los rieles no entran entre las alas de dos bandejas apiladas o entre dos puestos vecinos")
+        if cinta.z + t.tope * b[2] + 0.01 > t.z_torre or t.z_torre + (t.aviso + t.tope) * b[2] > disp.z_cinta + 0.1 or b[0] > cinta.largo:
+            raise ValueError("una pila completa no entra debajo de la torre, o la torre llena queda demasiado alta")
+        if soportes["bandeja"].grupo < 2 * len(t.centros) + t.en_torre + t.apiladas:
+            raise ValueError("faltan cuerpos de bandeja para arrancar")
     paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
                     for p in cfg.get("paradas", ()))
     TiempoMaquina(paradas)                               # valida el orden de los pasos
@@ -377,8 +415,24 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         formatos_entrada=entran,
         arrastre_en_la_base=bool(cfg.get("arrastre_en_la_base", False)),
         pack=pack,
+        lugares=lugares,
     )
-    return u if encajonado is None else _acomodar(u, disp.volteador is not None)
+    u = u if encajonado is None else _acomodar(u, disp.volteador is not None)
+    if disp.bandejas is not None:
+        _verificar_alcance(u, disp)
+    return u
+
+
+def _verificar_alcance(u: UniversoLinea, disp) -> None:
+    """Los puestos de las puntas quedan fuera de la zona del delta, que es un cilindro entero: acá se comprueba cada caja."""
+    t, b = disp.bandejas, u.soportes["bandeja"].medidas[2]
+    for x in t.centros:
+        for f, lugar in u.lugares_kit().items():
+            p = (x + lugar * disp.cintas["c2"].direccion[0], t.y, disp.z_cinta + t.escalon + b + 2 * u.formatos[f].medias[2])
+            try:
+                disp.delta.ik(p)
+            except ValueError as e:
+                raise ValueError(f"universo {u.nombre}: el delta no llega a la {f} del puesto en x = {x:.3f} m: {e}") from e
 
 
 def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
@@ -387,6 +441,8 @@ def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
     envio = u.soportes["caja_envio"]
     largo, ancho, alto = envio.medidas
     medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in sorted(f for f, p in u.generador.mezcla.items() if p > 0)}
+    if u.lugares:                        # de cada lugar, la medida más grande entre los formatos que se turnan
+        medidas = {l[0]: tuple(max(medidas[f][k] for f in l) for k in range(3)) for l in u.lugares}
     lugares = aco.lugares_por_orientacion(medidas, u.soportes["bandeja"].medidas[0], u.encajonado.paso_kit)
     eleccion = aco.elegir(medidas, lugares, (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
     elegido = eleccion.elegido

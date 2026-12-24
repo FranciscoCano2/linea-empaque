@@ -28,6 +28,8 @@ from ..plc.senales import VENTOSAS_SCARA
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
 from . import abastecimiento as ab
 from . import disposicion as dm
+from . import puestos
+from .abastecimiento import MecanismoGrabado
 from .generador import Caja
 from .simulacion import Pieza
 from .ventosa import Ventosa, agregar_soldaduras
@@ -52,6 +54,16 @@ def _geom(tipo, medias, pos=(0, 0, 0), color=ROBOT, quat=(1, 0, 0, 0), nombre=""
 
 _ACOSTADO = (math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0)       # eje z local a lo largo de x
 _TRANSVERSAL = (math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0)    # eje z local a lo largo de y
+
+
+def por_lugar(u, lugares: dict[str, float]) -> dict[str, tuple[str, ...]]:
+    """Los formatos que puede haber en cada lugar del kit, con el primero como nombre del lugar."""
+    if not u.lugares:
+        return {f: (f,) for f in lugares}
+    for l in u.lugares:
+        if len({round(u.formatos[f].medias[2], 6) for f in l}) > 1:
+            raise ValueError(f"cada ventosa del SCARA tiene un largo fijo: {' y '.join(l)} tienen que ser del mismo alto")
+    return {l[0]: l for l in u.lugares}
 
 
 def ventosas_scara(u, lugares: dict[str, float]) -> dict[str, tuple[float, float]]:
@@ -193,10 +205,11 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
         w.add_geom(name=f"cerradora_lado_{k}", type=caja, pos=[x[0], x[1] + lado * ancho, z0 / 2],
                    size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
 
-    _scara(spec, s, ventosas_scara(u, lugares), disp.r_ventosa_scara)
+    grupos = por_lugar(u, lugares)
+    _scara(spec, s, ventosas_scara(u, {f: lugares[f] for f in grupos}), disp.r_ventosa_scara)
     _brazo(spec, "paletizador", ESLABONES_PALETIZADOR, piezas_paletizador(p))
-    for k, f in enumerate(lugares):
-        agregar_soldaduras(spec, f"scara_ventosa_{k}", nombres[f], "scara")
+    for k, l in enumerate(grupos.values()):
+        agregar_soldaduras(spec, f"scara_ventosa_{k}", [n for f in l for n in nombres[f]], "scara")
     agregar_soldaduras(spec, "paletizador_herramienta", nombres[CERRADA], "paletizador")
     ab.agregar(spec, u, disp, nombres)
 
@@ -272,13 +285,17 @@ class RobotGrabado:
 @dataclass
 class ResultadoFinal:
     robots: list[RobotGrabado]
-    # mecanismos de dos posiciones: cuerpo, eje, carrera, tiempo, posición inicial y movimientos
-    mecanismos: list[tuple[str, tuple, float, float, int, list[tuple[float, int]]]]
+    mecanismos: list[MecanismoGrabado]
     encajonados: list[tuple[float, int]]         # kit dejado: t, cuántos van en la caja
     cierres: list[tuple[float, int, int]]        # t, id de la caja abierta y de la cerrada
     paletizadas: list[tuple[float, int]]         # t, cuántas van en el palet
     palets: list[float]                          # cuándo salió cada palet completo
     contadores: dict[str, float]
+    # con torre de bandejas: la marcha de sus cintas (t de máquina, m/s, m/s²), cuántas quedan en la torre (t, n) y con
+    # cuántas da la alerta
+    tramos_cintas: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)
+    en_torre: list[tuple[float, int]] = field(default_factory=list)
+    aviso_torre: int = 0
 
 
 class FinalDeLinea:
@@ -288,7 +305,9 @@ class FinalDeLinea:
         self.u, self.m, self.grupo, self.disp = u, m, grupo, disp
         self.ind_c2, self.ind_c3, self.perfil_c2, self.perfil_c3 = ind_c2, ind_c3, perfil_c2, perfil_c3
         self.soportes, self.nueva_activa = soportes, nueva_activa
-        self.lugares_kit = lugares
+        self.grupos = por_lugar(u, lugares)
+        lugares = self.lugares_kit = {f: lugares[f] for f in self.grupos}
+        self.por_puestos = disp.bandejas is not None
         cfg = u.encajonado
         if not perfil_c3.ix.a_demanda:
             raise ValueError("con el encajonado, C3 indexa a demanda")
@@ -307,13 +326,16 @@ class FinalDeLinea:
         def puesto(ind, k):
             return ind["tramo"].desde + ind["tramo"].direccion * (ind["s0"] + k * ind["paso"])
 
+        if abs(ind_c3["tramo"].avance(np.array([disp.formadora.cargador[0], ind_c3["tramo"].desde[1]])) - ind_c3["s0"]) > 1e-3:
+            raise ValueError("la formadora no está en el primer puesto de C3: su lugar depende del largo de la caja de envío")
+
         # SCARA. Va de C2 a C3 por el lado de afuera (φ = 180°), lejos de la cerradora
         s, zc = disp.scara, disp.z_cinta
         envio, bandeja = u.soportes["caja_envio"], u.soportes["bandeja"]
         self.envio = envio
         altos = {f: 2 * u.formatos[f].medias[2] for f in lugares}
         bajo = min(altos.values())
-        r, phi = polar(s.base, puesto(ind_c2, ind_c2["puestos"] - 1), -math.pi / 2)
+        r, phi = polar(s.base, puesto(ind_c2, ind_c2["puesto_scara"]), -math.pi / 2)
         giro = ind_c2["tramo"].angulo
         toma = Lugar(r, phi, zc + bandeja.medidas[2] + bajo + 0.0005, giro)
         ac = u.acomodo.elegido                               # cómo se llena la caja de envío, según el optimizador
@@ -358,7 +380,7 @@ class FinalDeLinea:
 
         self.herr = [_HerramientaScara(m, s, self.scara),
                      _Herramienta(m, "paletizador", ESLABONES_PALETIZADOR, p, self.pale)]
-        self.ventosas_s = {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[f].medias) for c in mod.cuerpos[f]},
+        self.ventosas_s = {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[g].medias) for g in self.grupos[f] for c in mod.cuerpos[g]},
                                       prefijo="scara", punta=np.zeros(3))
                            for f, b in zip(self.puntas, self.herr[0].cuerpos)}
         self.ventosa_p = Ventosa(m, self.herr[1].body, 0.0,
@@ -368,7 +390,8 @@ class FinalDeLinea:
         self.en_palet: list = []                             # cajas cerradas fuera de C3
         self.dejados: list[Pieza] = []                       # las de los palets que ya salieron
         # lo que abastece: bandejas, cajas de envío y palets
-        self.circuito = ab.CircuitoBandejas(u, disp, m, ind_c2, perfil_c2, perfil_vuelta, self._alta)
+        self.circuito = puestos.CircuitoPuestos(u, disp, m, ind_c2, perfil_c2, self._alta) if self.por_puestos else \
+            ab.CircuitoBandejas(u, disp, m, ind_c2, perfil_c2, perfil_vuelta, self._alta)
         nueva = lambda forma, peso: ab.nueva_pieza(soportes, forma, peso)
         self.formadora = ab.FormadoraDeCajas(u, disp, m, mod, grupo, self._alta, nueva)
         self.transportador = ab.TransportadorDePalets(u, disp, m, nueva)
@@ -403,8 +426,9 @@ class FinalDeLinea:
 
     def estaciones(self, plc_c2) -> dict[str, object]:
         """Cómo se mira cada estación del final de la línea (ver `plc/estaciones.py`)."""
+        de_bandejas = est.de_bandejas(self.circuito.plc, self.perfil_c2, self.scara) if self.por_puestos else {"c2": est.c2(plc_c2, self.circuito.plc)}
         return {
-            "c2": est.c2(plc_c2, self.circuito.plc),
+            **de_bandejas,
             "scara": est.secuencia(self.scara, est.PASOS_SCARA),
             "formadora": est.secuencia(self.formadora.plc, est.PASOS_FORMADORA),
             "c3": est.c3(self.reg, self.perfil_c3, self.scara),
@@ -415,9 +439,10 @@ class FinalDeLinea:
 
     def senales(self) -> tuple[list[str], object]:
         """Las señales de la tabla de E/S del final de la línea, y la función que las lee."""
-        sc, pa, el, fo, reg, tr = self.scara, self.pale, self.circuito.plc, self.formadora, self.reg, self.transportador
+        sc, pa, fo, reg, tr = self.scara, self.pale, self.formadora, self.reg, self.transportador
+        n_bandejas, leer_bandejas = self.circuito.senales()
         vp, vc = self.ventosa_p, fo.ventosa
-        nombres = ["tope_baja", "tope_sube", "elevadores_arriba", "elevadores_listos",
+        nombres = [*n_bandejas,
                    "kit_en_descarga", "scara_vacio", "scara_tomada", "scara_sobre_c2", "scara_bajar",
                    *(f"scara_apoyo_{k + 1}" for k in range(sc.ventosas)),
                    "plancha_vacio", "plancha_tomada", "carro_al_tunel", "caja_armada", "caja_llena",
@@ -426,8 +451,8 @@ class FinalDeLinea:
         n_palet = len(pa.lugares)
 
         def leer() -> list[bool]:
-            mov, carro = el.movimientos, fo.plc.carro
-            return [el.tope_baja, el.tope_sube, not mov or mov[-1][1] == 1, el.lista,
+            carro = fo.plc.carro
+            return [*leer_bandejas(),
                     sc.e.kit, sc.vacio, sc.e.tomadas == sc.ventosas, sc.sobre_c2, sc.bajar, *sc.e.apoyadas,
                     fo.plc.vacio, vc.vacio, bool(carro) and carro[-1][1] == 1, reg.c3[0] == "abierta", self._llena,
                     reg.cierre_desde is not None, pa.e.caja, pa.vacio, vp.vacio, pa.en_palet == n_palet,
@@ -467,13 +492,19 @@ class FinalDeLinea:
         sc, pa, reg = self.scara, self.pale, self.reg
         # con el kit ya soldado y el robot arriba, la bandeja quedó vacía
         arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c3
-        sc.e.kit = reg.c2[-1] and self.perfil_c2.lista(tm) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
+        kit = self.circuito.plc.puestos[self.ind_c2["puesto_scara"]] == puestos.KIT if self.por_puestos else reg.c2[-1]
+        sc.e.kit = kit and self.perfil_c2.lista(tm) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
         sc.e.caja = c3_quieta and reg.c3[reg.puesto_carga] == "abierta"
         sc.e.tomadas = sum(v.vacio for v in self.ventosas_s.values())
         sc.e.apoyadas = self._apoyadas(d) if sc.bajar else [False] * sc.ventosas
         sc.scan(tm)
         if arriba_antes and not sc.sobre_c2:
-            reg.c2[-1] = False
+            if self.por_puestos:
+                self._vaciar(d, activas)
+            else:
+                reg.c2[-1] = False
+        if self.por_puestos:
+            self.circuito.scan(k, tm, d, not sc.sobre_c2)
         pa.e.caja = reg.c3[-1] == "cerrada" and c3_quieta
         pa.e.tomada = self.ventosa_p.vacio
         pa.e.salida_libre, pa.e.quedan_palets = self.transportador.salida_libre, self.transportador.quedan > 0
@@ -513,6 +544,16 @@ class FinalDeLinea:
             self.ind_c3["vivos"].append([self._alta("caja_envio", (x, y, z), giro, t), 0])
             reg.c3[0] = "abierta"
         self.transportador.mover(t, tm, ritmo, d, muestrear)
+
+    def _vaciar(self, d: mujoco.MjData, activas: list) -> None:
+        """El SCARA se llevó el kit. Si en la bandeja quedó algo, se cuenta: con `Circuito` sigue como vacía."""
+        c = self.circuito
+        b, (lx, ly, lz) = c.en_c2(d, self.ind_c2["puesto_scara"]), c.sop.medidas
+        if b is None:
+            raise RuntimeError("no hay una bandeja donde toma el SCARA")
+        resto = np.array([d.xpos[a.cuerpo.body] for a in activas if a.estado == "suelta"]).reshape(-1, 3) - d.xpos[b.cuerpo.body]
+        c.con_resto += bool(np.any((np.abs(resto[:, 0]) < lx / 2) & (np.abs(resto[:, 1]) < ly / 2) & (resto[:, 2] > 0) & (resto[:, 2] < lz + 0.1)))
+        c.plc.vaciar()
 
     def _apoyadas(self, d: mujoco.MjData) -> list[bool]:
         """El sensor de cada cilindro: si la caja que lleva su ventosa se apoyó en algo. Mira los
@@ -605,12 +646,17 @@ class FinalDeLinea:
                 "cajas_incompletas": self.incompletas, "paletizadas": self.pale.cajas,
                 "paletizador_fallidas": self.pale.tomas_fallidas, "palets": len(self.palets),
                 "inclinacion_max_grados": round(math.degrees(self.inclinacion_max), 3),
-                "vueltas_bandejas": self.circuito.plc.vueltas, "bandejas_con_resto": self.circuito.con_resto,
+                **self.circuito.contadores(),
                 "cajas_formadas": self.formadora.plc.cajas, "formadora_fallidas": self.formadora.plc.tomas_fallidas,
                 "planchas_quedan": self.formadora.plc.planchas}
         ci, fo = self.circuito, self.formadora
-        mec = [*(((n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, 1, ci.plc.movimientos)) for n in ("elevador_baja", "elevador_sube")),
-               ("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, 0, fo.plc.carro)]
+        dos = MecanismoGrabado.dos_posiciones
+        mec = [*(ci.grabados() if self.por_puestos else
+                 (dos(n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, ci.plc.movimientos, 1) for n in ("elevador_baja", "elevador_sube"))),
+               dos("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, fo.plc.carro)]
         dejadas, paletizadas = ([(real(t), n) for t, n in x.dejadas] for x in (self.scara, self.pale))
-        return ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas,
-                              self.palets, cont)
+        r = ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas, self.palets, cont)
+        if self.por_puestos:
+            r.tramos_cintas = ci.tramos_cintas(ci.plc.t)
+            r.en_torre, r.aviso_torre = [(real(t), n) for t, n in ci.plc.en_torre], ci.t.aviso
+        return r

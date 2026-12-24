@@ -37,6 +37,7 @@ export interface CintaGuion {
   geom: string;
   velocidad_m_s: number; // continua, o de marcha si tiene arranques; 0 si es indexada
   arranques?: Arranques;
+  tramos?: [number, number, number][]; // [t, m/s al empezar, m/s²], hasta el que sigue (las cintas de bandejas)
   direccion: [number, number, number];
   indexado?: Indexado;
 }
@@ -85,9 +86,10 @@ export interface Mecanismo {
   color: [number, number, number, number];
   eje: [number, number, number]; // hacia dónde sale, en el mundo; o alrededor de qué gira
   pivote?: [number, number, number]; // si está, gira alrededor del eje que pasa por acá
-  perfil: PerfilIdaYVuelta | PerfilDosPosiciones;
+  perfil: PerfilIdaYVuelta | PerfilDosPosiciones | PerfilPosiciones;
   disparos_s?: number[]; // ida_y_vuelta: cuándo arranca cada salida
-  movimientos?: [number, number][]; // dos_posiciones: [t, destino (0 o 1)] de cada movimiento
+  // dos_posiciones: [t, destino (0 o 1)] de cada movimiento; posiciones: [t, destino en m, s que tarda]
+  movimientos?: [number, number, number?][];
 }
 
 /** Sale con smoothstep, espera afuera y vuelve igual (el empujador). */
@@ -107,6 +109,12 @@ export interface PerfilDosPosiciones {
   t_mov_s: number;
   t_vuelta_s?: number; // si tarda distinto al volver a 0
   inicial: number; // 0 o 1
+}
+
+/** Va de una posición a otra cualquiera, con smoothstep (las horquillas de las bandejas). */
+export interface PerfilPosiciones {
+  tipo: 'posiciones';
+  inicial: number; // m
 }
 
 /** [t, formato, peso en g, aceptada (1/0), id de la caja] */
@@ -161,6 +169,12 @@ export interface VentosasGuion {
     pos: [number, number, number]; // adentro, en el marco de la herramienta
     movimientos: [number, number, number][]; // [t de máquina, desde, hasta], en m hacia abajo
   }[];
+}
+
+/** La torre de bandejas vacías que abastece a los puestos. */
+export interface TorreGuion {
+  aviso: number; // con esta cantidad o menos, la alerta
+  bandejas: [number, number][]; // [t, cuántas quedan desde ahí]
 }
 
 /** Hitos del final de la línea. */
@@ -230,6 +244,7 @@ export interface Encabezado {
   // si tiene el final: SCARA, cerradora y paletizador
   robots?: RobotGuion[];
   final?: FinalGuion;
+  torre?: TorreGuion;
   packs?: PackGuion[]; // en modo pack
   acomodo?: AcomodoGuion;
   plc?: PlcGuion;

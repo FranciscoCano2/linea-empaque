@@ -5,7 +5,7 @@ import { abrirGuion } from './reproductor/guion';
 import { Reloj } from './reproductor/reloj';
 
 // ?guion=<nombre> elige el guion; por defecto, la línea completa
-const POR_DEFECTO = 'linea-suelto';
+const POR_DEFECTO = 'linea-torre';
 const pedido = new URLSearchParams(location.search).get('guion') ?? POR_DEFECTO;
 const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : POR_DEFECTO;
 
@@ -19,6 +19,7 @@ async function iniciar(): Promise<void> {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) reloj.reproduciendo = false;
   const mesa = new Mesa(app, reloj, guion.encabezado, guion.bytes);
   const escena = new Escena(mesa.escena, guion);
+  mesa.alVerTorre = (si) => escena.verTorre(si);
 
   // para medir desde Playwright / DevTools
   Object.assign(window, { linea: { reloj, mesa, escena, guion } });

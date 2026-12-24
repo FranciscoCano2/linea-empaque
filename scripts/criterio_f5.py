@@ -27,7 +27,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f3 import ANOMALIAS  # noqa: E402
-from criterio_f4 import LUZ_MIN, NO_VA, Mirada, ejes_medidos  # noqa: E402
+from criterio_f4 import LUZ_MIN, NO_VA, Mirada, coma, ejes_medidos  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.final import CERRADA, LUZ_PALET  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
@@ -156,6 +156,42 @@ class MiradaPalet(Mirada):
                 self.vaiven[f] = max(self.vaiven.get(f, 0.0), g)
 
 
+def filas_paletizador(u, mira: MiradaPalet, r) -> list[tuple]:
+    """El criterio del paletizador, el palet y las cajas sobre una corrida: qué se pide, lo medido y si cumple."""
+    f, rob = coma, r.final.robots[1]
+    dejadas = [c for c in mira.cajas.values() if c["suelta"]]
+    medidas = [c for c in dejadas if c["error"] is not None]
+    lejos = max((c["error"] for c in medidas), default=math.nan)
+    torcida = max((c["giro"] for c in medidas), default=math.nan)
+    por_palet = len(mira.lugares)
+
+    lim = EJES_PALETIZADOR
+    e = ejes_medidos(rob, u.paso) if len(rob.pasos) > 2 else None
+    pasa = e is None or bool((e["v"] > np.array(lim.v) * 1.001).any() or (e["a"] > np.array(lim.a) * 1.001).any())
+    grados = lambda x: " / ".join(f(math.degrees(v), 0) for v in x)
+    luces = {q: f"{f(x[0] * 1000, 1)} mm ({x[1]} y {x[2]}, {f(x[3])} s)" for q, x in mira.luz.items()}
+
+    volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA}
+    peor = max(mira.inclina.values(), default=(0.0, 0.0, ""))
+    completos = len(dejadas) // por_palet
+    return [
+        ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet, {len(r.final.palets)} palets cambiados",
+         len(r.final.palets) >= 1 if completos else None),
+        ("El paletizador no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos",
+         not mira.choques if dejadas else None),
+        ("Pasa a 10 mm o más de lo demás", luces["paletizador"], mira.luz["paletizador"][0] >= LUZ_MIN if mira.mide["paletizador"] else None),
+        ("La caja que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
+        ("Ningún eje pasa sus límites", "no se movió" if e is None else
+         f"velocidad {grados(e['v'])} °/s; aceleración {' / '.join(f(x, 1) for x in e['a'])} rad/s²; recorrido {grados(e['recorrido'])}°",
+         not pasa and lim.fuera_de_recorrido(rob.q) is None if e is not None else None),
+        ("Cada caja en su lugar del palet (< 5 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {len(medidas)} de {len(dejadas)}; "
+         f"al salir el palet se corren {f(mira.viaje * 1000)} mm", lejos < LUGAR_MAX and torcida < GIRO_MAX if medidas else None),
+        ("Ninguna caja vuelca", f"{len(volcadas)} volcadas de {len(mira.inclina)}; la que más se inclina, {f(peor[0], 1)}° ({f(peor[1])} s, {peor[2]})",
+         not volcadas),
+        ("Ninguna bandeja ni caja de envío se inclina (< 1°)", f"{f(mira.soportes[0])}° ({mira.soportes[2]}, {f(mira.soportes[1])} s)", mira.soportes[0] < SOPORTE_MAX),
+    ]
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -179,23 +215,9 @@ def main() -> int:
     sha = hashlib.sha256(datos).hexdigest()
     ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
     igual = NO_VA if corta else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
-    f = lambda x, nd=2: f"{x:.{nd}f}".replace(".", ",")
-    cont, rob, volt = r.contadores, r.final.robots[1], r.volteador
-
-    dejadas = [c for c in mira.cajas.values() if c["suelta"]]
-    medidas = [c for c in dejadas if c["error"] is not None]
-    lejos = max((c["error"] for c in medidas), default=math.nan)
-    torcida = max((c["giro"] for c in medidas), default=math.nan)
-    por_palet = len(mira.lugares)
-
-    lim = EJES_PALETIZADOR
-    e = ejes_medidos(rob, u.paso) if len(rob.pasos) > 2 else None
-    pasa = e is None or bool((e["v"] > np.array(lim.v) * 1.001).any() or (e["a"] > np.array(lim.a) * 1.001).any())
-    grados = lambda x: " / ".join(f(math.degrees(v), 0) for v in x)
-    luces = {q: f"{f(x[0] * 1000, 1)} mm ({x[1]} y {x[2]}, {f(x[3])} s)" for q, x in mira.luz.items()}
+    f, cont, volt = coma, r.contadores, r.volteador
 
     volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA}
-    peor = max(mira.inclina.values(), default=(0.0, 0.0, ""))
     mal = [i for i, g in mira.en_c1.items() if g > VUELCA]            # en C1, volcadas o sin girar
     fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
     anom = {k: cont[k] for k in ANOMALIAS if cont.get(k)}
@@ -203,26 +225,12 @@ def main() -> int:
     kits = {c["orientacion"]: c["kits"] for c in enc["acomodo"]["candidatos"]}
     elegida, espera = enc["acomodo"]["elegida"], ORIENTACION.get(u.nombre)
     mb = len(datos) / 1e6 / (u.duracion / 60)
-    completos = len(dejadas) // por_palet
     filas = [
         ("El optimizador elige la orientación que mete más kits", f"{elegida}: " + ", ".join(f"{o} {n}" for o, n in kits.items()),
          NO_VA if espera is None else elegida == espera and kits[elegida] == max(kits[o] for o in VOLTEABLES)),
         ("La línea lo respeta", f"{u.encajonado.kits_por_caja} kits por caja de envío; {len(mira.en_c1) - len(mal)} de {len(mira.en_c1)} cajas llegan bien puestas a C1",
          u.encajonado.kits_por_caja == kits[elegida] and not mal if mira.en_c1 else None),
-        ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet, {len(r.final.palets)} palets cambiados",
-         len(r.final.palets) >= 1 if completos else None),
-        ("El paletizador no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos",
-         not mira.choques if dejadas else None),
-        ("Pasa a 10 mm o más de lo demás", luces["paletizador"], mira.luz["paletizador"][0] >= LUZ_MIN if mira.mide["paletizador"] else None),
-        ("La caja que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
-        ("Ningún eje pasa sus límites", "no se movió" if e is None else
-         f"velocidad {grados(e['v'])} °/s; aceleración {' / '.join(f(x, 1) for x in e['a'])} rad/s²; recorrido {grados(e['recorrido'])}°",
-         not pasa and lim.fuera_de_recorrido(rob.q) is None if e is not None else None),
-        ("Cada caja en su lugar del palet (< 5 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {len(medidas)} de {len(dejadas)}; "
-         f"al salir el palet se corren {f(mira.viaje * 1000)} mm", lejos < LUGAR_MAX and torcida < GIRO_MAX if medidas else None),
-        ("Ninguna caja vuelca", f"{len(volcadas)} volcadas de {len(mira.inclina)}; la que más se inclina, {f(peor[0], 1)}° ({f(peor[1])} s, {peor[2]})",
-         not volcadas),
-        ("Ninguna bandeja ni caja de envío se inclina (< 1°)", f"{f(mira.soportes[0])}° ({mira.soportes[2]}, {f(mira.soportes[1])} s)", mira.soportes[0] < SOPORTE_MAX),
+        *filas_paletizador(u, mira, r),
         ("El volteador pone de canto todas", NO_VA if volt is None else f"{volt.volteadas} cajas, {volt.fallas} fallas; vaivén "
          + ", ".join(f"{k} {f(v, 1)}°" for k, v in sorted(mira.vaiven.items())), NO_VA if volt is None else not volt.fallas and not mal and volt.volteadas >= len(mira.en_c1) > 0),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),

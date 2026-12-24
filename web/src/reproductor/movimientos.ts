@@ -2,7 +2,7 @@
 // cinta (encoder), la carrera de los mecanismos y los contadores en un instante. Usa los
 // mismos perfiles que sim/linea/escena/indexada.py y linea.py.
 
-import type { Arranques, CintaGuion, Encabezado, Indexado, Mecanismo, PerfilDosPosiciones } from './guion';
+import type { Arranques, CintaGuion, Encabezado, Indexado, Mecanismo, PerfilDosPosiciones, TorreGuion } from './guion';
 
 /** Último índice i con v[i] <= t, o -1. */
 export function ultimoHasta(v: number[], t: number): number {
@@ -78,8 +78,25 @@ function posicionMotor(a: Arranques, vMarcha: number, t: number): number {
   return e.x[k] + conRampa(e.v[k], meta * vMarcha, a.rampa_m_s2, Math.max(t - e.t[k], 0))[0];
 }
 
+type Tramos = NonNullable<CintaGuion['tramos']>;
+const recorridos = new WeakMap<Tramos, number[]>();
+
+/** Tramos de aceleración constante: cada uno dura hasta el que sigue. */
+function posicionTramos(tramos: Tramos, t: number): number {
+  const en = (k: number, tau: number): number => tramos[k][1] * tau + 0.5 * tramos[k][2] * tau * tau;
+  let x = recorridos.get(tramos); // m, posición al empezar cada tramo
+  if (!x) {
+    x = [0];
+    for (let k = 1; k < tramos.length; k++) x.push(x[k - 1] + en(k - 1, tramos[k][0] - tramos[k - 1][0]));
+    recorridos.set(tramos, x);
+  }
+  const k = ultimoTramo(tramos, t);
+  return k < 0 ? 0 : x[k] + en(k, t - tramos[k][0]);
+}
+
 /** Posición de la cinta (m recorridos desde t = 0). */
 export function posicionCinta(c: CintaGuion, t: number): number {
+  if (c.tramos) return posicionTramos(c.tramos, t);
   if (c.arranques) return posicionMotor(c.arranques, c.velocidad_m_s, t);
   if (!c.indexado) return c.velocidad_m_s * t;
   const k = ultimoHasta(c.indexado.inicios_s, t);
@@ -91,6 +108,7 @@ export function posicionCinta(c: CintaGuion, t: number): number {
  * empujador sale con smoothstep, espera y vuelve igual. */
 export function carreraEn(m: Mecanismo, t: number): number {
   if (m.perfil.tipo === 'dos_posiciones') return dosPosiciones(m.perfil, m.movimientos ?? [], t);
+  if (m.perfil.tipo === 'posiciones') return posiciones(m.perfil.inicial, m.movimientos ?? [], t);
   const disparos = m.disparos_s ?? [];
   const k = ultimoHasta(disparos, t);
   if (k < 0) return 0;
@@ -106,7 +124,7 @@ export function carreraEn(m: Mecanismo, t: number): number {
 
 /** Como perfil_tramos de sim/linea/plc/compuerta.py: cada movimiento va del estado anterior
  * a su destino con smoothstep. */
-export function dosPosiciones(p: PerfilDosPosiciones, movs: [number, number][], t: number): number {
+export function dosPosiciones(p: PerfilDosPosiciones, movs: NonNullable<Mecanismo['movimientos']>, t: number): number {
   const carrera = p.carrera_rad ?? p.carrera_m ?? 0;
   const k = ultimoTramo(movs, t);
   if (k < 0) return carrera * p.inicial;
@@ -117,6 +135,22 @@ export function dosPosiciones(p: PerfilDosPosiciones, movs: [number, number][], 
   const a = carrera * origen;
   const b = carrera * destino;
   return a + (b - a) * s * s * (3 - 2 * s);
+}
+
+/** Como Eje de sim/linea/plc/bandejas.py: cada movimiento sale de donde terminó el anterior. */
+function posiciones(inicial: number, movs: NonNullable<Mecanismo['movimientos']>, t: number): number {
+  const k = ultimoTramo(movs, t);
+  if (k < 0) return inicial;
+  const [t0, b, dura] = movs[k];
+  const a = k > 0 ? movs[k - 1][1] : inicial;
+  const s = Math.min((t - t0) / dura!, 1);
+  return a + (b - a) * s * s * (3 - 2 * s);
+}
+
+/** Bandejas que quedan en la torre, y si son pocas. */
+export function enTorre(torre: TorreGuion, t: number): { quedan: number; pocas: boolean } {
+  const quedan = torre.bandejas[Math.max(ultimoTramo(torre.bandejas, t), 0)][1];
+  return { quedan, pocas: quedan <= torre.aviso };
 }
 
 export interface Contadores {
