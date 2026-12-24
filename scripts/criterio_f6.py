@@ -35,7 +35,9 @@ from linea.optimizador.acomodo import VOLTEABLES  # noqa: E402
 from linea.plc.estaciones import FALLA  # noqa: E402
 
 PACK_MAX, PACK_GIRO_MAX = 2e-3, 1.0  # m y grados: cada caja respecto de su lugar en el pack
-FALLAS_PACK = ("agrupadora_fallas", "tunel_fallas", "revision_fallas")
+FALLAS_PACK = ("agrupadora_fallas", "tunel_fallas", "revision_fallas", "pesajes_sin_id")
+EN_REVISION = 6.0                    # s desde que se sella hasta que un pack rechazado está en su tolva: se decide a los 0,6 s y se empuja 1 s después
+PAUSA_PACKS, PAUSA_KITS = 30.0, 60.0 # s sin que salga ninguno, desde los que la línea se da por trabada
 
 
 class MiradaPacks(MiradaPalet):
@@ -59,6 +61,11 @@ class MiradaPacks(MiradaPalet):
         super()._inclinaciones(t, d, [a for a in activas if a not in ahi])
 
 
+def pausa(ts, fin: float) -> float:
+    """s, lo más que pasó sin que saliera uno, desde el primero hasta el final de la corrida."""
+    return max((b - a for a, b in zip(ts, [*ts[1:], fin])), default=math.nan)
+
+
 def revisar_packs(r, caidos) -> dict:
     """Compara cada pack con lo que de verdad lleva: cuántas cajas, de qué formato y si el film las sujeta."""
     formato = {p.caja.id: p.caja.formato for p in r.piezas}
@@ -73,15 +80,18 @@ def revisar_packs(r, caidos) -> dict:
         sano = completo and iguales and p["film"]
         if sano != (not p["defecto"]) or not iguales:
             out["mal_armados"].append(p["id"])       # un defecto que no se inyectó, o uno que no salió como se pidió
-        if p["motivo"] is None or (p["motivo"] and n not in caidos and p["id"] == r.packs[-1]["id"]):
+        # las piezas que tienen que caer: el pack o, si el film no las sujetó, cada una de sus cajas
+        piezas = {p["id"]} if p["film"] else {c["id"] for c in p["cajas"]}
+        cayo = caidos.get(n, set())
+        if n == len(r.packs) - 1 and p["t"] > r.universo.duracion - EN_REVISION and (p["motivo"] is None or p["motivo"] and not piezas <= cayo):
             out["en_revision"] += 1                  # la corrida terminó antes
             continue
         out["sanos" if sano else "malos"] += 1
-        if not sano and n not in caidos:
+        if not sano and not piezas <= cayo:
             out["malos_sin_rechazar"].append(p["id"])
-        if sano and n in caidos:
+        if sano and cayo:
             out["sanos_rechazados"].append(p["id"])
-        if not sano and p["id"] in en_kit:
+        if not sano and piezas & en_kit:
             out["malos_en_kits"].append(p["id"])
     return out
 
@@ -134,6 +144,8 @@ def main() -> int:
     filas = [
         ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet; palets cambiados: {', '.join(f(t, 1) + ' s' for t in r.final.palets) or 'ninguno'}",
          len(r.final.palets) >= 1 if not corta or r.final.palets else None),
+        ("No se traba: sigue saliendo producto hasta el final", f"lo más que pasó sin un pack, {f(pausa([p['t'] for p in r.packs], u.duracion), 1)} s; sin un kit, {f(pausa([k['t'] for k in r.kits], u.duracion), 1)} s",
+         pausa([p["t"] for p in r.packs], u.duracion) < PAUSA_PACKS and pausa([k["t"] for k in r.kits], u.duracion) < PAUSA_KITS if r.kits else None),
         ("Todas las cajas fuera de peso van a rechazo, y solo ellas", f"{pesos['pesadas']} pesadas, {pesos['fuera_en_tolva']} de {pesos['fuera_de_tolerancia']} fuera de peso en la tolva, "
          f"{pesos['dentro_en_tolva']} buenas rechazadas, {pesos['cerca_del_limite']} en el límite", not pesos["mal_clasificadas"] if pesos["fuera_de_tolerancia"] else None),
         ("Todos los packs defectuosos van a rechazo, y solo ellos", f"{pk['malos'] - len(pk['malos_sin_rechazar'])} de {pk['malos']} defectuosos en su tolva, "

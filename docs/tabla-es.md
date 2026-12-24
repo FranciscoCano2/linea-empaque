@@ -63,6 +63,7 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | --- | --- | --- |
 | `camara_packs` | DI | Haz de la cámara de packs: en el flanco informa formato, cajas, film y pose |
 | `pack_en_empujador` | DI | Haz frente al empujador de packs: confirma que llegó el pack y que la cinta quedó libre |
+| `pack_adelante` | DI | Haz sobre la primera fila del pack centrado: confirma que tampoco quedó una caja ahí |
 | `revision_cinta` | DO | Motor de la cinta de revisión |
 | `pack_empujar` | DO | Empujador que saca un pack defectuoso |
 | `revision_lista` | M | La revisión está libre: el túnel puede entregar |

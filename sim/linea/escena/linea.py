@@ -890,9 +890,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                 b_p = m.geom_bodyid[g_p]
                 visto = packs[activa_de_cuerpo[b_p].pack]
                 pose_p = pose_medida(b_p)
-                rev.ver(VistaPack(formato_de_geom[g_p], len(visto["cajas"]), visto["film"]))
+                formatos_p = {c["formato"] for c in visto["cajas"]}          # los de las cajas, no el que supone el túnel
+                rev.ver(VistaPack(formatos_p.pop() if len(formatos_p) == 1 else "mezclado", len(visto["cajas"]), visto["film"]))
             camara_pack.flanco_previo = g_p >= 0
-            rev.haz = haces["r_pack"].estado
+            rev.haz, rev.delante = haces["r_pack"].estado, haces["r_fila"].estado
             decididos, empujes = len(rev.decisiones), len(rev.empujes)
             rev.scan(tm)
             if len(rev.empujes) > empujes:
@@ -1126,6 +1127,10 @@ def _revision(u: UniversoLinea, disp, acum) -> Revision:
     caja = next(u.formatos_entrada[f] for f, p in u.generador.mezcla.items() if p > 0)
     L, W = 2 * caja.medias[0] * u.pack.fila, 2 * caja.medias[1] * u.pack.filas
     camara, haz, centro = tr.avance(a.camara), tr.avance(disp.sensores["r_pack"].pos), tr.avance(e.pos)
+    # con el film roto puede quedar una sola caja: cada una de las que van a lo largo necesita un haz que la vea
+    haces = [tr.avance(disp.sensores[s].pos) - centro for s in ("r_pack", "r_fila")]
+    if any(min(abs(x - (k - (u.pack.fila - 1) / 2) * 2 * caja.medias[0]) for x in haces) > caja.medias[0] - 0.005 for k in range(u.pack.fila)):
+        raise ValueError("los haces del empujador de packs no ven todas las cajas del pack centrado")
     if e.largo < L or abs(haz - centro) > L / 2 - 0.01 or centro + L / 2 > tr.avance(disp.sensores["s3"].pos):
         raise ValueError("el empujador de packs no cubre el pack, o su haz no lo ve cuando está centrado")
     # la paleta tiene que dejar afuera de la cinta el centro de la última fila: con el film roto van sueltas
@@ -1247,8 +1252,8 @@ def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, 
                              bool(agrup.topes and agrup.topes[-1][1]), agrup.permiso(), tunel.haz, tunel.marcha,
                              bool(tunel.sellando and tunel.sellando[-1][1]), tunel.lista]))
         miran["revision"] = est.revision(rev)
-        lee.append((["camara_packs", "pack_en_empujador", "revision_cinta", "pack_empujar", "revision_lista"],
-                    lambda: [camara_pack.flanco_previo, rev.haz, rev.marcha, en_ciclo("pack", tm()), rev.lista]))
+        lee.append((["camara_packs", "pack_en_empujador", "pack_adelante", "revision_cinta", "pack_empujar", "revision_lista"],
+                    lambda: [camara_pack.flanco_previo, rev.haz, rev.delante, rev.marcha, en_ciclo("pack", tm()), rev.lista]))
     if u.paradas:
         def botones() -> list[bool]:
             paso = reloj.paso(t())

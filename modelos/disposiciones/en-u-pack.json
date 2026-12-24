@@ -22,6 +22,7 @@
     "g_tope": { "cinta": "carril", "pos_mm": [628, -120], "desde_arriba_lado": -1 },
     "t_llega": { "cinta": "tunel", "pos_mm": [808, 0] },
     "r_pack": { "cinta": "revision", "pos_mm": [1110, 0] },
+    "r_fila": { "cinta": "revision", "pos_mm": [1145, 0] },
     "s3": { "cinta": "revision", "pos_mm": [1290, 0] }
   },
   "compuerta": { "cara_mm": [-430, -120] },

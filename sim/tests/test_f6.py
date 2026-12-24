@@ -224,7 +224,7 @@ def test_una_caja_de_mas_deja_la_agrupadora_en_falla():
 G_REV = GeometriaRevision(a_camara=0.14, a_haz=0.16, centrar=0.06, largo=0.10, sale=0.20, t_empuje=0.5)
 
 
-def _revisar(vista, dur=6.0, llega=True, sale=True, formato="F1"):
+def _revisar(vista, dur=6.0, llega=True, sale=True, formato="F1", queda_una=False):
     """El túnel entrega un pack en t = 0 y la cámara informa `vista` cuando lo ve."""
     avisos, dt = [], 0.001
     r = Revision(G_REV, 0.25, 2.0, 6, lambda: avisos.append(r.t))
@@ -239,6 +239,7 @@ def _revisar(vista, dur=6.0, llega=True, sale=True, formato="F1"):
             en_cinta = False
         frente = x - G_REV.a_camara - G_REV.a_haz
         r.haz = en_cinta and 0.0 <= frente < G_REV.largo
+        r.delante = (en_cinta or queda_una) and 0.035 <= frente < 0.035 + G_REV.largo
         r.scan(k * dt)
     return r, avisos, x
 
@@ -275,17 +276,35 @@ def test_la_revision_falla_si_el_pack_no_llega_o_no_sale():
     assert r.motivo_falla == "el pack no llegó a la cámara" and not r.marcha and not r.lista
     r, avisos, _ = _revisar(VistaPack("F1", 5, True), sale=False)
     assert r.motivo_falla == "el pack rechazado no salió de la cinta" and not avisos and not r.marcha
-    r.rearme, r.haz = True, False            # alguien lo sacó a mano
+    r.rearme, r.haz, r.delante = True, False, False      # alguien lo sacó a mano
     r.scan(6.1)
     r.scan(6.2)
     assert r.rechazados == len(avisos) == 1 and r.marcha and r.lista
+
+
+def test_si_queda_una_caja_en_la_primera_fila_la_revision_falla():
+    """El haz que está frente al empujador no la ve: con el film roto, solo cayó la última fila."""
+    r, avisos, _ = _revisar(VistaPack("F1", 6, False), queda_una=True)
+    assert r.empujes and not r.haz and r.motivo_falla == "el pack rechazado no salió de la cinta"
+    assert not avisos and not r.marcha and not r.lista
+
+
+def test_una_caja_rechazada_en_el_lote_libera_su_lugar():
+    """Las que sacó la balanza no cuentan para el permiso: si no, la entrada se cerraría para siempre."""
+    p = PlantaDeJuguete()
+    for _ in range(8):
+        assert p.plc.permiso()
+        p.plc.liberada()
+    assert not p.plc.permiso()
+    p.plc.empujada()
+    assert p.plc.permiso()
 
 
 # --- la línea simulada en modo pack ----------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def pack():
-    """24 s con una parada de emergencia en medio del último empuje del primer pack."""
+    """19 s con una parada de emergencia en medio del último empuje del primer pack."""
     v = uni.cargar(RAIZ / "universos/linea-pack.json")
     return correr_linea(dataclasses.replace(v, duracion=19.0, paradas=(Parada(9.05, 10.0, 10.5, 11.0),)))
 
@@ -365,16 +384,18 @@ def test_el_criterio_ve_los_packs_mal_tratados():
     from criterio_f6 import revisar_packs
 
     def pack(n, cajas=6, film=True, defecto="", motivo=""):
-        return {"id": 500_000 + n, "formato": "F1", "film": film, "defecto": defecto, "motivo": motivo,
+        return {"id": 500_000 + n, "t": 5.0 * n, "formato": "F1", "film": film, "defecto": defecto, "motivo": motivo,
                 "cajas": [{"id": 10 * n + k, "lugar": k, "error": (1e-4, 0.0), "giro": 0.0} for k in range(cajas)]}
 
-    packs = [pack(0), pack(1, cajas=5, defecto="incompleto", motivo="incompleto"), pack(2, film=False, defecto="film_roto"),
-             pack(3, motivo="incompleto"), pack(4, cajas=5), pack(5, motivo=None)]
-    r = N(packs=packs, universo=N(pack=N(cajas=6)), kits=[{"cajas": [{"id": 500_002}]}],
+    roto = {"film": False, "defecto": "film_roto", "motivo": "con el film roto"}
+    packs = [pack(0), pack(1, cajas=5, defecto="incompleto", motivo="incompleto"), pack(2, **roto),
+             pack(3, motivo="incompleto"), pack(4, cajas=5), pack(5, **roto), pack(6, cajas=5, defecto="incompleto", motivo=None), pack(7, motivo=None)]
+    r = N(packs=packs, universo=N(pack=N(cajas=6), duracion=40.0), kits=[{"cajas": [{"id": 23}]}],
           piezas=[N(caja=N(id=c["id"], formato="F1")) for p in packs for c in p["cajas"]])
-    v = revisar_packs(r, {1: {500_001}, 3: {500_003}})
-    assert v["malos_sin_rechazar"] == [500_002, 500_004]
+    # del 2, con el film roto, cayeron cinco cajas y la otra terminó en un kit; el 6 nunca se decidió
+    v = revisar_packs(r, {1: {500_001}, 2: {20, 21, 22, 24, 25}, 3: {500_003}, 5: set(range(50, 56))})
+    assert v["malos_sin_rechazar"] == [500_002, 500_004, 500_006]
     assert v["malos_en_kits"] == [500_002]
     assert v["sanos_rechazados"] == [500_003]
     assert v["mal_armados"] == [500_004]          # le falta una caja y nadie la sacó a propósito
-    assert (v["sanos"], v["malos"], v["en_revision"]) == (2, 3, 1)
+    assert (v["sanos"], v["malos"], v["en_revision"]) == (2, 5, 1)

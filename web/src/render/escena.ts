@@ -10,7 +10,7 @@ import { ID_SOPORTES } from '../reproductor/guion';
 import type { CintaGuion, Forma, FormaCompuesta, FormaPack, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
-import { cajaEnPack, filmEntero, filmRoto, leerPacks, type Packs, type Parte } from '../reproductor/packs';
+import { cajaEnPack, filmEntero, filmRoto, leerPacks, maximoPorForma, type Packs, type Parte } from '../reproductor/packs';
 import { tiempoMaquina } from '../reproductor/plc';
 
 const PERIODO_TEXTURA = 0.1; // m: una franja de la cinta cada 10 cm
@@ -244,6 +244,7 @@ export class Escena {
 
   private armarPiezas(): void {
     const { formas, max_en_escena } = this.guion.encabezado;
+    const maximo = maximoPorForma(this.guion.piezas);
     const instanciar = (geo: THREE.BufferGeometry, mat: THREE.Material, cuantas: number): THREE.InstancedMesh => {
       const im = new THREE.InstancedMesh(geo, mat, cuantas);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -255,13 +256,14 @@ export class Escena {
     };
     if (this.guion.encabezado.packs) {
       const mat = new THREE.MeshStandardMaterial({ color: 0xe8f4ff, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false });
+      // un film por pack o, si se rompió, un pedazo por caja: nunca más que piezas
       this.film = instanciar(new THREE.BoxGeometry(2, 2, 2), mat, max_en_escena + 4);
       this.film.castShadow = false; // la sombra ya la hacen las cajas
     }
     for (const [nombre, f] of Object.entries(formas)) {
       if (f.tipo === 'pack') {
         const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(f.color[0], f.color[1], f.color[2]), roughness: 0.6 });
-        this.cajasPack.set(f, instanciar(new THREE.BoxGeometry(2, 2, 2), mat, (max_en_escena + 4) * f.fila * f.filas));
+        this.cajasPack.set(f, instanciar(new THREE.BoxGeometry(2, 2, 2), mat, ((maximo.get(nombre) ?? 0) + 1) * f.fila * f.filas));
         continue;
       }
       const geo = geometriaForma(f);

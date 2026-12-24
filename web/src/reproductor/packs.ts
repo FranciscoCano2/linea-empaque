@@ -47,6 +47,20 @@ export interface Packs {
   sueltas: Map<number, { desde: number; forma: FormaPack; lugar: number }>;
 }
 
+/** Lo más que hay a la vez de cada forma. */
+export function maximoPorForma(piezas: readonly { forma: string; aparece_s: number; desaparece_s: number }[]): Map<string, number> {
+  const cambios = new Map<string, [number, number][]>();
+  for (const p of piezas) {
+    if (!cambios.has(p.forma)) cambios.set(p.forma, []);
+    cambios.get(p.forma)!.push([p.aparece_s, 1], [p.desaparece_s, -1]);
+  }
+  return new Map([...cambios].map(([forma, cs]) => {
+    let hay = 0;
+    // si una sale cuando entra otra, cuentan las dos
+    return [forma, cs.sort((a, b) => a[0] - b[0] || b[1] - a[1]).reduce((max, c) => Math.max(max, (hay += c[1])), 0)];
+  }));
+}
+
 export function leerPacks(enc: Encabezado): Packs {
   const out: Packs = { lugares: new Map(), sueltas: new Map() };
   for (const p of enc.packs ?? []) {

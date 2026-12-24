@@ -539,16 +539,16 @@ def armar_linea(r) -> Guion:
 
     claves_delta = np.zeros(0, dtype=CLAVE_DELTA)
     extra = {}
+    if u.pack is not None:
+        extra["packs"] = [{"t": _r(p["t"]), "id": p["id"], "formato": p["formato"], "cajas": [[c["id"], c["lugar"]] for c in p["cajas"]],
+                           "film": p["film"]} | ({"revision": [_r(p["t_revision"]), p["motivo"]]} if p["motivo"] is not None else {})
+                          for p in r.packs]
     if con_delta:
         idx = reducir_articular(r.delta_pasos * u.paso, r.delta_q, disp.delta.fk_lote,
                                 u.tol_posicion / 2, u.tol_giro / 2)
         claves_delta = np.zeros(len(idx), dtype=CLAVE_DELTA)
         claves_delta["paso"], claves_delta["q"] = r.delta_pasos[idx], r.delta_q[idx]
         extra["delta"] = _delta_js(r, disp, len(idx))
-        if u.pack is not None:
-            extra["packs"] = [{"t": _r(p["t"]), "id": p["id"], "formato": p["formato"], "cajas": [[c["id"], c["lugar"]] for c in p["cajas"]],
-                               "film": p["film"]} | ({"revision": [_r(p["t_revision"]), p["motivo"]]} if p["motivo"] is not None else {})
-                              for p in r.packs]
         extra["kits"] = [[_r(k["t"]), ID_SOPORTES + k["bandeja"], [c["id"] for c in k["cajas"]]] for k in r.kits]
         en_kit = [c for k in r.kits for c in k["cajas"]]
         metricas["error_kit_max_mm"] = _r(max((float(np.hypot(*c["error"])) for c in en_kit), default=0.0) * 1000, 4)

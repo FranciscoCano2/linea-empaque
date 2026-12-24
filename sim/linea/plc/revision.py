@@ -6,7 +6,8 @@ El túnel avisa que viene un pack y de qué formato (`viene`). Después:
   2. si todo coincide con lo que se espera, el pack sigue a C1. La estación queda ocupada hasta que
      libra el haz que está frente al empujador;
   3. si no, la cinta se detiene con el pack centrado frente al empujador, que lo saca hacia la tolva
-     de packs. El haz confirma que la cinta quedó libre: si algo sigue ahí, la estación queda en falla.
+     de packs. Ese haz ve la última fila y otro, `delante`, la primera: con el film roto las cajas van
+     sueltas y puede quedar una sola. Si algo sigue ahí, la estación queda en falla.
 
 Se detiene para empujar, a diferencia del rechazo de la balanza, porque un pack con el film roto son
 cajas sueltas: con la cinta en marcha, la paleta las desarmaría contra los costados. No frena la línea:
@@ -48,6 +49,7 @@ class Revision(_ConCinta):
             raise ValueError("la cinta de revisión no frena a tiempo para centrar el pack con el empujador")
         self.g, self.cajas, self._no_llega = g, cajas, no_llega
         self.haz = False                                     # señal: hay algo frente al empujador
+        self.delante = False                                 # señal: hay algo en la primera fila de un pack centrado
         self.decisiones: list[tuple[float, str]] = []        # por pack revisado: cuándo y por qué se rechaza ("": está bien)
         self.empujes: list[float] = []                       # s, cuándo salió el empujador
         self.rechazados = 0                                  # los que ya sacó
@@ -111,7 +113,7 @@ class Revision(_ConCinta):
                     yield
                 self.empujes.append(self.t)
                 yield from self._esperar(g.t_empuje)
-                while self.haz:
+                while self.haz or self.delante:
                     yield from self._en_falla("el pack rechazado no salió de la cinta")
                 self.rechazados += 1
                 self._no_llega()

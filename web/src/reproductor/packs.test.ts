@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Encabezado, FormaPack } from './guion';
 import { contadores } from './movimientos';
-import { cajaEnPack, filmEntero, filmRoto, leerPacks } from './packs';
+import { cajaEnPack, filmEntero, filmRoto, leerPacks, maximoPorForma } from './packs';
 import { hitos } from './resumen';
 
 const forma: FormaPack = { tipo: 'pack', medias: [0.05, 0.069, 0.01], fila: 2, filas: 3, color: [1, 1, 1, 1] };
@@ -43,6 +43,11 @@ describe('packs', () => {
     expect(p.lugares.has(500002)).toBe(false);
     expect(p.sueltas.size).toBe(6);
     expect(p.sueltas.get(17)).toMatchObject({ desde: 30, lugar: 0 });
+  });
+
+  it('calcula cuántas piezas de cada forma hay a la vez', () => {
+    const p = (forma: string, aparece_s: number, desaparece_s: number) => ({ forma, aparece_s, desaparece_s });
+    expect([...maximoPorForma([p('F1', 0, 5), p('F1', 3, 9), p('F1', 9, 12), p('F2', 4, 6)])]).toEqual([['F1', 2], ['F2', 1]]);
   });
 
   it('cuenta los que pasan la revisión y marca los rechazados con su motivo', () => {

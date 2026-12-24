@@ -494,10 +494,10 @@ def verificar(disp: Disposicion) -> None:
             raise ValueError(f"disposición {disp.nombre}: la L del volteador no entra a los costados de su cinta")
     if disp.agrupadora is not None:
         a = disp.agrupadora
-        if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "r_pack", "s3"} <= set(disp.sensores) \
+        if not {a.carril, a.grupo, a.tunel, a.revision} <= set(disp.cintas) or not {"g_fila", "g_tope", "t_llega", "r_pack", "r_fila", "s3"} <= set(disp.sensores) \
                 or not {"agrupador", "pack"} <= set(disp.empujadores) or a.carril not in disp.topes or disp.tolva_packs is None:
             raise ValueError(f"disposición {disp.nombre}: la agrupadora necesita sus cuatro cintas, el tope del carril, los empujadores "
-                             f"agrupador y pack, la tolva de packs y los sensores g_fila, g_tope, t_llega, r_pack y s3")
+                             f"agrupador y pack, la tolva de packs y los sensores g_fila, g_tope, t_llega, r_pack, r_fila y s3")
         g, t, r = (disp.cintas[n] for n in (a.grupo, a.tunel, a.revision))
         if not (np.allclose(g.hasta, t.desde) and np.allclose(t.hasta, r.desde) and np.allclose(r.hasta, disp.recta("c1").desde)):
             raise ValueError(f"disposición {disp.nombre}: la cinta del grupo, el túnel, la revisión y C1 van una detrás de otra")
