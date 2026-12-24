@@ -44,7 +44,9 @@ ANOMALIAS = ("perdidas", "disparos_perdidos", "plc_sin_confirmar", "plc_sin_form
              "zonas_salida_por_el_final", "zonas_entrada_con_zona_ocupada", "zonas_en_camino_corregido", "compuerta_dobles",
              "final_tomas_fallidas", "final_sin_apoyo", "final_paletizador_fallidas", "final_formadora_fallidas", "final_cajas_incompletas",
              "final_bandejas_con_resto", "rechazadas_retiradas", "aceptadas_en_tolva")
-MAQUINAS = ("delta_plataforma", "scara_herramienta", *(f"scara_ventosa_{k}" for k in range(3)), "paletizador_herramienta", "empujador", "empujador_desvio",
+DE_LOS_PUESTOS = {f"{n}_{x}": e for n, e in (*((f"puesto_{k}", "puestos") for k in range(1, 5)), ("torre", "torre"), ("apilador", "apilador"))
+                  for x in ("riel_0", "riel_1", "horquilla", "empujador")}       # cuerpo -> estación; la torre no tiene empujador
+MAQUINAS = (*DE_LOS_PUESTOS, "delta_plataforma", "scara_herramienta", *(f"scara_ventosa_{k}" for k in range(3)), "paletizador_herramienta", "empujador", "empujador_desvio",
             "empujador_reingreso", "empujador_agrupador", "tope_grupo", "empujador_pack", "compuerta", "elevador_baja", "elevador_sube", "carro", "volteador", *(f"palet_{k}" for k in range(8)))
 BRAZO_L = 0.05                # m: la L del volteador gira sin moverse de su eje; su giro cuenta a esta distancia
 
@@ -57,6 +59,7 @@ class Quietud:
         self.maquinas_mm = 0.0
         self.cual = ""
         self.cajas = 0.0             # m/s, después del asiento
+        self.en_tolva = 0.0          # m/s, las rechazadas que se acomodan unas sobre otras: ya no están en la línea
         self.corrida_mm = 0.0        # lo que se corre una caja mientras se asienta
         self._cuerpos = None
         self._pos = {}
@@ -75,10 +78,13 @@ class Quietud:
             if e > self.maquinas_mm:
                 self.maquinas_mm, self.cual = e, n
         for a in (*activas, *soportes):
-            x = d.xpos[a.cuerpo.body].copy()
+            x, asentada = d.xpos[a.cuerpo.body].copy(), t > p.t + RAMPA + ASIENTO
+            v = float(np.linalg.norm(d.qvel[a.cuerpo.dof:a.cuerpo.dof + 3])) if asentada else 0.0
+            if a.estado == "caida":
+                self.en_tolva = max(self.en_tolva, v)
+                continue
             self.corrida_mm = max(self.corrida_mm, 1000 * float(np.linalg.norm(x - self._pos.setdefault(a.cuerpo.body, x))))
-            if t > p.t + RAMPA + ASIENTO:
-                self.cajas = max(self.cajas, float(np.linalg.norm(d.qvel[a.cuerpo.dof:a.cuerpo.dof + 3])))
+            self.cajas = max(self.cajas, v)
 
 
 def estado_en(cambios, t: float) -> str:
@@ -99,7 +105,7 @@ class Movimiento:
     DE = {"empujador": "entrada", "compuerta": "entrada", "empujador_desvio": "c1", "empujador_reingreso": "c1", "volteador": "volteador",
           "empujador_agrupador": "agrupadora", "tope_grupo": "agrupadora", "empujador_pack": "revision",
           "delta_plataforma": "delta", "elevador_baja": "c2", "elevador_sube": "c2", "scara_herramienta": "scara", **{f"scara_ventosa_{k}": "scara" for k in range(3)},
-          "carro": "formadora", "paletizador_herramienta": "paletizador"}
+          "carro": "formadora", "paletizador_herramienta": "paletizador", **DE_LOS_PUESTOS}
 
     def __init__(self, u):
         self.u, self.disp = u, disposicion.cargar(u.disposicion)
@@ -136,8 +142,15 @@ class Movimiento:
             return "c1" if self.c1 is not None else None
         return "entrada" if p[0] + medio >= self.s0 else None
 
-    def _de_soporte(self, a, p) -> str | None:
-        forma = a.pieza.forma
+    def _de_soporte(self, a, p) -> str | tuple[str, ...] | None:
+        forma, pb = a.pieza.forma, self.disp.bandejas
+        if forma == "bandeja" and pb is not None:
+            if p[2] < self.disp.cintas["torre"].z + 0.02:
+                return "torre"                           # en las cintas de abajo
+            # la pila que va del apilador a la torre es alta: también la mueve la cinta de abajo
+            suya = "apilador" if p[0] < pb.apilador + 0.1 else "torre" if p[0] < pb.torre + 0.1 else "puestos"
+            # al cruzar entre C2 y su estación la mueve el empujador, y C2 la recibe o la entrega
+            return suya if abs(p[1] - pb.y) < 0.005 else "c2" if abs(p[1] - self.disp.cintas["c2"].desde[1]) < 0.005 else (suya, "c2")
         if forma == "bandeja":
             return "c2"
         if forma == PLANCHA:
@@ -213,6 +226,27 @@ class Movimiento:
         return out
 
 
+def filas_parada(u, q: Quietud, r) -> list[tuple]:
+    """El criterio de las paradas de emergencia sobre una corrida: qué se pide, lo medido y si cumple."""
+    f = lambda x, nd=2: f"{x:.{nd}f}".replace(".", ",")
+    despues = [k for k in r.kits if k["t"] > u.paradas[-1].marcha]
+    eventos = [(ev["t"], ev["tipo"]) for ev in r.eventos_delta] + [(t, tipo) for rob in r.final.robots for t, tipo, _ in rob.eventos]
+    # en el frenado la máquina sigue su trayectoria: si justo estaba por apoyar una caja, la apoya en su lugar
+    sueltas = [t for t, tipo in eventos if tipo == "suelta" and any(x.t + RAMPA < t < x.marcha for x in u.paradas)]
+    al_frenar = [t for t, tipo in eventos if tipo == "suelta" and any(x.t < t <= x.t + RAMPA for x in u.paradas)]
+    por_robot = {"delta": [(ev["t"], ev["tipo"]) for ev in r.eventos_delta], **{rob.nombre: [(t, tipo) for t, tipo, _ in rob.eventos] for rob in r.final.robots}}
+    cargados = max((sorted(n for n, evs in por_robot.items() if [tipo for t, tipo in evs if t <= p.t][-1:] == ["toma"]) for p in u.paradas), key=len)
+    cortadas = {ev["id"] for ev in r.eventos if ev["tipo"] == "pesaje" and ev.get("interrumpida")}
+    fuera = [x.caja.id for x in r.piezas if x.caja.id in cortadas and x.destino != "rechazo"]
+    return [
+        ("Parada: las máquinas, quietas a los 0,5 s", f"{f(q.maquinas_mm, 4)} mm {q.cual}", q.maquinas_mm < QUIETA_MM),
+        ("Parada: las cajas, quietas 1 s después (< 1 mm/s)", f"{f(q.cajas * 1000, 3)} mm/s; se corren {f(q.corrida_mm)} mm al asentarse; en la tolva, {f(q.en_tolva * 1000, 3)} mm/s", q.cajas < QUIETA),
+        ("Parada: las ventosas no sueltan nada", f"{len(sueltas)}; {len(al_frenar)} apoyadas al frenar; en la que más, cargados: {', '.join(cargados) or 'ninguno'}", not sueltas and len(cargados) >= 2),
+        ("Parada: la caja que se pesaba va a la tolva", f"{len(cortadas)} interrumpidas, {len(fuera)} fuera de la tolva", not fuera if cortadas else None),
+        ("Después del reinicio salen kits completos", f"{len(despues)} kits", len(despues) > 0),
+    ]
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -266,24 +300,7 @@ def main() -> int:
         ("Guion idéntico al repetir", sha[:16], igual),
     ]
     if u.paradas:
-        p = u.paradas[-1]
-        despues = [k for k in r.kits if k["t"] > p.marcha]
-        eventos = [(ev["t"], ev["tipo"]) for ev in r.eventos_delta] + [(t, tipo) for rob in r.final.robots for t, tipo, _ in rob.eventos]
-        # en el frenado la máquina sigue su trayectoria: si justo estaba por apoyar una caja, la apoya en su lugar
-        sueltas = [t for t, tipo in eventos if tipo == "suelta" and any(x.t + RAMPA < t < x.marcha for x in u.paradas)]
-        al_frenar = [t for t, tipo in eventos if tipo == "suelta" and any(x.t < t <= x.t + RAMPA for x in u.paradas)]
-        cargados = sorted({n for n, evs in {"delta": [(ev["t"], ev["tipo"]) for ev in r.eventos_delta],
-                                            **{rob.nombre: [(t, tipo) for t, tipo, _ in rob.eventos] for rob in r.final.robots}}.items()
-                           if [tipo for t, tipo in evs if t <= p.t][-1:] == ["toma"]})
-        cortadas = {ev["id"] for ev in r.eventos if ev["tipo"] == "pesaje" and ev.get("interrumpida")}
-        fuera = [x.caja.id for x in r.piezas if x.caja.id in cortadas and x.destino != "rechazo"]
-        filas += [
-            ("Parada: las máquinas, quietas a los 0,5 s", f"{f(q.maquinas_mm, 4)} mm {q.cual}", q.maquinas_mm < QUIETA_MM),
-            ("Parada: las cajas, quietas 1 s después (< 1 mm/s)", f"{f(q.cajas * 1000, 3)} mm/s; se corren {f(q.corrida_mm)} mm al asentarse", q.cajas < QUIETA),
-            ("Parada: las ventosas no sueltan nada", f"{len(sueltas)}; {len(al_frenar)} apoyadas al frenar; en la última, cargados: {', '.join(cargados) or 'ninguno'}", not sueltas and len(cargados) >= 2),
-            ("Parada: la caja que se pesaba va a la tolva", f"{len(cortadas)} interrumpidas, {len(fuera)} fuera de la tolva", not fuera if cortadas else None),
-            ("Después del reinicio salen kits completos", f"{len(despues)} kits", len(despues) > 0),
-        ]
+        filas += filas_parada(u, q, r)
     print(f"{u.nombre}, {f(u.duracion, 0)} s, {reloj:.0f} s de reloj\n\n| Criterio | Medido | ¿Cumple? |\n| --- | --- | --- |")
     for a, b, ok in filas:
         print(f"| {a} | {b} | {'sin medir' if ok is None else 'sí' if ok else '**no**'} |")

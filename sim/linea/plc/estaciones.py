@@ -195,6 +195,8 @@ def de_bandejas(ci, perfil_c2, scara) -> dict[str, object]:
             return TRABAJANDO, "pasa un kit a C2"
         if any(p.estado == "cambiando" for p in pu):
             return TRABAJANDO, "pone una bandeja vacía"
+        if any(p.horquilla.en(p.t)[1] for p in pu):
+            return TRABAJANDO, "busca una bandeja vacía"
         if any(p.estado == "llenando" for p in pu):
             return ESPERA, "los kits no están completos"
         if any(p.estado == "espera_bandeja" for p in pu):
@@ -221,6 +223,8 @@ def de_bandejas(ci, perfil_c2, scara) -> dict[str, object]:
             return TRABAJANDO, "entra una pila de vacías"
         if torre.estado == "soltando":
             return TRABAJANDO, "suelta una bandeja"
+        if repo.estado in ("llevando", "entrando"):
+            return TRABAJANDO, "trae una pila de vacías"
         if torre.estado == "sin_bandejas":
             return ESPERA, "no quedan bandejas vacías"
         return (ESPERA, "quedan pocas bandejas") if torre.alerta else (ESPERA, "los puestos tienen sus bandejas")

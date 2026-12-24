@@ -1,0 +1,150 @@
+"""Criterio de la línea con la torre de bandejas y los puestos de armado (F7), sobre la simulación.
+
+Uso (desde la raíz del repo):
+    sim/.venv/Scripts/python scripts/criterio_torre.py universos/linea-torre.json [--duracion 60] [--semilla 1] [--paradas 40 95.5]
+
+Una sola corrida, mirada en cada paso, mide lo que piden F3 (estados y paradas), F4 (SCARA) y F5 (palet), y lo propio
+de los puestos. `--semilla N` suma N a las semillas de las cajas y `--paradas` agrega una parada de emergencia en cada
+instante, con el reinicio 4 s después. Sin opciones compara con el guion de salidas/guiones/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "sim"))
+sys.path.insert(0, str(RAIZ / "scripts"))
+
+from criterio_f1 import clasificacion  # noqa: E402
+from criterio_f3 import DE_LOS_PUESTOS, Movimiento, Quietud, filas_parada  # noqa: E402
+from criterio_f4 import LUZ_MIN, NO_VA, Mirada, coma, filas_scara  # noqa: E402
+from criterio_f5 import MiradaPalet, filas_paletizador  # noqa: E402
+from criterio_f6 import PAUSA_KITS, pausa  # noqa: E402
+from linea.escena import disposicion  # noqa: E402
+from linea.escena.linea import correr_linea  # noqa: E402
+from linea.escena.universo import cargar  # noqa: E402
+from linea.guion.formato import armar_linea  # noqa: E402
+from linea.plc.emergencia import Parada  # noqa: E402
+
+RITMO_MIN = 10.0                     # kits por minuto, el de F4
+KIT_MAX, KIT_GIRO_MAX = 2.0, 1.0     # mm y grados
+C2_MAX = 1.5                         # mm, una bandeja respecto de su lugar en C2
+
+
+class MiradaDelta(Mirada):
+    """A cuánto pasa el delta de los mecanismos de los puestos, de la torre y de sus columnas y guías."""
+
+    ROBOT = "delta"
+    CADA_LUZ = 4
+
+    def _preparar(self, m, activas, soportes) -> None:
+        super()._preparar(m, activas, soportes)
+        cuerpos = {m.body(n).id for n in DE_LOS_PUESTOS if n != "torre_empujador"}
+        self.ajenos = np.array([g for g in range(m.ngeom) if m.geom_bodyid[g] in cuerpos or self.nombre[g].endswith("_columna")
+                                or self.nombre[g].startswith("torre_guia_")])
+
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
+        if self.scara is None:
+            self._preparar(m, activas, soportes)
+        self.k += 1
+        if self.k % self.CADA_LUZ == 0:
+            self._luces("delta", self.propios, self.ajenos, t, m, d)
+
+
+def filas_puestos(u, disp, delta: MiradaDelta, r) -> list[tuple]:
+    f, cont, circuito = coma, r.contadores, r.final
+    lugares = [set(l) for l in u.lugares]
+    malos = [k for k in r.kits if len(k["cajas"]) != len(lugares) or not all(sum(c["formato"] in l for c in k["cajas"]) == 1 for l in lugares)]
+    cajas = [c for k in r.kits for c in k["cajas"]]
+    err = max((1000 * math.hypot(*c["error"]) for c in cajas), default=math.nan)
+    giro = max((abs(math.degrees(c["giro"])) for c in cajas), default=math.nan)
+    por_puesto = [sum(k["puesto"] == p for k in r.kits) for p in range(len(disp.bandejas.centros))]
+    recetas = {tuple(sorted(c["formato"] for c in k["cajas"])) for k in r.kits}
+    quieto = pausa([k["t"] for k in r.kits], u.duracion)
+    bandejas = [p for p in r.soportes if p.forma == "bandeja"]
+    total = u.soportes["bandeja"].grupo
+    quedan = [p for p in bandejas if p.desaparece == u.duracion]
+    torre = next(e for e in r.estaciones if e.nombre == "torre").cambios
+    vacia = sum(b - a for (a, _, m), b in zip(torre, [*(c[0] for c in torre[1:]), u.duracion]) if m == "no quedan bandejas vacías")
+    minimo = min(n for _, n in circuito.en_torre)
+    c2 = max((1000 * abs(x) for _, x in r.errores_indexado), default=math.nan)
+    luz = delta.luz["delta"]
+    pesos = clasificacion(u, r)
+    return [
+        ("Cada kit lleva una caja chica, una mediana y una grande", f"{len(r.kits)} kits, {len(malos)} mal; {len(recetas)} de {len(u.recetas)} recetas", not malos if r.kits else None),
+        ("Kits en su lugar (< 2 mm, < 1°)", f"{f(err)} mm, {f(giro)}°", err < KIT_MAX and giro < KIT_GIRO_MAX if cajas else None),
+        ("Los cuatro puestos trabajan", " / ".join(map(str, por_puesto)) + " kits", min(por_puesto) > 0 if len(r.kits) > 20 else None),
+        ("Un kit sin terminar no frena la línea", f"lo más que pasó sin que saliera uno, {f(quieto, 1)} s", quieto < PAUSA_KITS if r.kits else None),
+        ("Ninguna bandeja se pierde", f"{len(quedan)} de {total} al terminar", len(quedan) == len(bandejas) == total),
+        ("La torre se repone sola y no se vacía", f"{cont['final_reposiciones']} reposiciones, {cont['final_alertas_bandejas']} alertas; mínimo {minimo} bandejas; {f(vacia, 1)} s vacía",
+         vacia == 0 if cont["final_reposiciones"] else None),
+        ("Bandejas y cajas de envío en su lugar en C2 y C3 (< 1,5 mm)", f"{f(c2)} mm", c2 < C2_MAX),
+        ("El delta pasa a 10 mm o más de los puestos y la torre", f"{f(1000 * luz[0], 1)} mm ({luz[1]} y {luz[2]}, {f(luz[3])} s)", luz[0] >= LUZ_MIN),
+        ("Todas las cajas fuera de peso van a rechazo, y solo ellas", f"{pesos['pesadas']} pesadas, {pesos['fuera_en_tolva']} de {pesos['fuera_de_tolerancia']} fuera de peso en la tolva, "
+         f"{pesos['dentro_en_tolva']} buenas rechazadas, {pesos['cerca_del_limite']} en el límite", not pesos["mal_clasificadas"] if pesos["fuera_de_tolerancia"] else None),
+    ]
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("universo")
+    ap.add_argument("--duracion", type=float)
+    ap.add_argument("--semilla", type=int, default=0)
+    ap.add_argument("--paradas", type=float, nargs="*", default=[])
+    args = ap.parse_args()
+    u = cargar(args.universo)
+    if not u.lugares:
+        ap.error("el universo no tiene puestos de armado")
+    otra = args.duracion is not None or args.semilla or args.paradas
+    u = dataclasses.replace(u, duracion=args.duracion or u.duracion, generador=dataclasses.replace(u.generador, semilla=u.generador.semilla + args.semilla),
+                            paradas=tuple(Parada(t, t + 2, t + 3, t + 4) for t in args.paradas) or u.paradas)
+    disp = disposicion.cargar(u.disposicion)
+    scara, palet, delta, quietud, mov = Mirada(u), MiradaPalet(u, disp), MiradaDelta(u), Quietud(u.paradas), Movimiento(u)
+
+    def mirar(*x):
+        for ojo in (scara, palet, delta, quietud, mov):
+            ojo(*x)
+    t0 = time.perf_counter()
+    r = correr_linea(u, observador=mirar)
+    reloj = time.perf_counter() - t0
+    datos = armar_linea(r).a_bytes()
+    sha = hashlib.sha256(datos).hexdigest()
+    ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
+    igual = NO_VA if otra else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
+    mal, minutos = mov.sin_trabajar(r), u.duracion / 60
+    ritmo, mb = len(r.kits) / minutos, len(datos) / 1e6 / minutos
+    filas = [
+        *(("Puestos", *x) for x in filas_puestos(u, disp, delta, r)),
+        ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), ritmo >= RITMO_MIN),
+        ("Estados", "Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {coma(v[0], 3)} s)" for n, v in mal.items())
+         or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),
+        *(("SCARA", *x) for x in filas_scara(u, disp, scara, r)),
+        *(("Palet", *x) for x in filas_paletizador(u, palet, r)),
+        *(("Parada", a.removeprefix("Parada: ").capitalize(), b, c) for a, b, c in (filas_parada(u, quietud, r) if u.paradas else ())),
+        ("Guion", "Menos de 0,5 MB por minuto", f"{coma(mb, 3)} MB", mb < 0.5),
+        ("Guion", "Idéntico al repetir", sha[:16], igual),
+    ]
+    nombre = f"{u.nombre}-s{args.semilla}{'-paradas' if args.paradas else ''}{f'-{u.duracion:.0f}s' if args.duracion else ''}"
+    print(f"{nombre}: {coma(u.duracion, 0)} s, {reloj:.0f} s de reloj\n\n| | Criterio | Medido | ¿Cumple? |\n| --- | --- | --- | --- |")
+    for z, a, b, ok in filas:
+        print(f"| {z} | {a} | {b} | {ok if ok == NO_VA else '**sin medir**' if ok is None else 'sí' if ok else '**no**'} |")
+    print(f"\n{len(r.kits)} kits, {r.contadores['final_kits']} encajonados, {len(r.final.cierres)} cajas de envío cerradas; "
+          f"quedan {r.contadores['final_planchas_quedan']} planchas.")
+    sal = RAIZ / "salidas" / "criterio" / f"{nombre}-torre.json"
+    sal.write_text(json.dumps({"criterio": filas, "sin_trabajar": mal, "contadores": r.contadores}, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
+    return 0 if all(ok for *_, ok in filas) else 1           # lo que no se midió no está cumplido
+
+
+if __name__ == "__main__":
+    sys.exit(main())

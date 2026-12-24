@@ -15,8 +15,9 @@ import numpy as np
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(RAIZ / "sim"))
+sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts")]
 
+from criterio_f3 import Movimiento  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
@@ -530,12 +531,15 @@ def corta(torre, tmp_path_factory):
                                 "bandejas": {"en_torre": 4, "apiladas": 8}}), encoding="utf-8")
     sop = {**torre.soportes, "bandeja": dataclasses.replace(torre.soportes["bandeja"], grupo=20)}
     vistas = []
+    corta_ = dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS)
+    mov = Movimiento(corta_)
 
-    def mirar(t, m, d, *_):
+    def mirar(t, m, d, *piezas):
+        mov(t, m, d, *piezas)
         if round(t * 1000) % 50 == 0:
             vistas.append((t, d.qpos.copy()))
-    r = correr_linea(dataclasses.replace(torre, disposicion=ruta, soportes=sop, duracion=32.0, paradas=PARADAS), mirar)
-    r.vistas = vistas
+    r = correr_linea(corta_, mirar)
+    r.vistas, r.movimiento = vistas, mov
     return r
 
 
@@ -589,6 +593,13 @@ def test_el_guion_mueve_los_mecanismos_como_la_simulacion(corta):
     torre_js, bandeja = enc["torre"], enc["formas"]["bandeja"]
     assert torre_js["aviso"] == 3 and torre_js["bandejas"][0] == [0.0, 4] and max(n for _, n in torre_js["bandejas"]) >= 10
     assert bandeja["tipo"] == "compuesta" and len(bandeja["partes"]) == 2
+
+
+def test_nada_se_mueve_sin_que_su_estacion_figure_trabajando(corta):
+    """También las horquillas, que buscan bandejas mientras se llenan los kits, y la pila que va a la torre."""
+    mov = corta.movimiento
+    assert {"puestos", "torre", "apilador", "c2"} <= {x for n in mov.tramos for x in (n if isinstance(n, tuple) else (n,))}
+    assert mov.sin_trabajar(corta) == {}
 
 
 def test_estaciones_y_senales_de_los_puestos(corta):
