@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import mujoco
 import numpy as np
@@ -14,9 +15,13 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "sim"))
+sys.path.insert(0, str(RAIZ / "scripts"))
 
+from criterio_f4 import LUZ_MIN  # noqa: E402
+from criterio_f5 import MiradaPalet  # noqa: E402
 from linea.cinematica.brazos import Recorrido  # noqa: E402
 from linea.escena import disposicion as dm  # noqa: E402
+from linea.escena import final  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
@@ -165,6 +170,75 @@ def test_los_limites_del_paletizador_se_respetan_y_no_lo_frenan(u):
             if a[2] == b[2] == 0.98:                         # los traslados de verdad van por arriba
                 assert T == T0
             assert EJES_PALETIZADOR.fuera_de_recorrido(q) is None
+
+
+def _escena_del_paletizador(nombre: str):
+    """La escena recién arrancada y el paletizador con su PLC, tal como los arma la línea."""
+    visto = {}
+
+    class Espia(final._Herramienta):
+        def __init__(self, m, robot, *resto):
+            super().__init__(m, robot, *resto)
+            visto[robot] = self
+
+    def guardar(t, m, d, activas, soportes=()):
+        visto["m"], visto["d"] = m, d
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(final, "_Herramienta", Espia)
+        r = correr_linea(dataclasses.replace(cargar(RAIZ / f"universos/{nombre}.json"), duracion=0.01), observador=guardar)
+    return r.universo, visto["m"], visto["d"], visto["paletizador"]
+
+
+@pytest.mark.parametrize("nombre, cajas", [("linea-suelto", 18), ("linea-canto", 9)])
+def test_el_paletizador_arma_un_palet_sin_chocar(nombre, cajas):
+    """Un palet entero, con su PLC y la caja colgada de la ventosa, sin simular el resto de la línea."""
+    u, m, d, herr = _escena_del_paletizador(nombre)
+    pale, mira = herr.plc, MiradaPalet(u, dm.cargar(u.disposicion))
+    b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "caja_cerrada_00")
+    q, colgada = m.jnt_qposadr[m.body_jntadr[b]], u.soportes["caja_envio"].medidas[2] / 2 + 0.0005
+    lejos = d.qpos[q:q + 3].copy()
+    caja = NS(pieza=NS(forma=final.CERRADA, caja=NS(id=0)), cuerpo=NS(body=b), estado="paletizador")
+    pale.e.caja, k, recorrido = True, 0, []
+    while pale.palets == 0:
+        t = k * 0.01
+        assert t < 200
+        pale.e.tomada = pale.vacio
+        pale.scan(t)
+        herr.mover(k, t, 1.0, d)
+        d.qpos[q:q + 3] = d.qpos[herr.q:herr.q + 3] - (0, 0, colgada) if pale.vacio else lejos
+        d.qvel[:] = 0.0
+        mujoco.mj_fwdPosition(m, d)
+        mira(t, m, d, [], [caja] if pale.vacio else [])
+        k += 1
+    assert pale.cajas == cajas == len(mira.lugares) and pale.tomas_fallidas == 0
+    assert mira.choques == {} and all(n > 500 for n in mira.mide.values())
+    assert all(LUZ_MIN <= luz[0] < 0.5 for luz in mira.luz.values())
+    assert EJES_PALETIZADOR.fuera_de_recorrido(np.array(herr.angulos).reshape(-1, 4)) is None
+
+
+def test_un_choque_del_paletizador_se_ve():
+    """Que el criterio pueda dar mal. Contra la estructura se mide la distancia: se baja la herramienta
+    sobre C3. Contra las cajas se cuentan los contactos: se pone una adentro del brazo."""
+    u, m, d, herr = _escena_del_paletizador("linea-canto")
+    mira = MiradaPalet(u, dm.cargar(u.disposicion))
+    c3 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "c3")
+    d.qpos[herr.q:herr.q + 3] = d.geom_xpos[c3] + (0.0, 0.0, m.geom_size[c3][2] - 0.002)
+    mujoco.mj_fwdPosition(m, d)
+    for _ in range(2):
+        mira(0.0, m, d, [], [])
+    assert mira.luz["paletizador"][0] < 0 and "c3" in mira.luz["paletizador"][1:3] and mira.choques == {}
+
+    b, brazo = (mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in ("caja_cerrada_00", "paletizador_brazo"))
+    geoms = range(m.body_geomadr[b], m.body_geomadr[b] + m.body_geomnum[b])
+    for g in geoms:
+        m.geom_contype[g] = m.geom_conaffinity[g] = dm.PIEZA
+    m.body_contype[b] = m.body_conaffinity[b] = dm.PIEZA
+    q = m.jnt_qposadr[m.body_jntadr[b]]
+    d.qpos[q:q + 3] = d.geom_xpos[m.body_geomadr[brazo]]
+    mujoco.mj_fwdPosition(m, d)
+    mira(0.0, m, d, [], [])
+    assert any("paletizador_brazo" in x + y and "caja_cerrada_00" in x + y for x, y in mira.choques)
 
 
 # --- volteador: el PLC ------------------------------------------------------------------------
