@@ -1,6 +1,6 @@
 """Referencia de movimientos: que un cambio no altere cómo se mueve la línea sin querer.
 
-La vigente se fijó al cerrar F4: F1 y F2 se mueven igual que antes, y los universos `linea-*` tienen
+La vigente se fijó al cerrar F6: suma `linea-pack` y lo demás se mueve igual que en F5. Los `linea-*` tienen
 la de los cilindros del SCARA.
 
 La huella de un guion es el sha256 de todo lo que se mueve o se mide: claves de cajas y robots,
@@ -25,7 +25,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
 
-REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f5.json"
+REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f6.json"
 FUERA = ("plc", "metricas", "acomodo")
 
 

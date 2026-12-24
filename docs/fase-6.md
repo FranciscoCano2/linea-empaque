@@ -1,6 +1,6 @@
 # F6 · Modo pack simple (cierre de la v0.1)
 
-> **Estado:** consigna confirmada por el autor el 23/12/2026, con las seis decisiones como están.
+> **Estado:** a falta de los fps en el celular para cerrarla (`docs/informes/2026-12-24-r07-fase-6-modo-pack.md`). Consigna confirmada por el autor el 23/12/2026, con las seis decisiones como están; el 24/12 la corrida pasó de 10 a 13 minutos.
 
 ## Objetivo
 
@@ -49,7 +49,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Agrupadora: escena, estación del PLC y señales (`sim/linea/plc/agrupadora.py`, ver abajo) (agente: opus)
 - [x] Túnel: el grupo pasa a ser un cuerpo rígido. El film se dibuja en el reproductor (agente: sonnet)
 - [x] Cámara 2 simulada, con packs defectuosos y su rechazo (`sim/linea/plc/revision.py`, ver abajo) (agente: sonnet)
-- [ ] Universo `linea-pack`, con su disposición. Hechos, con la tolva de packs. La corrida de 10 minutos no se traba, pero no completa el palet: falta decidir cómo se resuelve (ver abajo) (agente: opus)
+- [x] Universo `linea-pack`, con su disposición y la tolva de packs. Dura 13 minutos: en 10 no completaba el palet (ver abajo) (agente: opus)
 - [x] Reproductor y HMI: packs con su film, estaciones nuevas, contadores y marcas de packs, ayuda y catálogo (`web/src/reproductor/packs.ts`) (agente: sonnet)
 - [x] `scripts/criterio_f6.py` (agente: sonnet)
 
@@ -121,7 +121,7 @@ En el código es la **cámara de packs**: `camara2` ya es la que mide la pose so
 
 1. La cámara informa el formato, cuántas cajas ve y si el film está entero.
 2. Si algo no coincide con lo que mandó el túnel, la cinta se detiene con el pack centrado frente al empujador. Con la cinta en marcha, las cajas sueltas se desarmarían contra la paleta.
-3. El empujador lo saca a la tolva de packs. El mismo haz que confirmó que llegó tiene que quedar libre; si no, la estación queda en falla.
+3. El empujador lo saca a la tolva de packs. Después, dos haces confirman que no quedó nada, uno por fila; si no, la estación queda en falla.
 4. El túnel no entrega otro pack hasta que la revisión está libre.
 
 **La reposición:** un pack rechazado se repone con un lote entero, siempre el tercero después de él. Ese lote no empieza hasta que la revisión decidió. Así, la secuencia de cajas tampoco depende acá de cuándo se decide cada rechazo.
@@ -138,7 +138,7 @@ Lo que anda:
 
 **El palet queda en 6 de 9 cajas.** La cuenta de la decisión 4 no incluía lo que queda en camino. C2 y C3 avanzan de a un paso, cuando entra algo nuevo, así que siempre quedan 5 kits en C2 y 3 cajas cerradas en C3. Pasa igual en `linea-suelto` y `linea-canto`, pero ahí cada kit tarda entre 5 y 7 s y no se nota. Acá tarda 23,7 s.
 
-Para dejar 9 cajas sobre el palet hacen falta 9 × 2 + 3 × 2 + 5 = 29 kits. Son unos 12 minutos y medio (estimado con el ritmo medido, sin correrlo).
+Para dejar 9 cajas sobre el palet hacen falta 9 × 2 + 3 × 2 + 5 = 29 kits. Son unos 12 minutos y medio. Con la corrida de 13 minutos, el palet se cambia a los 735 s.
 
 ## Cierre de la fase (al final, todo junto)
 
