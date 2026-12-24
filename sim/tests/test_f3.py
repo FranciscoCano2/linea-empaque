@@ -508,12 +508,12 @@ def test_el_pesaje_de_la_parada_va_a_rechazo_y_a_la_tolva(resultado):
     assert r.contadores["plc_sin_confirmar"] == 0 and r.contadores["aceptadas_en_tolva"] == 0
 
 
-SIN_VOLTEADOR = [n for n in ESTACIONES if n != "volteador"]      # el del canto: ver test_f5
+SUELTA = [n for n in ESTACIONES if n not in ("volteador", "agrupadora", "tunel", "revision")]      # las de una línea con cajas sueltas y acostadas
 
 
 def test_estados_durante_las_paradas(resultado):
     r = resultado["r"]
-    assert [e.nombre for e in r.estaciones] == SIN_VOLTEADOR
+    assert [e.nombre for e in r.estaciones] == SUELTA
     for e in r.estaciones:
         ts = [t for t, *_ in e.cambios]
         assert ts == sorted(ts) and ts[0] == 0
@@ -528,7 +528,7 @@ def test_guion_con_plc_se_repite_y_vuelve_igual(resultado):
     assert resultado["bytes"] == resultado["repetida"]
     plc = Guion.de_bytes(resultado["bytes"]).encabezado["plc"]
     assert plc["paradas"] == [[p.t, p.suelta, p.rearme, p.marcha] for p in (TRASLADO, INDEXADO, PESAJE)]
-    assert plc["rampa_s"] == RAMPA and [e["nombre"] for e in plc["estaciones"]] == SIN_VOLTEADOR
+    assert plc["rampa_s"] == RAMPA and [e["nombre"] for e in plc["estaciones"]] == SUELTA
     for s in plc["senales"]:
         assert POR_NOMBRE[s["nombre"]].clase in GRABADAS and s["flancos"] == sorted(s["flancos"])
     emergencia = next(s for s in plc["senales"] if s["nombre"] == "emergencia")["flancos"]
