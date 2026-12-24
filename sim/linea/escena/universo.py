@@ -5,10 +5,15 @@ La configuración que ve el usuario está en mm, g y grados; acá se pasa todo a
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
+
+from ..optimizador import acomodo as aco
+from ..plc.emergencia import Parada, TiempoMaquina
+from ..plc.encajonado import CARRERA, SUELTA_SOBRE
 
 RAIZ = Path(__file__).resolve().parents[3]
 
@@ -112,6 +117,10 @@ class GeneradorLinea:
     tasa_defectos: float
     defectos: tuple[Defecto, ...]
     grupo: dict[str, int]                # formato -> cuerpos que se reciclan
+    # formato -> cajas en cada tanda balanceada; None: cada caja se sortea sin mirar las demás
+    tanda: dict[str, int] | None = None
+    repone: bool = False                 # cada tanda agrega las cajas que rechazó la balanza
+    lote: int | None = None              # cajas aceptadas de cada lote de un solo formato (modo pack, ver `Lotes`)
 
 
 @dataclass(frozen=True)
@@ -121,12 +130,33 @@ class Indexado:
     velocidad: float                     # m/s, velocidad máxima
     aceleracion: float                   # m/s²
     desfase: float                       # s, cuándo empieza el primero
+    # a demanda: no indexa por reloj sino cuando se lo piden (C2, con el aviso de kit completo);
+    # el período queda como mínimo entre dos comienzos
+    a_demanda: bool = False
 
 
 @dataclass(frozen=True)
 class CintaU:
     velocidad: float                     # m/s (continua) o 0 si es indexada
     indexado: Indexado | None
+    # zona de una acumuladora con la lógica de acumulación sin presión; si no, la zona anda
+    # siempre, como una cinta común
+    acumula: bool = False
+
+
+@dataclass(frozen=True)
+class Encajonado:
+    """Sección "encajonado": cómo se llena y se cierra la caja de envío y cómo se paletiza."""
+    kits_por_caja: int           # si el universo no lo dice, los que da el optimizador de acomodo
+    puesto_carga: int            # puesto de C3 donde el SCARA llena la caja (en el 0 se arma)
+    puesto_cierre: int           # puesto de C3 donde está la cerradora
+    t_cierre: float              # s
+    capas_palet: int
+    cajas_cerradas: int          # cuerpos de caja cerrada (C3 y un palet entero)
+    kits_iniciales: bool         # C2 arranca con kits en las bandejas que ya pasaron por el delta
+    planchas: int                # planchas de cartón en el cargador al arrancar
+    palets_vacios: int           # palets en la pila al arrancar, además del de la estación
+    paso_kit: float | None = None        # m entre las cajas del kit; None: repartidas en la bandeja
 
 
 @dataclass(frozen=True)
@@ -140,6 +170,24 @@ class Soporte:
 
 
 @dataclass(frozen=True)
+class Pack:
+    """Modo pack: las cajas de `formatos_entrada` se juntan en una capa de `fila` × `filas` y, desde el túnel,
+    la línea trabaja con los packs de `formatos`."""
+    fila: int                    # cajas a lo largo de la cinta
+    filas: int                   # cajas a lo ancho
+    t_sellado: float             # s en el túnel
+    grupo: dict[str, int]        # formato -> cuerpos de caja suelta que se reciclan
+    semilla_defectos: int
+    tasa_defectos: float         # probabilidad de que un pack salga mal
+    defectos: dict[str, float]   # "incompleto" y "film_roto": qué parte de los defectuosos es de cada uno
+    vaciar_tolva_con: int        # su tolva se vacía al juntar tantos packs
+
+    @property
+    def cajas(self) -> int:
+        return self.fila * self.filas
+
+
+@dataclass(frozen=True)
 class UniversoLinea:
     nombre: str
     disposicion: Path
@@ -148,19 +196,49 @@ class UniversoLinea:
     muestreo_hz: float
     mu_cinta: float
     cintas: dict[str, CintaU]
+    # las cajas como van desde C1. Con volteador van de canto y en modo pack son los packs: como llegan
+    # está en `formatos_entrada`
     formatos: dict[str, Formato]
     generador: GeneradorLinea
     tolerancia_sigma: float
     asentamiento_pesaje: float           # s que se descartan desde que la caja libera S1
     ventana_pesaje: float                # s de promedio después del asentamiento
+    # qué hay al final de C1: "retiro" (F1: un retiro desde arriba mantiene la cola en
+    # `cola_objetivo`) o "delta" (desde F2: el delta arma kits; C2 indexa a demanda)
+    final_c1: str
     cola_objetivo: int
     periodo_retiro: float
+    periodo_compuerta: float             # s mínimos entre dos cajas que libera la compuerta (0: abierta)
     retiro_rechazo: float                # s en el piso hasta que se recicla una caja perdida
     vaciar_tolva_con: int                # la tolva de rechazo se vacía entera al juntar tantas cajas
     soportes: dict[str, Soporte]
+    encajonado: Encajonado | None         # SCARA, cerradora y paletizador; None: la línea termina en C2
+    paradas: tuple[Parada, ...]          # paradas de emergencia, en instantes fijos
     tol_posicion: float
     tol_giro: float
     config: dict
+    formatos_entrada: dict[str, Formato] = dataclasses.field(default_factory=dict)
+    acomodo: aco.Eleccion | None = None  # lo que eligió el optimizador (si encajona)
+    arrastre_en_la_base: bool = False    # ver `cinta.py`
+    pack: Pack | None = None
+
+    def lugares_kit(self) -> dict[str, float]:
+        """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
+        avanza), en fila y del formato más chico adelante."""
+        fmts = sorted(f for f, p in self.generador.mezcla.items() if p > 0)
+        largos = {f: 2 * self.formatos[f].medias[0] for f in fmts}
+        bandeja = self.soportes["bandeja"].medidas[0]
+        if self.encajonado is not None:
+            return aco.lugares_kit(largos, bandeja, self.encajonado.paso_kit)
+        # sin encajonado: con el mismo espacio entre cajas y hasta los bordes
+        hueco = (bandeja - sum(largos.values())) / (len(fmts) + 1)
+        if hueco <= 0:
+            raise ValueError("el kit no entra en la bandeja")
+        out, borde = {}, bandeja / 2
+        for f, L in largos.items():
+            out[f] = borde - hueco - L / 2
+            borde -= hueco + L
+        return out
 
     def config_cintas(self) -> dict[str, dict]:
         """Lo que necesita `Cintas`: velocidad inicial y mu de cada una."""
@@ -179,19 +257,58 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         med = f["medidas_mm"]
         formatos[n] = Formato(n, (med["avance"] / 2000, med["ancho"] / 2000, med["alto"] / 2000),
                               f["peso_g"] / 1000, f["sigma_g"] / 1000)
+    entran, pack = formatos, None
+    if "pack" in cfg:
+        p = cfg["pack"]
+        pack = Pack(int(p["fila"]), int(p["filas"]), float(p["t_sellado_s"]), {k: int(v) for k, v in p["grupo"].items()},
+                    int(p["defectos"]["semilla"]), float(p["defectos"]["tasa"]), {k: float(v) for k, v in p["defectos"]["tipos"].items()}, int(p["vaciar_tolva_con"]))
+        if set(pack.defectos) != {"incompleto", "film_roto"} or not math.isclose(sum(pack.defectos.values()), 1.0):
+            raise ValueError("los defectos de los packs son incompleto y film_roto, con proporciones que suman 1")
+        if g.get("lote") != pack.cajas:
+            raise ValueError(f"en modo pack la entrada es por lotes de {pack.cajas} cajas (\"lote\")")
+        formatos = {n: Formato(n, (f.medias[0] * pack.fila, f.medias[1] * pack.filas, f.medias[2]), f.peso * pack.cajas,
+                               f.sigma * math.sqrt(pack.cajas)) for n, f in formatos.items()}
+    from .disposicion import cargar as cargar_disposicion
+    disp = cargar_disposicion(_ruta(cfg["disposicion"]))
+    if (pack is None) != (disp.agrupadora is None):
+        raise ValueError("el modo pack necesita la agrupadora en la disposición, y la agrupadora solo se usa en modo pack")
     cintas = {}
     for n, c in cfg["cintas"].items():
         ix = c.get("indexado")
-        cintas[n] = CintaU(
+        cu = CintaU(
             float(c.get("velocidad_m_s", 0.0)),
             None if ix is None else Indexado(ix["paso_mm"] / 1000, float(ix["periodo_s"]), float(ix["velocidad_m_s"]),
-                                             float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0))),
+                                             float(ix["aceleracion_m_s2"]), float(ix.get("desfase_s", 0.0)),
+                                             bool(ix.get("a_demanda", False))),
+            bool(c.get("acumulacion", False)),
         )
+        acu = disp.acumuladoras.get(n)
+        if acu is None:
+            if cu.acumula:
+                raise ValueError(f"la cinta {n} no tiene zonas en la disposición: no puede acumular")
+            cintas[n] = cu
+            continue
+        if cu.indexado is not None:
+            raise ValueError(f"la cinta {n} tiene zonas: no puede ser indexada")
+        # una acumuladora es una cinta por zona, todas con la misma velocidad de marcha
+        for nz in acu.zonas:
+            cintas[nz] = cu
     mezcla = {k: float(v) for k, v in g["mezcla"].items()}
     if set(mezcla) - set(formatos):
         raise ValueError(f"la mezcla usa formatos que no están definidos: {set(mezcla) - set(formatos)}")
     if not math.isclose(sum(mezcla.values()), 1.0, abs_tol=1e-9):
         raise ValueError("las proporciones de la mezcla tienen que sumar 1")
+    tanda = None
+    if g.get("reponer_rechazos") and g.get("tanda") is None:
+        raise ValueError("reponer los rechazos necesita una entrada por tandas")
+    if g.get("tanda") is not None:
+        tanda = {k: round(p * int(g["tanda"])) for k, p in mezcla.items()}
+        if int(g["tanda"]) <= 0 or any(not math.isclose(n, mezcla[k] * int(g["tanda"]), abs_tol=1e-6)
+                                       for k, n in tanda.items()):
+            raise ValueError(f"una tanda de {g['tanda']} cajas no da cantidades enteras con la mezcla")
+    lote = g.get("lote")
+    if lote is not None and (tanda is not None or int(lote) <= 0):
+        raise ValueError("el lote es de una caja o más y no se combina con las tandas: cada uno repone sus rechazos")
     d = g["defectos"]
     defectos = tuple(Defecto(n, float(v["peso_relativo"]), float(v["proporcion"])) for n, v in d["tipos"].items())
     if defectos and not math.isclose(sum(x.proporcion for x in defectos), 1.0, abs_tol=1e-9):
@@ -201,8 +318,25 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         med = s["medidas_mm"]
         soportes[n] = Soporte(s["cinta"], (med["avance"] / 1000, med["ancho"] / 1000, med["alto"] / 1000),
                               s.get("pared_mm", 0) / 1000, s["peso_g"] / 1000, int(s["grupo"]))
+    encajonado = None
+    if "encajonado" in cfg:
+        e = cfg["encajonado"]
+        encajonado = Encajonado(int(e.get("kits_por_caja", 0)), int(e["puesto_carga"]), int(e["puesto_cierre"]), float(e["t_cierre_s"]),
+                                int(e["capas_palet"]), int(e["cajas_cerradas"]), bool(e.get("kits_iniciales", False)),
+                                int(e["planchas"]), int(e["palets_vacios"]),
+                                e["paso_kit_mm"] / 1000 if "paso_kit_mm" in e else None)
     fc1 = cfg["final_c1"]
-    return UniversoLinea(
+    if fc1.get("estacion", "retiro") not in ("retiro", "delta"):
+        raise ValueError(f"final_c1: estación desconocida {fc1['estacion']!r}")
+    if fc1.get("estacion") == "delta" and not cintas["c2"].indexado.a_demanda:
+        raise ValueError("con el delta al final de C1, C2 indexa a demanda (\"a_demanda\": true)")
+    if fc1.get("estacion") == "delta" and not cfg["cintas"]["c1"].get("acumulacion", False):
+        raise ValueError("con el delta al final de C1, C1 acumula sin presión (\"acumulacion\": true)")
+    paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
+                    for p in cfg.get("paradas", ()))
+    TiempoMaquina(paradas)                               # valida el orden de los pasos
+    u = UniversoLinea(
+        paradas=paradas,
         nombre=cfg["nombre"],
         disposicion=_ruta(cfg["disposicion"]),
         duracion=float(cfg["duracion_s"]),
@@ -222,16 +356,52 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             tasa_defectos=float(d["tasa"]),
             defectos=defectos,
             grupo={k: int(v) for k, v in g["grupo"].items()},
+            tanda=tanda,
+            repone=bool(g.get("reponer_rechazos", False)),
+            lote=None if lote is None else int(lote),
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,
         ventana_pesaje=cfg["balanza"]["ventana_ms"] / 1000,
-        cola_objetivo=int(fc1["cola_objetivo"]),
-        periodo_retiro=float(fc1["periodo_retiro_s"]),
+        final_c1=fc1.get("estacion", "retiro"),
+        cola_objetivo=int(fc1.get("cola_objetivo", 0)),
+        periodo_retiro=float(fc1.get("periodo_retiro_s", 0.0)),
+        periodo_compuerta=float(cfg["compuerta"]["periodo_min_s"]),
         retiro_rechazo=float(cfg["retiro_perdidas_s"]),
         vaciar_tolva_con=int(cfg["vaciar_tolva_con"]),
         soportes=soportes,
+        encajonado=encajonado,
         tol_posicion=tol["posicion_mm"] / 1000,
         tol_giro=math.radians(tol["giro_grados"]),
         config=cfg,
+        formatos_entrada=entran,
+        arrastre_en_la_base=bool(cfg.get("arrastre_en_la_base", False)),
+        pack=pack,
     )
+    return u if encajonado is None else _acomodar(u, disp.volteador is not None)
+
+
+def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
+    """El optimizador elige cómo van las cajas en la de envío, y la línea se arma para eso: con
+    volteador si van de canto."""
+    envio = u.soportes["caja_envio"]
+    largo, ancho, alto = envio.medidas
+    medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in sorted(f for f, p in u.generador.mezcla.items() if p > 0)}
+    lugares = aco.lugares_por_orientacion(medidas, u.soportes["bandeja"].medidas[0], u.encajonado.paso_kit)
+    eleccion = aco.elegir(medidas, lugares, (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
+    elegido = eleccion.elegido
+    if (elegido.orientacion == "canto") != hay_volteador:
+        raise ValueError(f"universo {u.nombre}: conviene poner las cajas {'de canto' if elegido.orientacion == 'canto' else 'acostadas'} "
+                         f"({elegido.kits} kits por caja de envío) y la disposición {'tiene' if hay_volteador else 'no tiene'} volteador")
+    kits = u.encajonado.kits_por_caja or elegido.kits
+    if kits > elegido.kits:
+        raise ValueError(f"la receta pide {kits} kits por caja de envío y entran {elegido.kits}")
+    formatos = u.formatos if elegido.orientacion == "acostada" else {
+        n: dataclasses.replace(f, medias=aco.orientar(f.medias, elegido.orientacion)) for n, f in u.formatos.items()}
+    u = dataclasses.replace(u, formatos=formatos, acomodo=eleccion, encajonado=dataclasses.replace(u.encajonado, kits_por_caja=kits))
+    l = u.lugares_kit()                  # con la orientación elegida, la separación de la receta tiene que entrar
+    d = aco.desnivel({f: tuple(2 * v for v in formatos[f].medias) for f in l}, l)
+    if elegido.capas > 1 and d + SUELTA_SOBRE > CARRERA:
+        raise ValueError(f"universo {u.nombre}: en la segunda capa las bases quedan a {d * 1000:.0f} mm de desnivel y los "
+                         f"cilindros del SCARA tienen {CARRERA * 1000:.0f} mm de carrera")
+    return u

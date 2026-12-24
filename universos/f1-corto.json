@@ -104,6 +104,7 @@
     "grupo": { "F1": 30, "F2": 30 }
   },
   "balanza": { "tolerancia_sigma": 3, "asentamiento_ms": 5, "ventana_ms": 100 },
+  "compuerta": { "periodo_min_s": 0.0 },
   "final_c1": {
     "cola_objetivo": 10,
     "periodo_retiro_s": 0.45

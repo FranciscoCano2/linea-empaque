@@ -1,0 +1,178 @@
+{
+  "version": 2,
+  "nombre": "linea-suelto",
+  "descripcion": "La línea completa en modo suelto: pesaje y rechazo, delta que arma kits de una caja de cada formato, SCARA que encajona 4 kits por caja de envío, cerradora y paletizador. 10 min.",
+  "disposicion": "modelos/disposiciones/en-u-completa.json",
+  "duracion_s": 600,
+  "paso_s": 0.001,
+  "muestreo_hz": 100,
+  "mu_cinta": 0.6,
+  "cintas": {
+    "c1_entrada": {
+      "velocidad_m_s": 0.2
+    },
+    "espaciadora": {
+      "velocidad_m_s": 0.5
+    },
+    "balanza": {
+      "velocidad_m_s": 0.5
+    },
+    "salida": {
+      "velocidad_m_s": 0.5
+    },
+    "c1": {
+      "velocidad_m_s": 0.25,
+      "acumulacion": true
+    },
+    "retorno": {
+      "velocidad_m_s": 0.25
+    },
+    "c2": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 360,
+        "periodo_s": 1.0,
+        "velocidad_m_s": 0.6,
+        "aceleracion_m_s2": 2.0
+      }
+    },
+    "vuelta": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 810,
+        "periodo_s": 1.2,
+        "velocidad_m_s": 1.0,
+        "aceleracion_m_s2": 3.0
+      }
+    },
+    "c3": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 500,
+        "periodo_s": 1.5,
+        "velocidad_m_s": 0.5,
+        "aceleracion_m_s2": 1.5
+      }
+    }
+  },
+  "formatos": {
+    "F1": {
+      "medidas_mm": {
+        "avance": 60,
+        "ancho": 100,
+        "alto": 20
+      },
+      "peso_g": 25,
+      "sigma_g": 1
+    },
+    "F2": {
+      "medidas_mm": {
+        "avance": 80,
+        "ancho": 120,
+        "alto": 30
+      },
+      "peso_g": 45,
+      "sigma_g": 1.5
+    },
+    "F3": {
+      "medidas_mm": {
+        "avance": 100,
+        "ancho": 140,
+        "alto": 40
+      },
+      "peso_g": 80,
+      "sigma_g": 2
+    }
+  },
+  "generador": {
+    "semilla": 20261212,
+    "cinta": "c1_entrada",
+    "borde_trasero_mm": 10,
+    "mezcla": {
+      "F1": 0.3333333333333333,
+      "F2": 0.3333333333333333,
+      "F3": 0.33333333333333337
+    },
+    "tanda": 30,
+    "reponer_rechazos": true,
+    "hueco_mm": [
+      150,
+      230
+    ],
+    "desvio_lateral_mm": 5,
+    "desvio_giro_grados": 2,
+    "defectos": {
+      "tasa": 0.05,
+      "tipos": {
+        "sin_prospecto": {
+          "peso_relativo": -0.15,
+          "proporcion": 0.3333333333333333
+        },
+        "sin_blister": {
+          "peso_relativo": -0.4,
+          "proporcion": 0.3333333333333333
+        },
+        "sobrepeso": {
+          "peso_relativo": 0.15,
+          "proporcion": 0.3333333333333334
+        }
+      }
+    },
+    "grupo": {
+      "F1": 40,
+      "F2": 40,
+      "F3": 40
+    }
+  },
+  "balanza": {
+    "tolerancia_sigma": 3,
+    "asentamiento_ms": 5,
+    "ventana_ms": 70
+  },
+  "compuerta": {
+    "periodo_min_s": 0.9
+  },
+  "final_c1": {
+    "estacion": "delta"
+  },
+  "retiro_perdidas_s": 3.0,
+  "vaciar_tolva_con": 6,
+  "soportes": {
+    "bandeja": {
+      "cinta": "c2",
+      "medidas_mm": {
+        "avance": 320,
+        "ancho": 200,
+        "alto": 15
+      },
+      "peso_g": 80,
+      "grupo": 12
+    },
+    "caja_envio": {
+      "cinta": "c3",
+      "medidas_mm": {
+        "avance": 390,
+        "ancho": 320,
+        "alto": 80
+      },
+      "pared_mm": 4,
+      "peso_g": 180,
+      "grupo": 4
+    }
+  },
+  "tolerancia_guion": {
+    "posicion_mm": 0.5,
+    "giro_grados": 0.5
+  },
+  "encajonado": {
+    "kits_por_caja": 4,
+    "puesto_carga": 1,
+    "puesto_cierre": 2,
+    "t_cierre_s": 2.0,
+    "capas_palet": 2,
+    "cajas_cerradas": 24,
+    "kits_iniciales": false,
+    "planchas": 40,
+    "palets_vacios": 3
+  }
+}

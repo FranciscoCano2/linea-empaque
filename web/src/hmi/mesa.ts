@@ -1,0 +1,261 @@
+// La HMI: la escena arriba y una mesa de control abajo, con el mando de la reproducción, el
+// registrador de estaciones y el histograma de pesos. Los guiones sin la sección `plc` se ven sin
+// el registrador, y los que no pesan, sin el histograma.
+
+import type { Encabezado } from '../reproductor/guion';
+import { contadores } from '../reproductor/movimientos';
+import { pasoEn } from '../reproductor/plc';
+import type { Reloj } from '../reproductor/reloj';
+import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproductor/resumen';
+import { Acomodo } from './acomodo';
+import { Ayuda } from './ayuda';
+import { Pesos } from './pesos';
+import { Registrador } from './registrador';
+import { crear, escribir, minutos } from './util';
+
+const NOMBRE_HITO: Record<TipoHito, string> = {
+  rechazo: 'Caja rechazada',
+  interrumpido: 'Pesaje interrumpido por la parada',
+  pack: 'Pack rechazado',
+  cierre: 'Caja de envío cerrada',
+  palet: 'Palet completo',
+  parada: 'Parada de emergencia',
+  marcha: 'Vuelve la marcha',
+};
+const PASOS = [
+  ['parada', 'Frena todo'],
+  ['liberada', 'Se suelta el pulsador'],
+  ['rearmada', 'Se rearma'],
+  ['arrancando', 'Vuelve la marcha'],
+] as const;
+const VELOCIDADES = [0.25, 0.5, 1, 2, 4];
+
+interface Universo {
+  nombre: string;
+  titulo: string;
+  descripcion: string;
+  duracion_s: number;
+}
+
+export class Mesa {
+  /** Donde va el dibujo de la línea. */
+  readonly escena = crear('div', 'escena');
+  readonly registrador?: Registrador;
+  private readonly pesos?: Pesos;
+  private readonly numeros: { el: HTMLElement; valor: (t: number) => number }[] = [];
+  private readonly marcha: HTMLButtonElement;
+  private readonly barra: HTMLInputElement;
+  private readonly tiempo: HTMLElement;
+  private readonly aviso: HTMLElement;
+  private readonly diagnostico: HTMLElement;
+  private readonly ayuda: Ayuda;
+  private paso = 'marcha';
+  private cuadros = 0;
+  private desde = performance.now();
+  fpsMedidos = 0;
+
+  constructor(private readonly app: HTMLElement, private readonly reloj: Reloj, private readonly enc: Encabezado, private readonly bytes: number) {
+    app.append(this.escena);
+    if (enc.packs) app.dataset.modo = 'pack';
+    app.insertAdjacentHTML(
+      'beforeend',
+      `<div class="universo">
+         <h1></h1><button type="button" class="enlace" aria-expanded="false" hidden>Cambiar</button>
+         <ul hidden></ul>
+       </div>
+       <dl class="cuentas"></dl>
+       <div class="aviso" hidden role="status"><strong>Parada de emergencia</strong><ol></ol></div>
+       <div class="diagnostico"><output hidden></output><button type="button" class="enlace" aria-expanded="false">Diagnóstico</button></div>
+       <section class="mesa" aria-label="Mesa de control">
+         <div class="mando">
+           <button type="button" class="tecla marcha"></button>
+           <button type="button" class="tecla salto" data-hacia="-1" aria-label="Ir al suceso anterior" title="Suceso anterior"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z"/></svg></button>
+           <button type="button" class="tecla salto" data-hacia="1" aria-label="Ir al suceso siguiente" title="Suceso siguiente"><svg viewBox="0 0 16 16"><path d="M13 2v12M3 2l8 6-8 6z"/></svg></button>
+           <div class="barra"><div class="marcas" aria-hidden="true"></div><input type="range" name="tiempo" min="0" max="${reloj.duracion}" step="0.01" value="0" aria-label="Tiempo" /></div>
+           <span class="tiempo"></span>
+           <select class="tecla" name="velocidad" aria-label="Velocidad">${VELOCIDADES.map((v) => `<option value="${v}"${v === 1 ? ' selected' : ''}>×${String(v).replace('.', ',')}</option>`).join('')}</select>
+         </div>
+         <nav class="solapas" aria-label="Paneles"></nav>
+       </section>`,
+    );
+    this.marcha = this.$('.marcha');
+    this.barra = this.$('.barra input');
+    this.tiempo = this.$('.tiempo');
+    this.aviso = this.$('.aviso');
+    this.diagnostico = this.$('.diagnostico output');
+    const mesa = this.$('.mesa');
+    if (enc.plc) mesa.append((this.registrador = new Registrador(enc.plc, reloj.duracion)).raiz);
+    if (enc.pesajes && enc.config) mesa.append((this.pesos = new Pesos(enc)).raiz);
+    if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
+    this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
+    if (enc.pesajes) this.armarCuentas();
+    this.armarMando();
+    this.armarSolapas();
+    this.armarDiagnostico();
+    this.ayuda = new Ayuda(app, (cual) => this.ver(cual));
+    this.$('.universo ul').before(this.ayuda.boton);
+    this.armarUniversos().catch(() => undefined); // sin catálogo queda el nombre del guion
+  }
+
+  private $<T extends HTMLElement>(sel: string): T {
+    return this.app.querySelector<T>(sel)!;
+  }
+
+  private armarCuentas(): void {
+    const c = contadores(this.enc);
+    const cuentas: [string, (t: number) => number, string?][] = [
+      ['cajas pesadas', (t) => c(t).aceptadas + c(t).rechazadas],
+      ['rechazadas', (t) => c(t).rechazadas],
+    ];
+    if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push(['pesajes interrumpidos', (t) => c(t).interrumpidas ?? 0, 'extra']);
+    if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], ['packs rechazados', (t) => c(t).packsRechazados ?? 0]);
+    if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
+    if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
+    for (const [texto, valor, clase] of cuentas) {
+      const el = crear('dd');
+      const par = crear('div', clase);
+      par.append(el, crear('dt', '', texto));
+      this.$('.cuentas').append(par);
+      this.numeros.push({ el, valor });
+    }
+  }
+
+  private armarMando(): void {
+    const { reloj, barra } = this;
+    const alternar = (): boolean => (reloj.reproduciendo = !reloj.reproduciendo);
+    this.marcha.addEventListener('click', alternar);
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'Space' || (e.target as HTMLElement).closest('button, select, a')) return;
+      e.preventDefault();
+      alternar();
+    });
+    barra.addEventListener('input', () => reloj.saltar(Number(barra.value)));
+    const SALTOS: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }; // s
+    barra.addEventListener('keydown', (e) => {
+      const ds = SALTOS[e.key];
+      if (!ds) return;
+      e.preventDefault();
+      reloj.saltar(Math.min(Math.max(reloj.t + ds, 0), reloj.duracion));
+    });
+    const lista = hitos(this.enc);
+    for (const b of this.app.querySelectorAll<HTMLButtonElement>('.salto')) {
+      b.addEventListener('click', () => {
+        const h = hitoVecino(lista, reloj.t, b.dataset.hacia === '1' ? 1 : -1, reloj.reproduciendo ? reloj.velocidad : undefined);
+        if (h) reloj.saltar(h.t);
+      });
+    }
+    const vel = this.$<HTMLSelectElement>('.mando select');
+    vel.addEventListener('change', () => (reloj.velocidad = Number(vel.value)));
+    for (const h of lista) {
+      if (h.tipo === 'marcha') continue; // está a la vista en el registrador
+      const m = crear('i', `marca ${h.tipo}`);
+      m.style.left = `${(100 * h.t) / reloj.duracion}%`;
+      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? ` ${h.detalle}` : ''}, ${minutos(h.t)}`;
+      this.$('.marcas').append(m);
+    }
+  }
+
+  /** En el celular se ve un panel por vez, o ninguno. */
+  private armarSolapas(): void {
+    const paneles: [string, string][] = [];
+    if (this.registrador) paneles.push(['estaciones', 'Estaciones']);
+    if (this.pesos) paneles.push(['pesos', 'Pesos']);
+    if (this.enc.acomodo) paneles.push(['acomodo', 'Acomodo']);
+    if (!paneles.length) return;
+    paneles.push(['nada', 'Solo la línea']);
+    const nav = this.$('.solapas');
+    for (const [clave, texto] of paneles) {
+      const b = crear('button', '', texto);
+      b.type = 'button';
+      b.dataset.ver = clave;
+      b.addEventListener('click', () => this.ver(clave));
+      nav.append(b);
+    }
+    this.ver(paneles[0][0]);
+  }
+
+  private ver(cual: string): void {
+    this.app.dataset.ver = cual;
+    for (const b of this.app.querySelectorAll<HTMLElement>('.solapas button')) b.setAttribute('aria-pressed', String(b.dataset.ver === cual));
+  }
+
+  private armarDiagnostico(): void {
+    const boton = this.$('.diagnostico button');
+    boton.addEventListener('click', () => {
+      this.diagnostico.hidden = !this.diagnostico.hidden;
+      boton.setAttribute('aria-expanded', String(!this.diagnostico.hidden));
+    });
+  }
+
+  private async armarUniversos(): Promise<void> {
+    const titulo = this.$('.universo h1');
+    titulo.textContent = this.enc.universo;
+    const resp = await fetch('./catalogo.json');
+    if (!resp.ok) return;
+    const lista = this.$('.universo ul');
+    for (const u of (await resp.json()) as Universo[]) {
+      const a = crear('a');
+      a.href = `?guion=${encodeURIComponent(u.nombre)}`;
+      a.append(crear('b', '', u.titulo), crear('span', '', `${Math.round(u.duracion_s / 60)} min`), crear('p', '', u.descripcion));
+      if (u.nombre === this.enc.universo) {
+        a.setAttribute('aria-current', 'page');
+        titulo.textContent = u.titulo;
+      }
+      const li = crear('li');
+      li.append(a);
+      lista.append(li);
+    }
+    const boton = this.$('.universo button');
+    boton.hidden = false;
+    const mostrar = (si: boolean): void => {
+      lista.hidden = !si;
+      boton.setAttribute('aria-expanded', String(si));
+    };
+    boton.addEventListener('click', () => mostrar(!!lista.hidden));
+    addEventListener('pointerdown', (e) => {
+      if (!(e.target as HTMLElement).closest('.universo')) mostrar(false);
+    });
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || lista.hidden) return;
+      mostrar(false);
+      boton.focus();
+    });
+  }
+
+  /** Llamar una vez por cuadro. */
+  actualizar(ahora: number, visibles: number): void {
+    const { reloj } = this;
+    const t = reloj.t;
+    for (const n of this.numeros) escribir(n.el, String(n.valor(t)));
+    escribir(this.tiempo, `${minutos(t)} de ${minutos(reloj.duracion)}`);
+    escribir(this.marcha, reloj.reproduciendo ? 'Pausar' : 'Reproducir');
+    if (Math.abs(Number(this.barra.value) - t) > 0.02) this.barra.value = String(t);
+    if (this.barra.getAttribute('aria-valuetext') !== minutos(t)) this.barra.setAttribute('aria-valuetext', minutos(t));
+    this.avisar(pasoEn(this.enc.plc, t));
+    this.pesos?.actualizar(t);
+    this.registrador?.actualizar(t);
+    this.ayuda.actualizar();
+
+    this.cuadros++;
+    if (ahora - this.desde >= 500) {
+      this.fpsMedidos = (this.cuadros * 1000) / (ahora - this.desde);
+      this.cuadros = 0;
+      this.desde = ahora;
+      if (!this.diagnostico.hidden) {
+        escribir(this.diagnostico, `${this.fpsMedidos.toFixed(0)} fps, ${visibles} cajas en escena, guion de ${(this.bytes / 1000).toFixed(0)} kB`);
+      }
+    }
+  }
+
+  private avisar(paso: string): void {
+    if (paso === this.paso) return;
+    this.paso = paso;
+    this.aviso.hidden = paso === 'marcha';
+    const k = PASOS.findIndex(([p]) => p === (paso === 'frenando' ? 'parada' : paso));
+    this.aviso.querySelectorAll('li').forEach((li, i) => {
+      li.classList.toggle('hecho', i < k);
+      if (i === k) li.setAttribute('aria-current', 'step');
+      else li.removeAttribute('aria-current');
+    });
+  }
+}

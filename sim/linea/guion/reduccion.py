@@ -8,6 +8,8 @@ velocidad constante queda en dos claves; una caída que da vueltas, en muchas.
 
 from __future__ import annotations
 
+from typing import Callable
+
 import numpy as np
 
 
@@ -63,6 +65,44 @@ def reducir(t: np.ndarray, pos: np.ndarray, quat: np.ndarray, tol_pos: float, to
         cos = np.clip(np.abs(np.einsum("ij,ij->i", q, quat[k])), 0.0, 1.0)
         e_giro = 2 * np.arccos(cos) / tol_giro
         e = np.maximum(e_pos, e_giro)
+        peor = int(np.argmax(e))
+        if e[peor] > 1.0:
+            m = int(k[peor])
+            guardar[m] = True
+            pila.append((i, m))
+            pila.append((m, j))
+    return np.nonzero(guardar)[0]
+
+
+def reducir_articular(t: np.ndarray, q: np.ndarray, fk: Callable[[np.ndarray], np.ndarray], tol_pos: float,
+                      tol_giro: float, giro: Callable[[np.ndarray], np.ndarray] | None = None) -> np.ndarray:
+    """Como `reducir`, para un robot: `q` son los ángulos de los brazos y, al final, el giro. El
+    reproductor interpola lineal en los ángulos y aplica la FK, así que el error se mide donde
+    importa: en la posición que da `fk` y en el giro. Con `giro`, las dos funciones reciben las filas enteras
+    de `q` y el giro es el que da esa función."""
+    if giro is None:
+        fk_brazos, giro = fk, lambda filas: filas[:, -1]
+        fk = lambda filas: fk_brazos(filas[:, :-1])
+    n = len(t)
+    if n <= 2:
+        return np.arange(n)
+    pos, psi = fk(q), giro(q)
+    guardar = np.zeros(n, dtype=bool)
+    guardar[0] = guardar[-1] = True
+    # un robot quieto no deja muestras: los bordes de cada hueco son claves seguras
+    salto = np.nonzero(np.diff(t) > 1.5 * np.diff(t).min())[0]
+    guardar[salto] = guardar[salto + 1] = True
+    bordes = np.nonzero(guardar)[0]
+    pila = [(int(i), int(j)) for i, j in zip(bordes, bordes[1:])]
+    while pila:
+        i, j = pila.pop()
+        if j - i < 2:
+            continue
+        k = np.arange(i + 1, j)
+        a = ((t[k] - t[i]) / (t[j] - t[i]))[:, None]
+        qi = q[i] + a * (q[j] - q[i])
+        e = np.maximum(np.linalg.norm(fk(qi) - pos[k], axis=1) / tol_pos,
+                       np.abs(giro(qi) - psi[k]) / tol_giro)
         peor = int(np.argmax(e))
         if e[peor] > 1.0:
             m = int(k[peor])

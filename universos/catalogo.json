@@ -1,0 +1,32 @@
+[
+  {
+    "nombre": "linea-suelto",
+    "titulo": "Línea completa",
+    "descripcion": "De la caja suelta al palet: pesaje, armado de kits, encajonado y paletizado."
+  },
+  {
+    "nombre": "linea-canto",
+    "titulo": "Cajas de canto",
+    "descripcion": "Con cajas de otro tamaño conviene ponerlas de canto: un volteador las gira 90° y entran 6 kits por caja de envío en lugar de 4."
+  },
+  {
+    "nombre": "linea-pack",
+    "titulo": "Modo pack",
+    "descripcion": "Las cajas chicas se juntan de a seis y se envuelven en film. Una cámara saca los packs incompletos o con el film roto."
+  },
+  {
+    "nombre": "linea-emergencia",
+    "titulo": "Parada de emergencia",
+    "descripcion": "La línea frena con los robots cargados, se rearma y sigue desde donde quedó."
+  },
+  {
+    "nombre": "f2-suelto",
+    "titulo": "Hasta el delta",
+    "descripcion": "Solo la primera mitad: pesaje, rechazo y el robot delta armando kits."
+  },
+  {
+    "nombre": "f1-suelto",
+    "titulo": "Pesaje y rechazo",
+    "descripcion": "La controladora de peso sola, a mayor velocidad."
+  }
+]

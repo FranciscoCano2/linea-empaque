@@ -54,12 +54,18 @@ class Entrada:
     formatos: dict[str, FormatoNominal]
     tolerancia_sigma: float
     eventos: list[dict] = field(default_factory=list)
-    contadores: dict[str, int] = field(default_factory=lambda: {"camara": 0, "pesadas": 0, "aceptadas": 0,
-                                                                 "rechazadas": 0, "disparos": 0, "sin_confirmar": 0})
+    contadores: dict[str, int] = field(default_factory=lambda: {
+        "camara": 0, "pesadas": 0, "aceptadas": 0, "rechazadas": 0, "disparos": 0, "sin_confirmar": 0,
+        # anomalías: con los parámetros validados al empezar la corrida tienen que quedar en 0
+        "sin_formato": 0, "ventana_invadida": 0,
+        # rechazadas porque se estaban pesando durante una parada de emergencia
+        "pesaje_interrumpido": 0})
+    en_parada: bool = False              # señal: la línea frena, está parada o arranca
     _cola_formatos: list[str] = field(default_factory=list)
     _s1: bool = False
     _s2: bool = False
     _sobre: str | None = None            # formato de la caja que está entrando a la balanza
+    _interrumpida: bool = False          # esa caja entró a la balanza durante una parada
     _pesando: dict | None = None
     _seguidas: list[Seguida] = field(default_factory=list)
 
@@ -75,13 +81,30 @@ class Entrada:
         # S1
         if s1 and not self._s1:
             self.eventos.append({"t": t, "tipo": "s1", "valor": 1})
-            self._sobre = self._cola_formatos.pop(0) if self._cola_formatos else None
+            if self._cola_formatos:
+                self._sobre = self._cola_formatos.pop(0)
+            else:
+                # la cámara no informó esta caja: no se puede pesar contra un nominal
+                self._sobre = None
+                self.contadores["sin_formato"] += 1
+                self.eventos.append({"t": t, "tipo": "sin_formato"})
+            if self._pesando is not None:
+                # entró otra caja antes de cerrar la ventana: la lectura mezcla dos cajas
+                self._pesando["invadida"] = True
         if not s1 and self._s1:
             self.eventos.append({"t": t, "tipo": "s1", "valor": 0})
+            if self._pesando is not None:
+                self._decidir(t)            # no se pisa un pesaje abierto: se cierra antes
             if self._sobre is not None:
-                self._pesando = {"formato": self._sobre, "desde": t, "suma": 0.0, "n": 0, "s_trasero": encoder}
-            self._sobre = None
+                self._pesando = {"formato": self._sobre, "desde": t, "suma": 0.0, "n": 0, "s_trasero": encoder,
+                                 "invadida": False, "interrumpida": self._interrumpida}
+            self._sobre, self._interrumpida = None, False
         self._s1 = s1
+        if self.en_parada:
+            if self._sobre is not None:
+                self._interrumpida = True
+            if self._pesando is not None:
+                self._pesando["interrumpida"] = True
 
         # ventana de pesaje
         p = self._pesando
@@ -93,16 +116,7 @@ class Entrada:
                 p["suma"] += celda_kg
                 p["n"] += 1
             else:
-                f = self.formatos[p["formato"]]
-                peso = p["suma"] / max(p["n"], 1)
-                ok = abs(peso - f.peso) <= self.tolerancia_sigma * f.sigma
-                self.contadores["pesadas"] += 1
-                self.contadores["aceptadas" if ok else "rechazadas"] += 1
-                self.eventos.append({"t": t, "tipo": "pesaje", "formato": p["formato"], "peso_kg": peso,
-                                     "aceptada": ok})
-                if not ok:
-                    self._seguidas.append(Seguida(p["formato"], p["s_trasero"]))
-                self._pesando = None
+                self._decidir(t)
 
         # S2 confirma la primera seguida sin confirmar si su frente llega donde se la espera
         disparar = False
@@ -133,3 +147,24 @@ class Entrada:
                     self.contadores["sin_confirmar"] += 1
                     self.eventos.append({"t": t, "tipo": "sin_confirmar"})
         return disparar
+
+    def _decidir(self, t: float) -> None:
+        """Cierra el pesaje abierto. Una ventana invadida, incompleta o interrumpida va a rechazo."""
+        p = self._pesando
+        f = self.formatos[p["formato"]]
+        peso = p["suma"] / max(p["n"], 1)
+        completa = p["n"] > 0 and not p["invadida"]
+        ok = completa and not p["interrumpida"] and abs(peso - f.peso) <= self.tolerancia_sigma * f.sigma
+        self.contadores["pesadas"] += 1
+        self.contadores["aceptadas" if ok else "rechazadas"] += 1
+        ev = {"t": t, "tipo": "pesaje", "formato": p["formato"], "peso_kg": peso, "aceptada": ok}
+        if not completa:
+            self.contadores["ventana_invadida"] += 1
+            ev["invadida"] = True
+        if p["interrumpida"]:
+            self.contadores["pesaje_interrumpido"] += 1
+            ev["interrumpida"] = True
+        self.eventos.append(ev)
+        if not ok:
+            self._seguidas.append(Seguida(p["formato"], p["s_trasero"]))
+        self._pesando = None

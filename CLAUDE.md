@@ -4,8 +4,9 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
 - Repo: https://github.com/FranciscoCano2/linea-empaque (privado por ahora).
-- Fase actual: **F1 · cintas, cajas y balanza** → `docs/fase-1.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
-- Objetivo inmediato: la **línea mínima (v0.1)** descripta en el anteproyecto, que se cierra en F6. No el sistema completo.
+- Fase actual: **F7 · Optimización, catálogo y publicación**. Consigna: `docs/fase-7.md` (propuesta: no empezar sin la confirmación del autor). F6 cerrada: `docs/informes/2026-12-24-r07-fase-6-modo-pack.md`. F5 cerrada: `docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`. F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
+- **Cambio de plan del autor (22/12/2026):** primero la línea completa en versión simple, de punta a punta, y después mejorar cada parte. Lo adelantado de F4 y F5 está en `docs/linea-completa.md`.
+- La **línea mínima (v0.1)** descripta en el anteproyecto quedó cerrada en F6 (24/12/2026). F7 y F8 la mejoran.
 
 ## Reglas de trabajo
 
@@ -44,7 +45,7 @@ Para ahorrar tiempo y tokens, **los tests y las auditorías se hacen al cierre d
 
 - **Plugin parallax-threejs:** depuración de three.js, Playwright y Chrome DevTools para abrir el reproductor, medir fps y sacar capturas; regresión visual entre fases.
 - **Plugin code-review:** auditoría de código al cierre de fase.
-- **Skill frontend-design:** para la HMI y el selector de universos. Todavía no está instalada: instalarla antes de F3.
+- **Skill frontend-design:** para la HMI y el selector de universos. Instalada por el autor el 22/12/2026.
   No usar fondo crema o blanco roto, palabras en cursiva como acento en los títulos, rótulos de sección
   numerados "01/02/03", rótulos en tipografía monoespaciada ni botones en forma de píldora.
 - **Skill dataviz:** para el histograma de pesos, los contadores y cualquier gráfico de la HMI.
@@ -110,11 +111,11 @@ linea-empaque/
 ## Estado de fases
 
 - [x] F0 · Viabilidad del precálculo
-- [ ] F1 · Cintas, cajas y balanza
-- [ ] F2 · Delta
-- [ ] F3 · PLC virtual y HMI en el reproductor
-- [ ] F4 · SCARA y caja de envío
-- [ ] F5 · Paletizador, optimizador de acomodo y volteador
-- [ ] F6 · Modo pack simple (cierre de la v0.1)
+- [x] F1 · Cintas, cajas y balanza
+- [x] F2 · Delta
+- [x] F3 · PLC virtual y HMI en el reproductor
+- [x] F4 · SCARA y caja de envío
+- [x] F5 · Paletizador, optimizador de acomodo y volteador
+- [x] F6 · Modo pack simple (cierre de la v0.1)
 - [ ] F7 · Optimización, catálogo y publicación
 - [ ] F8 · Visión real
