@@ -18,7 +18,9 @@ from . import disposicion as dm
 from .abastecimiento import MecanismoGrabado, _Junta
 
 MU_RODILLOS = 0.01           # resistencia a rodar de los rieles; los de la torre son uñas comunes
-MU_FRENO = 0.4               # con los rodillos frenados: el freno a resorte se aprieta solo cuando se corta la marcha
+# Con los rodillos frenados: el freno a resorte se aprieta solo cuando se corta la marcha. Frena la bandeja a 1,2 m/s²,
+# apenas más que lo que frena el empujador (0,54 m/s en 0,5 s): más fuerte, el empujador la arrastra y las cajas se corren
+MU_FRENO = 0.12
 MU_UNAS = 0.6
 JUEGO = 0.001                # m entre el empujador y la bandeja: si es menos, la de repuesto lo engancha desde abajo al subir
 JUEGO_TOPE = 0.0001          # m entre el tope del apilador y el lugar de la bandeja: así corrida llega a los puestos
@@ -153,7 +155,7 @@ class CircuitoPuestos:
         self.bandejas: list = []
         self.cuerpos = np.empty(0, dtype=int)
         self.friccion, self.rodillos = m.geom_friction, [g for x in self.mecanismos for g in x.rodillos]
-        self.frenados = False
+        self.frenados, self.ritmo = False, 1.0
         self.con_resto = 0
         self.quieta = True
 
@@ -229,8 +231,11 @@ class CircuitoPuestos:
 
     def mover(self, tm: float, ritmo: float, d: mujoco.MjData) -> None:
         # en una parada, una bandeja recién empujada seguiría rodando sola y el empujador la golpearía al volver
-        if self.frenados != (ritmo < 1.0):
-            self.frenados = not self.frenados
+        # se suelta apenas vuelve la marcha, no cuando llega a su velocidad
+        frenar = ritmo < 1.0 and ritmo <= self.ritmo
+        self.ritmo = ritmo
+        if self.frenados != frenar:
+            self.frenados = frenar
             self.friccion[self.rodillos, 0] = MU_FRENO if self.frenados else MU_RODILLOS
         for x in self.mecanismos:
             x.mover(tm, ritmo, d)

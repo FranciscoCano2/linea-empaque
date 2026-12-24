@@ -654,6 +654,29 @@ def test_una_bandeja_recien_empujada_no_sigue_rodando_en_una_parada(corta):
     assert any(0.0 < PARADAS[0].t - t < 0.2 for t in empujes), "la parada ya no cae al comienzo de un empuje"
 
 
+def test_una_parada_en_medio_del_empuje_no_corre_el_kit(torre, corta):
+    """Con el freno muy fuerte, o apretado todavía al volver la marcha, el empujador arrastra la bandeja y el kit se corre
+    más de 4 mm. Un empuje sin parada lo corre 1 mm."""
+    m, tb = corta.modelo, disp_mod.cargar(torre.disposicion).bandejas
+    libres = {m.body(m.jnt_bodyid[j]).name: m.jnt_qposadr[j] for j in range(m.njnt) if m.jnt_type[j] == 0}
+    lugar = lambda q, n: q[libres[n]:libres[n] + 3]
+    t = np.array([x for x, _ in corta.vistas])
+    corridos = {}
+    for x in corta.final.mecanismos:
+        if not (x.cuerpo.startswith("puesto_") and x.cuerpo.endswith("_empujador")):
+            continue
+        for t0 in (corta.reloj.real(mv[0]) for mv in x.movimientos if mv[1] == 1 and mv[0] < corta.reloj.de(30.0)):
+            antes, despues = (corta.vistas[int(np.searchsorted(t, h))][1] for h in (t0 - 0.05, corta.reloj.real(corta.reloj.de(t0) + 0.9)))
+            xp = tb.centros[int(x.cuerpo.split("_")[1]) - 1]
+            b = min((n for n in libres if n.startswith("bandeja_")), key=lambda n: np.linalg.norm(lugar(antes, n) - [xp, tb.y, 0.808]))
+            cajas = [n for n in libres if n.split("_")[0] in torre.formatos and np.linalg.norm((lugar(antes, n) - lugar(antes, b))[:2]) < 0.12
+                     and 0 < lugar(antes, n)[2] - lugar(antes, b)[2] < 0.05]
+            assert len(cajas) == 3, (x.cuerpo, t0, b, cajas)
+            corridos[round(t0, 2)] = max(1000 * float(np.linalg.norm(((lugar(despues, n) - lugar(despues, b)) - (lugar(antes, n) - lugar(antes, b)))[:2])) for n in cajas)
+    assert len(corridos) >= 4 and any(0.0 < PARADAS[0].t - h < 0.2 for h in corridos)
+    assert max(corridos.values()) < 2.0, corridos
+
+
 def test_la_bandeja_de_repuesto_sube_sin_rozar_el_empujador(corta):
     """Si lo engancha desde abajo sale despedida: pasaba una vez cada varios minutos, con una bandeja que llegaba torcida."""
     luces = corta.subida.luces
