@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 import sys
 from collections import Counter
@@ -248,3 +249,40 @@ def test_la_torre_y_el_pulmon_no_van_juntos(planta):
     assert otra.torre is None and planta.pulmon is None
     with pytest.raises(ValueError, match="torre"):
         disp_mod.verificar(dataclasses.replace(planta, pulmon=otra.pulmon))
+
+
+# --- el universo con cinco formatos ----------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def torre():
+    return uni.cargar(RAIZ / "universos/linea-torre.json")
+
+
+def test_cinco_formatos_y_cuatro_recetas(torre):
+    assert len(torre.formatos) == 5 and len(torre.recetas) == 4
+    assert all(len(r) == 3 and r[1] == "F3" for r in torre.recetas)
+    l = torre.lugares_kit()
+    assert l["F1"] == l["F2"] == pytest.approx(0.088) and l["F3"] == pytest.approx(0) and l["F4"] == l["F5"] == pytest.approx(-0.088)
+
+
+def test_dos_kits_encimados_quedan_parejos_con_cualquier_receta(torre):
+    altos = {f: 2 * v.medias[2] for f, v in torre.formatos.items()}
+    pilas = {round(altos[a] + altos[b], 6) for r in torre.recetas for s in torre.recetas for a, b in zip(r, reversed(s))}
+    assert pilas == {0.052}
+
+
+def test_el_optimizador_pone_cuatro_kits_acostados(torre):
+    assert torre.acomodo.elegido.orientacion == "acostada" and torre.encajonado.kits_por_caja == 4 == torre.acomodo.elegido.kits
+
+
+def test_los_demas_universos_siguen_con_una_receta(u):
+    assert u.recetas == (("F1", "F2", "F3"),) and u.lugares == ()
+
+
+def test_una_mezcla_que_no_alcanza_para_el_kit_no_se_carga(torre, tmp_path):
+    cfg = json.loads(json.dumps(torre.config))
+    cfg["generador"]["mezcla"] = {"F1": 0.2, "F2": 0.2, "F3": 0.2, "F4": 0.2, "F5": 0.2}
+    ruta = tmp_path / "mal.json"
+    ruta.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="no alcanza"):
+        uni.cargar(ruta)

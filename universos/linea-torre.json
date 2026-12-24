@@ -1,0 +1,214 @@
+{
+  "version": 2,
+  "nombre": "linea-torre",
+  "descripcion": "La línea con cinco formatos y la torre de bandejas: el delta arma cuatro kits a la vez y cada uno baja a C2 cuando se completa. Cada kit lleva una caja chica, una mediana y una grande.",
+  "disposicion": "modelos/disposiciones/en-u-torre.json",
+  "duracion_s": 600,
+  "paso_s": 0.001,
+  "muestreo_hz": 100,
+  "mu_cinta": 0.6,
+  "cintas": {
+    "c1_entrada": {
+      "velocidad_m_s": 0.2
+    },
+    "espaciadora": {
+      "velocidad_m_s": 0.5
+    },
+    "balanza": {
+      "velocidad_m_s": 0.5
+    },
+    "salida": {
+      "velocidad_m_s": 0.5
+    },
+    "c1": {
+      "velocidad_m_s": 0.25,
+      "acumulacion": true
+    },
+    "retorno": {
+      "velocidad_m_s": 0.25
+    },
+    "c2": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 285,
+        "periodo_s": 0.9,
+        "velocidad_m_s": 0.6,
+        "aceleracion_m_s2": 2.0
+      }
+    },
+    "vuelta": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 785,
+        "periodo_s": 1.2,
+        "velocidad_m_s": 1.0,
+        "aceleracion_m_s2": 3.0
+      }
+    },
+    "c3": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 500,
+        "periodo_s": 1.5,
+        "velocidad_m_s": 0.5,
+        "aceleracion_m_s2": 1.5
+      }
+    }
+  },
+  "formatos": {
+    "F1": {
+      "medidas_mm": {
+        "avance": 45,
+        "ancho": 75,
+        "alto": 18
+      },
+      "peso_g": 13,
+      "sigma_g": 0.5
+    },
+    "F2": {
+      "medidas_mm": {
+        "avance": 55,
+        "ancho": 90,
+        "alto": 18
+      },
+      "peso_g": 18,
+      "sigma_g": 0.6
+    },
+    "F3": {
+      "medidas_mm": {
+        "avance": 65,
+        "ancho": 100,
+        "alto": 26
+      },
+      "peso_g": 28,
+      "sigma_g": 1
+    },
+    "F4": {
+      "medidas_mm": {
+        "avance": 72,
+        "ancho": 110,
+        "alto": 34
+      },
+      "peso_g": 40,
+      "sigma_g": 1.3
+    },
+    "F5": {
+      "medidas_mm": {
+        "avance": 80,
+        "ancho": 120,
+        "alto": 34
+      },
+      "peso_g": 48,
+      "sigma_g": 1.5
+    }
+  },
+  "kit": [
+    [
+      "F1",
+      "F2"
+    ],
+    [
+      "F3"
+    ],
+    [
+      "F4",
+      "F5"
+    ]
+  ],
+  "generador": {
+    "semilla": 20261225,
+    "cinta": "c1_entrada",
+    "borde_trasero_mm": 10,
+    "mezcla": {
+      "F1": 0.16666666666666666,
+      "F2": 0.16666666666666666,
+      "F3": 0.3333333333333333,
+      "F4": 0.16666666666666666,
+      "F5": 0.16666666666666666
+    },
+    "tanda": 30,
+    "reponer_rechazos": true,
+    "hueco_mm": [
+      150,
+      230
+    ],
+    "desvio_lateral_mm": 5,
+    "desvio_giro_grados": 2,
+    "defectos": {
+      "tasa": 0.05,
+      "tipos": {
+        "sin_prospecto": {
+          "peso_relativo": -0.15,
+          "proporcion": 0.3333333333333333
+        },
+        "sin_blister": {
+          "peso_relativo": -0.4,
+          "proporcion": 0.3333333333333333
+        },
+        "sobrepeso": {
+          "peso_relativo": 0.15,
+          "proporcion": 0.3333333333333334
+        }
+      }
+    },
+    "grupo": {
+      "F1": 24,
+      "F2": 24,
+      "F3": 44,
+      "F4": 24,
+      "F5": 24
+    }
+  },
+  "balanza": {
+    "tolerancia_sigma": 3,
+    "asentamiento_ms": 5,
+    "ventana_ms": 70
+  },
+  "compuerta": {
+    "periodo_min_s": 0.9
+  },
+  "final_c1": {
+    "estacion": "delta"
+  },
+  "retiro_perdidas_s": 3.0,
+  "vaciar_tolva_con": 6,
+  "soportes": {
+    "bandeja": {
+      "cinta": "c2",
+      "medidas_mm": {
+        "avance": 270,
+        "ancho": 200,
+        "alto": 15
+      },
+      "peso_g": 80,
+      "grupo": 16
+    },
+    "caja_envio": {
+      "cinta": "c3",
+      "medidas_mm": {
+        "avance": 336,
+        "ancho": 280,
+        "alto": 72
+      },
+      "pared_mm": 4,
+      "peso_g": 180,
+      "grupo": 4
+    }
+  },
+  "tolerancia_guion": {
+    "posicion_mm": 0.5,
+    "giro_grados": 0.5
+  },
+  "encajonado": {
+    "kits_por_caja": 4,
+    "puesto_carga": 1,
+    "puesto_cierre": 2,
+    "t_cierre_s": 2.0,
+    "capas_palet": 2,
+    "cajas_cerradas": 24,
+    "kits_iniciales": false,
+    "planchas": 40,
+    "palets_vacios": 3,
+    "paso_kit_mm": 88
+  }
+}

@@ -63,9 +63,9 @@ La cuenta de "como hoy" cambia la bandeja en 1,3 s, lo que tarda C2. Con los tre
 
 ## Tareas
 
-- [ ] Formatos, bandeja y caja de envío nuevos en una disposición propia (agente: sonnet)
-- [ ] Banco de una base: bajar a un hueco y subir una vacía (agente: opus)
-- [ ] Delta más largo, con los límites de cada eje verificados (agente: opus)
+- [x] Formatos, bandeja, caja de envío y recetas en `en-u-torre.json` y `linea-torre.json`. Cargan; la línea todavía no corre con ellos (agente: sonnet)
+- [x] Banco de las cuatro bases: bajar a un hueco y subir una vacía (agente: opus)
+- [x] Delta más largo: alcance y esfuerzo de los brazos. Falta el choque con la torre, que se mide en la escena (agente: opus)
 - [ ] Planificador con varias bandejas abiertas y recetas (agente: opus)
 - [ ] La torre en la escena, el PLC y las paradas (agente: opus)
 - [ ] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
@@ -77,3 +77,38 @@ La cuenta de "como hoy" cambia la bandeja en 1,3 s, lo que tarda C2. Con los tre
 - **Bajar una bandeja cargada sin mover las cajas.** Es lo primero que se prueba, en el banco.
 - **Los 6 s de cambio son una estimación.** Con 10 s, cuatro bases resuelven 45 cajas por minuto en vez de 51.
 - **La Chica A mide 45 mm de avance** y la ventosa del delta, 40. Conviene usar la de 30 mm de `linea-canto`.
+
+## Lo que se probó (24/12/2026)
+
+### Las bases
+
+Cada base tiene un solo movimiento, subir y bajar. Dos rieles toman la bandeja por unas alas de 10 mm, una a cada costado. Con la base abajo, los rieles quedan 3 mm por debajo de las alas y las bandejas de C2 pasan sin tocarlos.
+
+Una base sin bandeja espera siempre abajo: si estuviera arriba, al bajar chocaría contra las alas de la bandeja que tenga debajo.
+
+La lógica está en `sim/linea/plc/torre.py` y es la que va a usar la línea. Cada base tiene dos sensores: uno ve si los rieles llevan una bandeja y el otro mira el puesto de C2. Si no ven lo esperado, la base queda en falla y C2 no avanza.
+
+**Banco con física** (`sim/experimentos/f7_torre.py`), con las cuatro bases y un delta simplificado que deja una caja cada 1,1 s. Tres corridas de 100 s, más una con una caja cada 0,9 s:
+
+| Medido | Resultado |
+| --- | --- |
+| Corrimiento de una caja en su bandeja, de la torre al final de C2 | 0,03 mm como máximo |
+| Bandeja respecto de su puesto, al final de C2 | 0,42 mm como máximo |
+| Carrera | 65 mm en 0,4 s; en 0,25 s tampoco se corren |
+| Cambio de una completa por una vacía | mediana de 3,3 a 4,4 s; máximo 11,1 s |
+
+El cambio es más rápido que los 6 s que suponía la propuesta. El banco no incluye los elevadores, que entregan una vacía cada 3,2 s.
+
+**Qué entra a C2.** Alternar vacías y huecos dejaba a alguna base esperando hasta 32 s. Ahora entra lo primero que le falta a la base que hace más que espera, y nada si ya viene en camino.
+
+### El delta
+
+- Las cuatro bases piden 587 mm de radio, con 285 mm entre bases. La zona de trabajo pasa a 600.
+- Los brazos llegan a 305 °/s y 66 rad/s², casi lo mismo que hoy (292 y 68), en movimientos entre C1 y cada base.
+- El ciclo medio, por cuenta, va de 1,18 s en las bases del medio a 1,38 en la del comienzo de C2.
+- **El pórtico sube 190 mm.** En los extremos, los codos quedaban a la altura de la viga del lado de C3. En la planta de hoy también puede pasar en el borde de la zona; no se midió si ocurre en una corrida.
+
+### Medidas que cambiaron respecto de la propuesta
+
+- **285 mm entre bases, no 280:** deja lugar entre las bandejas y los elevadores.
+- **Caja de envío:** 336 × 280 × 72 mm, con 4 kits acostados en dos capas.
