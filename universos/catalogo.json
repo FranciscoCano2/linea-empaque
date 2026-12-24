@@ -1,13 +1,8 @@
 [
   {
-    "nombre": "linea-suelto",
-    "titulo": "Línea completa",
-    "descripcion": "De la caja suelta al palet: pesaje, armado de kits, encajonado y paletizado."
-  },
-  {
     "nombre": "linea-torre",
-    "titulo": "Torre de bandejas",
-    "descripcion": "El delta arma cuatro kits a la vez, con cajas de cinco tamaños. Cada uno sale cuando se completa, y una sola torre repone las bandejas."
+    "titulo": "Línea completa",
+    "descripcion": "De la caja suelta al palet, con cajas de cinco tamaños. El delta arma cuatro kits a la vez, cada uno sale cuando se completa y una sola torre repone las bandejas."
   },
   {
     "nombre": "linea-canto",

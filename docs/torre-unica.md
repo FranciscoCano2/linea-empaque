@@ -71,25 +71,25 @@ Problema que apareció: la torre sobre rodillos se fue de costado 9 mm en 10 s, 
 - [x] La torre y los puestos en la escena, el PLC y las paradas de la línea: `sim/linea/escena/puestos.py` (agente: opus)
 - [x] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
 - [x] Guion, reproductor y HMI, con la alerta de pocas bandejas (agente: opus, por el formato del guion)
-- [ ] Corridas y criterio (agente: sonnet)
+- [x] Corridas y criterio: `scripts/criterio_torre.py` (agente: sonnet)
 
 ## En la línea
 
 El delta elige, entre todas las cajas que alcanza y todos los puestos donde sirven, el movimiento que termina antes, con una ventaja de 0,12 s por cada caja que el kit ya tiene. Al dejar la tercera y subir la ventosa, avisa y sigue con otro puesto.
 
-Dos corridas de 4 minutos, con distintas secuencias de cajas:
+Tres corridas de 10 minutos con distintas secuencias de cajas y dos con cinco paradas de emergencia. Las cinco cumplen todo lo que se pudo medir en su duración (`scripts/criterio_torre.py`); las de paradas son cortas y no completan un palet:
 
-| Medido | Corrida 1 | Corrida 2 |
-| --- | --- | --- |
-| Kits completos del delta | 56 (14 por minuto) | 56 (14 por minuto) |
-| Kits encajonados por el SCARA | 51 | 50 |
-| Cajas de envío cerradas / en el palet | 12 / 9 | 12 / 9 |
-| Kits incompletos, cajas perdidas, tomas fallidas, estaciones en falla | 0 | 0 |
-| Caja más corrida de su lugar en el kit | 1,82 mm (mediana 1,03) | 1,73 mm (mediana 0,99) |
-| Bandejas y cajas de envío respecto de su lugar en C2 y C3 | 0,70 mm | 0,71 mm |
-| Reposiciones de la torre | 5 | 5 |
+| Medido | Corrida 1 | Corrida 2 | Corrida 3 | Paradas, 260 s | Paradas, 200 s |
+| --- | --- | --- | --- | --- | --- |
+| Kits del delta (por minuto) | 148 (14,8) | 144 (14,4) | 147 (14,7) | 56 (12,9) | 39 (11,7) |
+| Cajas de envío cerradas / en el palet | 34 / 31 | 34 / 31 | 35 / 32 | 12 / 9 | 8 / 5 |
+| Kits incompletos, bandejas perdidas, estaciones en falla | 0 | 0 | 0 | 0 | 0 |
+| Caja más corrida de su lugar en el kit | 1,33 mm | 1,32 mm | 1,26 mm | 1,72 mm | 1,36 mm |
+| La misma, ya en la caja de envío | 2,21 mm | 2,22 mm | 1,92 mm | 2,03 mm | 1,75 mm |
+| Bandejas y cajas de envío respecto de su lugar en C2 y C3 | 0,32 mm | 0,42 mm | 0,38 mm | 0,22 mm | 0,15 mm |
+| Reposiciones de la torre | 14 | 14 | 14 | 5 | 3 |
 
-Una corrida completa de 10 minutos, con las horquillas ya sobre sus columnas: 148 kits (14,8 por minuto), 140 encajonados, 34 cajas de envío cerradas, un palet completo a los 6 min 23 s y 14 reposiciones de la torre. Ninguna estación en falla; la caja más corrida, 1,94 mm. El guion pesa 873 kB.
+El guion de la primera es el del catálogo: pesa 886 kB y sale idéntico al repetirlo.
 
 El límite ahora es la entrada: llegan 47 cajas por minuto, que alcanzan para 15 kits descontando las rechazadas. Subirla es parte de la búsqueda de parámetros.
 
@@ -114,4 +114,3 @@ Los rieles y los empujadores de los puestos se mueven, pero todavía no tienen a
 ## Falta comprobar
 
 - En C1 también hay juntas a la misma altura. En 30 s, 3 de 24 cajas rozaron un canto. No causó fallas, pero puede ser parte de lo que se corren las cajas en el kit.
-- Las corridas largas del criterio, con otras semillas.

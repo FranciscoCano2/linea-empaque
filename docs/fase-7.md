@@ -20,7 +20,7 @@ Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el m
 
 ## Primera etapa: torre única de bandejas y cinco formatos
 
-Pedida y confirmada por el autor el 24/12/2026: `docs/torre-unica.md` (los formatos y las recetas, en `docs/torre-de-bandejas.md`). Va antes que la búsqueda de parámetros, y `linea-torre` reemplaza a `linea-suelto` en el catálogo cuando esté probada.
+Pedida y confirmada por el autor el 24/12/2026: `docs/torre-unica.md` (los formatos y las recetas, en `docs/torre-de-bandejas.md`). Va antes que la búsqueda de parámetros, y `linea-torre` reemplaza a `linea-suelto` en el catálogo. Hecha el 24/12/2026: cumple el criterio en tres corridas de 10 minutos con distintas cajas y en dos con cinco paradas cada una.
 
 ## Tareas
 
