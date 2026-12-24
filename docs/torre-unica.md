@@ -70,7 +70,7 @@ Problema que apareció: la torre sobre rodillos se fue de costado 9 mm en 10 s, 
 - [x] Planificador con varias bandejas abiertas y recetas: `sim/linea/plc/planificador_puestos.py` (agente: opus)
 - [x] La torre y los puestos en la escena, el PLC y las paradas de la línea: `sim/linea/escena/puestos.py` (agente: opus)
 - [x] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
-- [ ] Reproductor y HMI, con la alerta de pocas bandejas (agente: sonnet)
+- [x] Guion, reproductor y HMI, con la alerta de pocas bandejas (agente: opus, por el formato del guion)
 - [ ] Corridas y criterio (agente: sonnet)
 
 ## En la línea
@@ -89,6 +89,8 @@ Dos corridas de 4 minutos, con distintas secuencias de cajas:
 | Bandejas y cajas de envío respecto de su lugar en C2 y C3 | 0,70 mm | 0,71 mm |
 | Reposiciones de la torre | 5 | 5 |
 
+Una corrida completa de 10 minutos, con las horquillas ya sobre sus columnas: 148 kits (14,8 por minuto), 140 encajonados, 34 cajas de envío cerradas, un palet completo a los 6 min 23 s y 14 reposiciones de la torre. Ninguna estación en falla; la caja más corrida, 1,94 mm. El guion pesa 873 kB.
+
 El límite ahora es la entrada: llegan 47 cajas por minuto, que alcanzan para 15 kits descontando las rechazadas. Subirla es parte de la búsqueda de parámetros.
 
 Lo que se comprobó en la escena:
@@ -98,7 +100,15 @@ Lo que se comprobó en la escena:
 - **Formadora:** había quedado en el lugar de la caja vieja y armaba la nueva 27 mm corrida. Ahora el código no deja arrancar si no coincide con el primer puesto de C3.
 - **Paradas de emergencia:** tres en 45 s, sin fallas y con todas las bandejas en su lugar.
 
+## En el reproductor
+
+- **Guion:** las horquillas llevan movimientos entre posiciones cualesquiera, y las tres cintas de abajo, tramos de aceleración constante. Comparado con la simulación en 32 s con dos paradas, cada mecanismo queda a menos de 0,5 mm.
+- **Alerta:** el contador “bandejas en la torre” pasa a “quedan pocas bandejas”, y cada aviso tiene su marca en la línea de tiempo. La ayuda explica los puestos y la torre.
+- **Estructura:** cada horquilla sale de un carro que corre por una columna, en los 11 mm libres entre la cinta de abajo y C2, y cuatro guías contienen a la torre. Son parte del modelo físico, no un dibujo.
+- **Costo:** dibujar un cuadro cuesta lo mismo que en `linea-suelto`.
+
+Los rieles y los empujadores de los puestos se mueven, pero todavía no tienen a la vista lo que los mueve.
+
 ## Falta comprobar
 
-- Un palet completo y las corridas largas del criterio.
-- Que el guion y el reproductor muestren los mecanismos nuevos: es el paso siguiente.
+- Las corridas largas del criterio, con otras semillas.
