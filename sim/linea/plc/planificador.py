@@ -209,13 +209,16 @@ class Planificador:
                 self.pulmon[o.lugar] = None
         elif tipo == "suelta" and o.tipo != "fallida":
             if plan.destino == "bandeja":
-                self.en_kit.add(o.formato)
-                if self.en_kit >= set(self.formatos_kit):
-                    self.aviso = True
+                self._dejada(o.formato, plan.lugar)
             else:
                 self.pulmon[plan.lugar] = o.formato
                 self.contadores["pulmon_max"] = max(self.contadores["pulmon_max"],
                                                     sum(f is not None for f in self.pulmon))
+
+    def _dejada(self, formato: str, lugar: int) -> None:
+        self.en_kit.add(formato)
+        if self.en_kit >= set(self.formatos_kit):
+            self.aviso = True
 
     def _extremos(self, pi: Pista) -> tuple[float, float]:
         """Dónde empieza y dónde termina la caja en la recta de C1. Una de canto es angosta: girada
@@ -366,16 +369,19 @@ class Planificador:
         medio = math.sqrt(max(resto, 0.0))
         return None if a > medio + 1e-6 else t + (-medio - a) / self.celda.v_c1
 
+    def _en_bandeja(self, formato: str, lugar: int) -> tuple[np.ndarray, float]:
+        """Dónde va esa caja, y desde cuándo hay una bandeja quieta para recibirla."""
+        return self.celda.kit[formato], self.bandeja_lista
+
     def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int) -> _Plan | None:
         c, lim = self.celda, self.lim
         desde = Marco.quieto(float(pos[0]), float(pos[1]))
         z0 = float(pos[2])
         sube = 0.0 if z0 >= c.z_espera - 1e-6 else lim.despegue
         if destino == "bandeja":
-            hacia = c.kit[o.formato]
+            hacia, llegar = self._en_bandeja(o.formato, lugar)
             z1 = c.z_bandeja + c.altos[o.formato]
             giro_final = c.giro_bandeja
-            llegar = self.bandeja_lista
         else:
             hacia = c.lugares_pulmon[lugar]
             z1 = c.z_cinta + c.altos[o.formato]
