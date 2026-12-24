@@ -1,6 +1,6 @@
 # Torre de bandejas y cinco formatos
 
-> **Estado:** reemplazada el 24/12/2026 por las pilas entre las cintas (`docs/pilas-de-bandejas.md`). Siguen valiendo los cinco formatos, las recetas y las decisiones 1, 3 y 5. El código y la planta de la torre quedaron en el commit 6484882. Las cuentas de esta propuesta son sin física; lo simulado está al final.
+> **Estado:** reemplazada el 24/12/2026 por los puestos entre las cintas (`docs/torre-unica.md`). Siguen valiendo los cinco formatos, las recetas y las decisiones 1, 3 y 5. El código y la planta de la torre quedaron en el commit 6484882. Las cuentas de esta propuesta son sin física; lo simulado está al final.
 
 ## El problema
 

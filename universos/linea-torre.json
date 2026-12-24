@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "nombre": "linea-pilas",
-  "descripcion": "La línea con cinco formatos y cuatro pilas de bandejas: el delta arma cuatro kits a la vez y cada uno pasa a C2 cuando se completa. Cada kit lleva una caja chica, una mediana y una grande.",
-  "disposicion": "modelos/disposiciones/en-u-pilas.json",
+  "nombre": "linea-torre",
+  "descripcion": "La línea con cinco formatos y cuatro puestos de armado: el delta arma cuatro kits a la vez y cada uno pasa a C2 cuando se completa. Una sola torre de bandejas vacías los abastece. Cada kit lleva una caja chica, una mediana y una grande.",
+  "disposicion": "modelos/disposiciones/en-u-torre.json",
   "duracion_s": 600,
   "paso_s": 0.001,
   "muestreo_hz": 100,
@@ -36,7 +36,13 @@
         "aceleracion_m_s2": 2.0
       }
     },
-    "pilas": {
+    "reposicion": {
+      "velocidad_m_s": 0.0
+    },
+    "torre": {
+      "velocidad_m_s": 0.0
+    },
+    "reparto": {
       "velocidad_m_s": 0.0
     },
     "c3": {
@@ -175,7 +181,7 @@
         "alto": 15
       },
       "peso_g": 80,
-      "grupo": 32
+      "grupo": 28
     },
     "caja_envio": {
       "cinta": "c3",

@@ -19,7 +19,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
-from linea.plc.pilas import HUECO, KIT, VACIA, Alturas, CintaDePilas, Pilas  # noqa: E402
+from linea.plc.bandejas import HUECO, KIT, Alturas, Cinta, CintaTorre, Circuito, Recorridos  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -121,155 +121,196 @@ def test_reponer_necesita_tandas(u):
         Tandas(dataclasses.replace(u.generador, tanda=None), u.formatos, 0.2, 60.0)
 
 
-# --- pilas de bandejas -----------------------------------------------------------------------------
+# --- la torre de bandejas y los puestos ------------------------------------------------------------
 
 class _Planta:
-    """Lo mínimo para mover las pilas: C2 tarda `idx` en avanzar, el SCARA `scara` por kit, y los sensores ven
+    """Lo mínimo para mover el circuito: C2 tarda `idx` en avanzar, el SCARA `scara` por kit, y los sensores ven
     lo que tendría que haber (salvo los de `rotos`)."""
 
-    def __init__(self, bandejas=(11, 9, 7, 5), apiladas=0, scara=3.8, idx=0.9, rotos=()):
-        self.cinta = CintaDePilas(0.5, 1.0, 0.03)
+    def __init__(self, en_torre=12, apiladas=8, scara=3.8, idx=0.9, minimo=8, rotos=()):
         z = Alturas(0.8005, 0.015, 0.435)
-        self.pl = Pilas(11, list(bandejas), apiladas, 10, 3, z, dataclasses.replace(z, rieles=0.7995), self.cinta, 1.8, [3.0, 2.7, 2.4, 2.1])
+        self.ci = Circuito(11, en_torre, apiladas, 10, minimo, 3, z, dataclasses.replace(z, rieles=0.7995), dataclasses.replace(z, rieles=0.610),
+                           (Cinta(0.5, 1.0, 0.03), Cinta(0.8, 2.0, 0.03)), Recorridos(1.5, 1.8, (1.2, 0.9, 0.6, 0.3), 0.278))
         self.t, self.k, self.hasta, self.scara, self.idx, self.rotos = 0.0, 0, -1.0, scara, idx, rotos
-        self.kits, self.ult, self.cruces = 0, -9.0, []
+        self.kits, self.ult, self.choques = 0, -9.0, []
 
     def _sensores(self):
-        pl, t = self.pl, self.t
-        for p in pl.pilas:
+        ci, t = self.ci, self.t
+        for p in ci.recibidores:
             t0, afuera = p.empujador[-1] if p.empujador else (0.0, 0)
             paso = afuera == 1 and t >= t0 + 0.7
-            p.en_cinta = pl.puestos[p.puesto] != HUECO or paso
+            p.en_cinta = ci.puestos[p.puesto] != HUECO or paso
             p.en_rieles = p.estado in ("llenando", "espera_hueco", "cambiando") or (p.estado == "pasando" and not paso)
-        a = pl.apilador
+            p.en_estacion = ci.reparto.para is p and self._arrimada(ci.cinta_reparto)
+        a = ci.apilador
         t0, afuera = a.empujador[-1] if a.empujador else (0.0, 0)
         a.en_rieles = afuera == 1 and t >= t0 + 0.7
-        a.en_cinta = pl.puestos[-1] != HUECO and not a.en_rieles
-        ar = self.cinta.arrimos[-1] if self.cinta.arrimos else (0.0, 0.0)
-        pl.transporte.en_estacion = ar[1] == math.inf and t > ar[0] + 0.1
+        a.en_cinta = ci.puestos[-1] != HUECO and not a.en_rieles
+        ci.torre.en_rieles, ci.torre.en_cinta = ci.torre.n > 0, ci.torre.estado in ("soltando", "lista", "falla")
+        ci.torre.en_estacion = ci.reposicion.estado == "entrando" and self._arrimada(ci.cinta_reposicion)
         for e, sensor, valor in self.rotos:
-            setattr(pl.estaciones[e], sensor, valor)
+            setattr(ci.estaciones[e], sensor, valor)
 
-    def correr(self, dur, cada=lambda pl: None):
-        pl, fin = self.pl, self.t + dur
+    def _arrimada(self, cinta) -> bool:
+        ar = cinta.arrimos[-1] if cinta.arrimos else (0.0, 0.0)
+        return ar[1] == math.inf and self.t > ar[0] + 0.2
+
+    def correr(self, dur, cada=lambda ci: None):
+        ci, fin = self.ci, self.t + dur
         while self.t < fin - 1e-9:
             self.k += 1
             self.t = self.k * 0.02
             quieta = self.t >= self.hasta
             self._sensores()
-            pl.scan(self.t, quieta)
-            if quieta and pl.puestos[-2] == KIT and self.t >= self.ult + self.scara:
-                pl.vaciar()
+            ci.scan(self.t, quieta)
+            if quieta and ci.puestos[-2] == KIT and self.t >= self.ult + self.scara:
+                ci.vaciar()
                 self.kits, self.ult = self.kits + 1, self.t
-            cada(pl)
-            if pl.pide_avance:
-                pl.avanzar()
+            cada(ci)
+            if ci.pide_avance:
+                ci.avanzar()
                 self.hasta = self.t + self.idx
-            # con C2 en marcha no hay ningún empujador cruzado: el de las pilas ya se apartó y el del apilador volvió
-            if self.t < self.hasta:
-                for e, espera in (*((p, 0.12) for p in pl.pilas), (pl.apilador, 0.4)):
-                    if e.empujador and (e.empujador[-1][1] == 1 or self.t < e.empujador[-1][0] + espera - 1e-9):
-                        self.cruces.append((self.t, e.puesto))
+            self._chocan()
+
+    def _chocan(self):
+        """C2 en marcha con un empujador cruzado, o una bandeja que pasa por debajo de una horquilla que baja."""
+        ci, t = self.ci, self.t
+        if t < self.hasta:
+            for e, espera in (*((p, 0.12) for p in ci.recibidores), (ci.apilador, 0.4)):
+                if e.empujador and (e.empujador[-1][1] == 1 or t < e.empujador[-1][0] + espera - 1e-9):
+                    self.choques.append((t, "empujador", e.puesto))
+        self.choques += [(t, "horquilla", p.nombre) for p in ci.recibidores if p.bajando and ci.reparto.pasa_por(p)]
+
+    @property
+    def bandejas(self) -> int:
+        """Vale con todo quieto."""
+        ci = self.ci
+        return sum(p.n + 1 for p in ci.recibidores) + ci.apilador.n + ci.torre.n + ci.torre.suelta + ci.reposicion.espera
 
 
-def _al_azar(semilla, cada=3.3, cuales=(0, 1, 2, 3)):
+def _al_azar(semilla, cada=3.9, cuales=(0, 1, 2, 3)):
     """Un delta que completa una bandeja cada `cada` segundos, en cualquiera de las que reciben."""
     rng, prox = np.random.default_rng(semilla), [0.0]
 
-    def paso(pl):
-        op = [k for k in cuales if pl.pilas[k].recibe]
-        if op and pl.t >= prox[0]:
-            pl.pilas[op[rng.integers(len(op))]].completar()
-            prox[0] = pl.t + cada
+    def paso(ci):
+        op = [k for k in cuales if ci.recibidores[k].recibe]
+        if op and ci.t >= prox[0]:
+            ci.recibidores[op[rng.integers(len(op))]].completar()
+            prox[0] = ci.t + cada
     return paso
 
 
-def test_la_completa_sale_a_c2_y_sube_la_siguiente():
+def test_la_completa_sale_a_c2_y_la_torre_manda_otra():
     p = _Planta()
-    p.correr(0.1)
-    pila = p.pl.pilas[1]
-    pila.completar()
+    p.correr(2.0)
+    puesto, torre = p.ci.recibidores[1], p.ci.torre
+    assert torre.suelta and torre.n == 11                             # ya tiene una lista sobre la cinta
+    puesto.completar()
     p.correr(1.0)
-    assert KIT in p.pl.puestos and not pila.recibe
+    assert KIT in p.ci.puestos and not puesto.recibe
     p.correr(1.5)
-    assert pila.recibe and pila.quedan == 8 and len(pila.cambios) == 1
-    assert pila.horquilla.x == pytest.approx(pila.z.con(7))
-    assert [d for _, d in pila.rieles] == [1, 0] and [d for _, d in pila.empujador] == [1, 0]
+    assert puesto.recibe and puesto.n == 0 and len(puesto.cambios) == 1          # el repuesto subió enseguida
+    p.correr(4.5)
+    assert puesto.n == 1 and puesto.horquilla.x == pytest.approx(puesto.z.con(1)) and len(p.ci.reparto.viajes) == 1
+    assert [d for _, d in puesto.rieles] == [1, 0] and [d for _, d in puesto.empujador] == [1, 0]
 
 
 def test_una_bandeja_incompleta_no_frena_a_las_demas():
     p = _Planta()
     p.correr(300.0, _al_azar(1, cuales=(1, 2, 3)))                    # la primera nunca se completa
-    assert p.pl.pilas[0].recibe and p.pl.pilas[0].empujador == []
-    assert p.kits > 60 and all(len(q.cambios) >= 10 for q in p.pl.pilas[1:])
+    primero, *otros = p.ci.recibidores
+    assert primero.recibe and primero.empujador == [] and p.kits > 60 and all(len(q.cambios) >= 10 for q in otros)
 
 
 @pytest.mark.parametrize("semilla, scara", [(1, 3.8), (2, 1.5), (3, 8.0)])
 def test_media_hora_sin_trabarse_ni_perder_bandejas(semilla, scara):
     p = _Planta(scara=scara)
     p.correr(1800.0, _al_azar(semilla))
-    antes = p.kits
+    antes, ci = p.kits, p.ci
     p.correr(200.0)                                                   # sin cajas nuevas, todo se acomoda
-    pl = p.pl
-    assert not pl.motivo_falla and not p.cruces and antes > 0.8 * 1800 / max(scara + 0.3, 3.4)
-    viaja = 10 if pl.transporte.estado == "espera_pila" else 0
-    assert sum(e.n + (e.estado == "llenando") for e in pl.pilas) + pl.apilador.n + viaja == 32
-    assert min(len(q.cambios) for q in pl.pilas) > 0.5 * max(len(q.cambios) for q in pl.pilas)        # ninguna se queda sin huecos
+    assert not ci.motivo_falla and not p.choques and antes > 0.8 * 1800 / max(scara + 0.3, 3.9)
+    assert p.bandejas == ci.total == 28
+    cambios = [len(q.cambios) for q in ci.recibidores]
+    assert min(cambios) > 0.5 * max(cambios)                          # ninguno se queda sin huecos
 
 
-def test_cada_pila_nueva_trae_diez_y_va_a_la_que_se_vacio():
-    p = _Planta()
-    vistas = []
+def test_la_torre_se_repone_con_la_alerta_y_no_se_vacia():
+    p, vacia = _Planta(), []
 
-    def mirar(pl, delta=_al_azar(4)):
-        delta(pl)
-        vistas.extend((k, q.llego) for k, q in enumerate(pl.pilas) if q.llego)
+    def mirar(ci, delta=_al_azar(4)):
+        delta(ci)
+        vacia.append(ci.torre.estado == "sin_bandejas")
     p.correr(900.0, mirar)
-    assert len(p.pl.transporte.viajes) >= 10 and {n for _, n in vistas} == {10}
-    assert len(p.pl.alertas) >= len(p.pl.transporte.viajes) - 1
+    ci = p.ci
+    assert len(ci.reposicion.viajes) >= 15 and not any(vacia) and all(8 <= n <= 10 for _, _, n in ci.reposicion.viajes)
+    assert len(ci.alertas) - 1 <= len(ci.reposicion.viajes) <= len(ci.alertas) + 1
+
+
+def test_la_cinta_de_la_torre_queda_quieta_cuando_se_va_la_bandeja():
+    """Copia a la de reparto mientras comparten la bandeja y después frena, aunque la otra siga."""
+    reparto, torre = Cinta(0.8, 2.0, 0.03), CintaTorre()
+    reparto.avances.append((0.0, 1.2))
+    torre.seguir(0.0, reparto)
+    t = np.arange(0.0, 3.0, 0.001)
+    paso = next(x for x in t if reparto.recorrido(x) >= 0.278)
+    torre.soltar(paso)
+    assert all(torre.velocidad(x) == reparto.velocidad(x) for x in t if x < paso)
+    assert torre.velocidad(paso + 0.45) == 0.0 < reparto.velocidad(paso + 0.45)
+    # lo recorrido es la integral de la velocidad, también en avances cortos
+    for m in (0.292, 1.2):
+        c = Cinta(0.8, 2.0, 0.03)
+        c.avances.append((0.0, m))
+        suma = np.cumsum([c.velocidad(x) for x in t]) * 0.001
+        assert max(abs(s - c.recorrido(x)) for s, x in zip(suma, t)) < 0.002 and c.recorrido(3.0) == m
 
 
 def test_no_se_arranca_con_bandejas_de_mas():
-    """Con más de 32 podría llenarse el apilador mientras la pila nueva espera y ninguna se vacía."""
-    with pytest.raises(ValueError, match="trabar"):
-        _Planta((11, 9, 7, 6))
+    """Con 34 podrían llenarse el apilador y la espera sin que la torre acepte la pila."""
+    assert _Planta(13, 10).ci.total == 31                             # el máximo de cada lugar no llega a trabarse
+    with pytest.raises(ValueError, match="cantidad"):
+        _Planta(14, 8)
+    with pytest.raises(ValueError, match="cantidad"):
+        _Planta(12, 11)
 
 
 @pytest.mark.parametrize("estacion, sensor, valor, motivo", [
-    (0, "en_cinta", False, "la bandeja de la pila 1 no llegó a C2"),
+    (0, "en_cinta", False, "la bandeja del puesto 1 no llegó a C2"),
+    (2, "en_estacion", False, "la bandeja no llegó al puesto 3"),
     (4, "en_rieles", False, "la bandeja vacía no llegó al apilador"),
-    (5, "en_estacion", False, "la pila de vacías no llegó a la pila"),
+    (5, "en_cinta", False, "la torre no soltó bien una bandeja"),
+    (5, "en_estacion", False, "la pila de vacías no llegó a la torre"),
 ])
 def test_un_sensor_que_no_ve_lo_esperado_detiene_la_estacion(estacion, sensor, valor, motivo):
     p = _Planta(rotos=[(estacion, sensor, valor)])
     p.correr(200.0, _al_azar(5))
-    assert motivo in p.pl.motivo_falla
+    assert motivo in p.ci.motivo_falla
     p.rotos = ()                                                      # lo revisan y rearman
-    p.pl.estaciones[estacion].rearme = True
+    for e in p.ci.estaciones:
+        e.rearme = bool(e.motivo_falla)
     kits = p.kits
     p.correr(100.0, _al_azar(6))
-    assert not p.pl.motivo_falla and p.kits > kits + 15
+    assert not p.ci.motivo_falla and p.kits > kits + 15
 
 
 def test_c2_no_avanza_con_un_empujador_cruzado():
     p = _Planta()
     p.correr(0.1)
-    p.pl.pilas[0].completar()
+    p.ci.recibidores[0].completar()
     p.correr(0.4)
-    assert p.pl.ocupan == {0} and not p.pl.pide_avance
+    assert p.ci.ocupan == {0} and not p.ci.pide_avance
     with pytest.raises(RuntimeError):
-        p.pl.avanzar()
+        p.ci.avanzar()
 
 
-# --- la planta con las pilas -----------------------------------------------------------------------
+# --- la planta con la torre ------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def planta():
-    return disp_mod.cargar(RAIZ / "modelos/disposiciones/en-u-pilas.json")
+    return disp_mod.cargar(RAIZ / "modelos/disposiciones/en-u-torre.json")
 
 
-def test_el_delta_alcanza_todas_las_cajas_de_todas_las_pilas(planta):
-    t, d = planta.pilas, planta.delta
+def test_el_delta_alcanza_todas_las_cajas_de_todos_los_puestos(planta):
+    t, d = planta.bandejas, planta.delta
     otra = disp_mod.cargar(RAIZ / "modelos/disposiciones/en-u-completa.json")
     assert (d.brazo, d.antebrazo) == (otra.delta.brazo, otra.delta.antebrazo)       # con los brazos de siempre
     for x in t.centros:
@@ -279,63 +320,65 @@ def test_el_delta_alcanza_todas_las_cajas_de_todas_las_pilas(planta):
                 assert (d.codos(q) + d.base)[:, 2].max() < planta.portico_delta[4] - 0.08
 
 
-def test_un_universo_fuera_del_alcance_del_delta_no_se_carga(pilas, monkeypatch):
-    lejos = disp_mod.cargar(pilas.disposicion)
+def test_un_universo_fuera_del_alcance_del_delta_no_se_carga(torre, monkeypatch):
+    lejos = disp_mod.cargar(torre.disposicion)
     monkeypatch.setattr(disp_mod, "cargar", lambda ruta: dataclasses.replace(
-        lejos, pilas=dataclasses.replace(lejos.pilas, centros=tuple(x + 0.1 for x in lejos.pilas.centros))))
+        lejos, bandejas=dataclasses.replace(lejos.bandejas, centros=tuple(x + 0.1 for x in lejos.bandejas.centros))))
     with pytest.raises(ValueError, match="el delta no llega"):
-        uni.cargar(RAIZ / "universos/linea-pilas.json")
+        uni.cargar(RAIZ / "universos/linea-torre.json")
 
 
-def test_las_pilas_entran_entre_c1_y_c2(planta):
-    t, c1, c2 = planta.pilas, planta.recta("c1"), planta.cintas["c2"]
+def test_una_pila_que_no_entra_debajo_de_la_torre_no_se_carga(torre, monkeypatch):
+    baja = disp_mod.cargar(torre.disposicion)
+    monkeypatch.setattr(disp_mod, "cargar", lambda ruta: dataclasses.replace(
+        baja, bandejas=dataclasses.replace(baja.bandejas, z_torre=0.59)))
+    with pytest.raises(ValueError, match="debajo de la torre"):
+        uni.cargar(RAIZ / "universos/linea-torre.json")
+
+
+def test_los_puestos_entran_entre_c1_y_c2(planta):
+    t, c1, c2 = planta.bandejas, planta.recta("c1"), planta.cintas["c2"]
     assert c1.desde[1] + c1.ancho / 2 + 0.04 < t.y - 0.1 and t.y + 0.1 + 0.03 < c2.desde[1] - c2.ancho / 2
 
 
-def test_una_pila_viaja_por_debajo_de_las_horquillas(planta):
-    t = planta.pilas
-    z = Alturas(planta.z_cinta + t.escalon, 0.015, 0.0)
-    assert planta.cintas["pilas"].z + t.por_pila * 0.015 + 0.03 < z.con(t.por_pila) - 0.01        # 10 mm de los dientes
-
-
-def test_las_pilas_reemplazan_al_pulmon_y_a_los_elevadores(planta):
+def test_los_puestos_reemplazan_al_pulmon_y_a_los_elevadores(planta):
     otra = disp_mod.cargar(RAIZ / "modelos/disposiciones/en-u-completa.json")
-    assert otra.pilas is None and planta.pulmon is None and planta.elevadores is None
+    assert otra.bandejas is None and planta.pulmon is None and planta.elevadores is None
     for cambio in ({"pulmon": otra.pulmon}, {"elevadores": otra.elevadores}):
-        with pytest.raises(ValueError, match="pilas"):
+        with pytest.raises(ValueError, match="puestos de bandejas"):
             disp_mod.verificar(dataclasses.replace(planta, **cambio))
 
 
 # --- el universo con cinco formatos ----------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def pilas():
-    return uni.cargar(RAIZ / "universos/linea-pilas.json")
+def torre():
+    return uni.cargar(RAIZ / "universos/linea-torre.json")
 
 
-def test_cinco_formatos_y_cuatro_recetas(pilas):
-    assert len(pilas.formatos) == 5 and len(pilas.recetas) == 4
-    assert all(len(r) == 3 and r[1] == "F3" for r in pilas.recetas)
-    l = pilas.lugares_kit()
+def test_cinco_formatos_y_cuatro_recetas(torre):
+    assert len(torre.formatos) == 5 and len(torre.recetas) == 4
+    assert all(len(r) == 3 and r[1] == "F3" for r in torre.recetas)
+    l = torre.lugares_kit()
     assert l["F1"] == l["F2"] == pytest.approx(0.088) and l["F3"] == pytest.approx(0) and l["F4"] == l["F5"] == pytest.approx(-0.088)
 
 
-def test_dos_kits_encimados_quedan_parejos_con_cualquier_receta(pilas):
-    altos = {f: 2 * v.medias[2] for f, v in pilas.formatos.items()}
-    altura = {round(altos[a] + altos[b], 6) for r in pilas.recetas for s in pilas.recetas for a, b in zip(r, reversed(s))}
+def test_dos_kits_encimados_quedan_parejos_con_cualquier_receta(torre):
+    altos = {f: 2 * v.medias[2] for f, v in torre.formatos.items()}
+    altura = {round(altos[a] + altos[b], 6) for r in torre.recetas for s in torre.recetas for a, b in zip(r, reversed(s))}
     assert altura == {0.052}
 
 
-def test_el_optimizador_pone_cuatro_kits_acostados(pilas):
-    assert pilas.acomodo.elegido.orientacion == "acostada" and pilas.encajonado.kits_por_caja == 4 == pilas.acomodo.elegido.kits
+def test_el_optimizador_pone_cuatro_kits_acostados(torre):
+    assert torre.acomodo.elegido.orientacion == "acostada" and torre.encajonado.kits_por_caja == 4 == torre.acomodo.elegido.kits
 
 
 def test_los_demas_universos_siguen_con_una_receta(u):
     assert u.recetas == (("F1", "F2", "F3"),) and u.lugares == ()
 
 
-def test_una_mezcla_que_no_alcanza_para_el_kit_no_se_carga(pilas, tmp_path):
-    cfg = json.loads(json.dumps(pilas.config))
+def test_una_mezcla_que_no_alcanza_para_el_kit_no_se_carga(torre, tmp_path):
+    cfg = json.loads(json.dumps(torre.config))
     cfg["generador"]["mezcla"] = {"F1": 0.2, "F2": 0.2, "F3": 0.2, "F4": 0.2, "F5": 0.2}
     ruta = tmp_path / "mal.json"
     ruta.write_text(json.dumps(cfg), encoding="utf-8")

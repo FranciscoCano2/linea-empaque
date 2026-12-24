@@ -1,0 +1,37 @@
+{
+  "base": "en-u-completa.json",
+  "nombre": "en-u-torre",
+  "descripcion": "La celda completa con cuatro puestos de armado entre C1 y C2, cada 300 mm, en lugar del pulmón y de los elevadores. En cada puesto, la bandeja que llena el delta se apoya por sus alas en dos rieles con rodillos, y debajo espera una de repuesto sobre una horquilla. Al completarse, un empujador la pasa de costado a un hueco de C2. Una sola torre de vacías, al lado de los puestos, suelta las bandejas de a una sobre la cinta de abajo, que las reparte. En la otra punta, después del SCARA, el apilador junta las vacías, y con pocas en la torre su pila va a reponerla.",
+  "pulmon": null,
+  "elevadores": null,
+  "cintas": {
+    "c2": {"desde_mm": [3080, 550], "hasta_mm": [-220, 550]},
+    "vuelta": null,
+    "reposicion": {"desde_mm": [-220, 265], "hasta_mm": [1580, 265], "ancho_mm": 200, "z_mm": 440},
+    "torre": {"desde_mm": [1580, 265], "hasta_mm": [1880, 265], "ancho_mm": 200, "z_mm": 440},
+    "reparto": {"desde_mm": [1880, 265], "hasta_mm": [3080, 265], "ancho_mm": 200, "z_mm": 440}
+  },
+  "bandejas": {
+    "puestos_x_mm": [2930, 2630, 2330, 2030],
+    "torre_x_mm": 1730,
+    "espera_x_mm": 1430,
+    "puesto_scara_x_mm": 230,
+    "apilador_x_mm": -70,
+    "y_mm": 265,
+    "torre_z_mm": 610,
+    "tope": 10,
+    "minimo": 8,
+    "aviso": 3,
+    "en_torre": 12,
+    "apiladas": 8,
+    "ala_mm": 10,
+    "alto_ala_mm": 5,
+    "riel_mm": [10, 6],
+    "luz_riel_mm": 0.8,
+    "apertura_mm": 11.5,
+    "escalon_mm": 0.5,
+    "hundida_mm": 5,
+    "reposicion": {"velocidad_m_s": 0.5, "aceleracion_m_s2": 1.0, "arrimo_m_s": 0.03},
+    "reparto": {"velocidad_m_s": 0.8, "aceleracion_m_s2": 2.0, "arrimo_m_s": 0.03}
+  }
+}

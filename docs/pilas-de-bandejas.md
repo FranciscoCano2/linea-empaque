@@ -1,6 +1,6 @@
 # Pilas de bandejas entre las dos cintas
 
-> **Estado:** idea del autor del 24/12/2026, confirmada el mismo día con una sola torre de vacías por vez. Reemplaza a la torre sobre C2 (`docs/torre-de-bandejas.md`). La comparación de abajo se hizo antes de construirla; lo medido está al final.
+> **Estado:** reemplazada el 24/12/2026 por una sola torre que abastece a los cuatro puestos (`docs/torre-unica.md`), donde siguen las tareas. Llegó a funcionar con física: el código y la planta quedaron en el commit b2f5804.
 
 ![Las pilas, de costado y en corte](dibujos/pilas-de-bandejas.svg)
 
@@ -52,17 +52,6 @@ Tiempo que una pila pasa sin bandejas, con cuatro pilas de 10 y la línea al má
 
 Las dos sirven, y los kits por minuto dan igual en todos los casos. Se recomienda la torre única porque necesita un apilador en vez de cuatro y 10 bandejas menos.
 
-## Tareas
-
-- [x] Lógica de las pilas, el apilador y el transporte en el PLC: `sim/linea/plc/pilas.py` (agente: opus)
-- [x] Banco con física del circuito completo: `sim/experimentos/f7_pilas.py` (agente: opus)
-- [x] Planta `en-u-pilas` y universo `linea-pilas`. Cargan; la línea todavía no corre con ellos (agente: sonnet)
-- [ ] Planificador con varias bandejas abiertas y recetas (agente: opus)
-- [ ] Las pilas en la escena, el PLC y las paradas de la línea (agente: opus)
-- [ ] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
-- [ ] Reproductor y HMI, con la alerta de pocas bandejas (agente: sonnet)
-- [ ] Corridas y criterio (agente: sonnet)
-
 ## Cómo quedó (24/12/2026)
 
 ### Los rieles
@@ -106,9 +95,3 @@ El apilador es la misma estación al revés: el empujador trae la vacía desde C
 **Sin física,** 15 minutos con 3 semillas: 14,7 kits por minuto con el SCARA a 3,8 s por kit, y 17,4 con el SCARA a 1,5 s. Hoy la línea hace unos 12.
 
 **Con 32 bandejas, una pila suele esperar a que se junten las 10 vacías:** unos 40 s de mediana y 75 como máximo, de los que unos 13 los cubre la última bandeja. Las otras tres siguen trabajando y el ritmo no baja: al delta le falta lugar el 2 % del tiempo si las cajas entran al ritmo del SCARA.
-
-## Falta comprobar
-
-- El choque del delta con los empujadores y los rieles, que se mide en la escena.
-- Que las patas de C1 y de C2 dejen lugar a las horquillas y a la cinta de abajo.
-- El SCARA en su puesto nuevo, 90 mm más atrás que hoy.
