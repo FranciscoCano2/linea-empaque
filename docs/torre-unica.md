@@ -66,15 +66,39 @@ Problema que apareció: la torre sobre rodillos se fue de costado 9 mm en 10 s, 
 
 - [x] Lógica de la torre, los puestos, el reparto, el apilador y la reposición: `sim/linea/plc/bandejas.py` (agente: opus)
 - [x] Banco con física del circuito completo (agente: opus)
-- [x] Planta `en-u-torre` y universo `linea-torre`. Cargan; la línea todavía no corre con ellos (agente: sonnet)
-- [ ] Planificador con varias bandejas abiertas y recetas (agente: opus)
-- [ ] La torre y los puestos en la escena, el PLC y las paradas de la línea (agente: opus)
-- [ ] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
+- [x] Planta `en-u-torre` y universo `linea-torre` (agente: sonnet)
+- [x] Planificador con varias bandejas abiertas y recetas: `sim/linea/plc/planificador_puestos.py` (agente: opus)
+- [x] La torre y los puestos en la escena, el PLC y las paradas de la línea: `sim/linea/escena/puestos.py` (agente: opus)
+- [x] SCARA, caja de envío y palet con las medidas nuevas (agente: sonnet)
 - [ ] Reproductor y HMI, con la alerta de pocas bandejas (agente: sonnet)
 - [ ] Corridas y criterio (agente: sonnet)
 
+## En la línea
+
+El delta elige, entre todas las cajas que alcanza y todos los puestos donde sirven, el movimiento que termina antes, con una ventaja de 0,12 s por cada caja que el kit ya tiene. Al dejar la tercera y subir la ventosa, avisa y sigue con otro puesto.
+
+Dos corridas de 4 minutos, con distintas secuencias de cajas:
+
+| Medido | Corrida 1 | Corrida 2 |
+| --- | --- | --- |
+| Kits completos del delta | 56 (14 por minuto) | 56 (14 por minuto) |
+| Kits encajonados por el SCARA | 51 | 50 |
+| Cajas de envío cerradas / en el palet | 12 / 9 | 12 / 9 |
+| Kits incompletos, cajas perdidas, tomas fallidas, estaciones en falla | 0 | 0 |
+| Caja más corrida de su lugar en el kit | 1,82 mm (mediana 1,03) | 1,73 mm (mediana 0,99) |
+| Bandejas y cajas de envío respecto de su lugar en C2 y C3 | 0,70 mm | 0,71 mm |
+| Reposiciones de la torre | 5 | 5 |
+
+El límite ahora es la entrada: llegan 47 cajas por minuto, que alcanzan para 15 kits descontando las rechazadas. Subirla es parte de la búsqueda de parámetros.
+
+Lo que se comprobó en la escena:
+
+- **Delta:** pasa a 29 mm o más de los rieles y los empujadores (45 s de marcha).
+- **Mecanismos:** en todo su recorrido no tocan nada fijo. Hubo que cambiar dos cosas de la planta: el cilindro del desvío al retorno ocupaba el lugar del puesto 2, y ahora es uno delgado que entra entre las bandejas de los puestos 1 y 2; y el poste del empujador de rechazo cruzaba la cinta de abajo.
+- **Formadora:** había quedado en el lugar de la caja vieja y armaba la nueva 27 mm corrida. Ahora el código no deja arrancar si no coincide con el primer puesto de C3.
+- **Paradas de emergencia:** tres en 45 s, sin fallas y con todas las bandejas en su lugar.
+
 ## Falta comprobar
 
-- El choque del delta con los empujadores, los rieles y la torre, que se mide en la escena.
-- Que las patas de C1 y de C2 dejen lugar a las horquillas y a la cinta inferior.
-- El SCARA en su lugar nuevo, 90 mm más atrás que hoy.
+- Un palet completo y las corridas largas del criterio.
+- Que el guion y el reproductor muestren los mecanismos nuevos: es el paso siguiente.
