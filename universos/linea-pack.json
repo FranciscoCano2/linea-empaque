@@ -1,9 +1,9 @@
 {
   "version": 2,
   "nombre": "linea-pack",
-  "descripcion": "La línea completa en modo pack: las cajas chicas entran por lotes de un formato, se pesan, se juntan de a 6 (2 × 3) en la agrupadora y salen del túnel como un pack. Una cámara los revisa y un empujador saca los defectuosos; desde C1, la línea trabaja con packs. 10 min.",
+  "descripcion": "La línea completa en modo pack: las cajas chicas entran por lotes de un formato, se pesan, se juntan de a 6 (2 × 3) en la agrupadora y salen del túnel como un pack. Una cámara los revisa y un empujador saca los defectuosos; desde C1, la línea trabaja con packs. 13 min.",
   "disposicion": "modelos/disposiciones/en-u-pack.json",
-  "duracion_s": 600,
+  "duracion_s": 780,
   "paso_s": 0.001,
   "muestreo_hz": 100,
   "mu_cinta": 0.6,

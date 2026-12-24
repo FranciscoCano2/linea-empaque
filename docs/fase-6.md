@@ -30,7 +30,7 @@ Cuentas hechas con las medidas actuales:
 2. **Pack de 2 × 3 en una sola capa.** La disposición es un dato del universo: se prueba también 1 × 6 y 3 × 2 en tests. Apilar cajas en altura queda para después.
 3. **Entrada por lotes de un formato:** entran 6 aceptadas de F1, 6 de F2 y 6 de F3. Si una se rechaza, el lote sigue hasta juntar 6.
    - **La alternativa** son 3 carriles, uno por formato. Suma un desvío y dos cintas; conviene para F7, si el ritmo lo pide.
-4. **La caja de envío lleva 2 kits y el palet, 9 cajas en una capa.** Son 18 kits, unas 340 cajas chicas: entran en 10 minutos con margen.
+4. **La caja de envío lleva 2 kits y el palet, 9 cajas en una capa.** Son 18 kits, unas 340 cajas chicas. **Cambio del 24/12/2026:** la corrida dura 13 minutos y no 10, para que alcance con lo que queda en camino (ver "La corrida de 10 minutos").
 5. **El túnel es una espera de 3 s** que convierte las 6 cajas en un cuerpo. El film se ve como una envoltura translúcida; sin deformación.
 6. **La cámara 2 es simulada**, como la 1: cuenta las cajas y da la pose. Se inyectan packs incompletos y con el film roto, y un empujador los saca.
 
@@ -51,7 +51,7 @@ Se hacen en la sesión principal; el agente indica con qué modelo delegar si co
 - [x] Cámara 2 simulada, con packs defectuosos y su rechazo (`sim/linea/plc/revision.py`, ver abajo) (agente: sonnet)
 - [ ] Universo `linea-pack`, con su disposición. Hechos, con la tolva de packs. La corrida de 10 minutos no se traba, pero no completa el palet: falta decidir cómo se resuelve (ver abajo) (agente: opus)
 - [x] Reproductor y HMI: packs con su film, estaciones nuevas, contadores y marcas de packs, ayuda y catálogo (`web/src/reproductor/packs.ts`) (agente: sonnet)
-- [ ] `scripts/criterio_f6.py` (agente: sonnet)
+- [x] `scripts/criterio_f6.py` (agente: sonnet)
 
 ## Prueba de la agrupadora (23/12/2026)
 
@@ -144,7 +144,7 @@ Para dejar 9 cajas sobre el palet hacen falta 9 × 2 + 3 × 2 + 5 = 29 kits. Son
 
 1. **Tests:** agrupadora con cada disposición; lote con un rechazo en el medio; pack incompleto y con film roto; parada con un grupo a medio juntar.
 2. **Auditoría** por un subagente que no escribió el código (opus).
-3. **Criterio de cierre**, sobre `linea-pack` (10 minutos) y los universos de F5:
+3. **Criterio de cierre**, sobre `linea-pack` (13 minutos) y los universos de F5:
    - `linea-pack` completa un palet y lo cambia, sin trabarse.
    - Todas las cajas fuera de peso y todos los packs defectuosos van a rechazo; ninguno bueno se rechaza.
    - Cada pack tiene 6 cajas del mismo formato, a menos de 2 mm de su lugar.

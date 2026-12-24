@@ -344,3 +344,27 @@ def test_la_planta_tiene_que_corresponder_al_pack():
     otro = dataclasses.replace(v, duracion=0.1, pack=dataclasses.replace(v.pack, fila=3, filas=2))
     with pytest.raises(ValueError, match="empujador"):
         correr_linea(otro)
+
+
+def test_el_criterio_ve_los_packs_mal_tratados():
+    """scripts/criterio_f6.py juzga por lo que lleva cada pack y dónde cayó, no por el motivo que da el PLC."""
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace as N
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    from criterio_f6 import revisar_packs
+
+    def pack(n, cajas=6, film=True, defecto="", motivo=""):
+        return {"id": 500_000 + n, "formato": "F1", "film": film, "defecto": defecto, "motivo": motivo,
+                "cajas": [{"id": 10 * n + k, "lugar": k, "error": (1e-4, 0.0), "giro": 0.0} for k in range(cajas)]}
+
+    packs = [pack(0), pack(1, cajas=5, defecto="incompleto", motivo="incompleto"), pack(2, film=False, defecto="film_roto"),
+             pack(3, motivo="incompleto"), pack(4, cajas=5), pack(5, motivo=None)]
+    r = N(packs=packs, universo=N(pack=N(cajas=6)), kits=[{"cajas": [{"id": 500_002}]}],
+          piezas=[N(caja=N(id=c["id"], formato="F1")) for p in packs for c in p["cajas"]])
+    v = revisar_packs(r, {1: {500_001}, 3: {500_003}})
+    assert v["malos_sin_rechazar"] == [500_002, 500_004]
+    assert v["malos_en_kits"] == [500_002]
+    assert v["sanos_rechazados"] == [500_003]
+    assert v["mal_armados"] == [500_004]          # le falta una caja y nadie la sacó a propósito
+    assert (v["sanos"], v["malos"], v["en_revision"]) == (2, 3, 1)
