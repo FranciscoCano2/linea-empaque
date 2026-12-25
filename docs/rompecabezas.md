@@ -1,6 +1,6 @@
 # Bandejas como rompecabezas
 
-> **Estado:** idea del autor del 25/12/2026, pendiente de confirmar. Los números son de una cuenta sin física; nada de esto corre todavía en la línea.
+> **Estado:** idea del autor, confirmada el 25/12/2026 con las tres decisiones como están. Los números de las primeras secciones son de una cuenta sin física.
 
 ## La idea
 
@@ -67,7 +67,7 @@ En las dos primeras columnas la bandeja sale solo cuando está completa. En la �
 - **Falta comprobar con física** que el delta apoye cada caja con 6 mm de luz sin tocar a las vecinas, y que la placa levante todos los dibujos.
 - **El 3,6 % de las rachas** es con 5 tamaños. Con los seis y las mismas rachas sube a 14 %, y por eso ese universo lleva uno menos.
 
-## Decisiones por confirmar
+## Decisiones confirmadas (25/12/2026)
 
 1. **Estos tres universos** se suman al catálogo.
 2. **"Rompecabezas" pasa a ser la línea completa,** la que se abre primero. La de 3 cajas queda como otro universo.
