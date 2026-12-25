@@ -5,7 +5,7 @@ import { abrirGuion } from './reproductor/guion';
 import { Reloj } from './reproductor/reloj';
 
 // ?guion=<nombre> elige el guion; por defecto, la línea completa
-const POR_DEFECTO = 'linea-torre';
+const POR_DEFECTO = 'linea-rompecabezas';
 const pedido = new URLSearchParams(location.search).get('guion') ?? POR_DEFECTO;
 const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : POR_DEFECTO;
 

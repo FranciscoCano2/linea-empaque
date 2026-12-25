@@ -6,9 +6,11 @@ import type { Encabezado, TorreGuion } from '../reproductor/guion';
 import { contadores, enTorre } from '../reproductor/movimientos';
 import { pasoEn } from '../reproductor/plc';
 import type { Reloj } from '../reproductor/reloj';
+import { cuentas as cuentasRompecabezas } from '../reproductor/rompecabezas';
 import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproductor/resumen';
 import { Acomodo } from './acomodo';
 import { Ayuda } from './ayuda';
+import { Bandejas } from './bandejas';
 import { Pesos } from './pesos';
 import { Registrador } from './registrador';
 import { crear, escribir, minutos } from './util';
@@ -45,6 +47,7 @@ export class Mesa {
   alVerTorre: (si: boolean) => void = () => undefined;
   readonly registrador?: Registrador;
   private readonly pesos?: Pesos;
+  private readonly bandejas?: Bandejas;
   private readonly numeros: { el: HTMLElement; valor: (t: number) => number }[] = [];
   private readonly torre?: { par: HTMLElement; texto: HTMLElement };
   private readonly marcha: HTMLButtonElement;
@@ -92,6 +95,7 @@ export class Mesa {
     if (enc.plc) mesa.append((this.registrador = new Registrador(enc.plc, reloj.duracion)).raiz);
     if (enc.pesajes && enc.config) mesa.append((this.pesos = new Pesos(enc)).raiz);
     if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
+    if (enc.rompecabezas) mesa.append((this.bandejas = new Bandejas(enc, enc.rompecabezas)).raiz);
     this.$('.aviso ol').append(...PASOS.map(([, texto]) => crear('li', '', texto)));
     if (enc.pesajes) this.armarCuentas();
     if (enc.torre) {
@@ -118,7 +122,10 @@ export class Mesa {
     ];
     if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push(['pesajes interrumpidos', (t) => c(t).interrumpidas ?? 0, 'extra']);
     if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], ['packs rechazados', (t) => c(t).packsRechazados ?? 0]);
-    if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
+    if (this.enc.rompecabezas) {
+      const r = cuentasRompecabezas(this.enc.rompecabezas);
+      cuentas.push(['bandejas', (t) => r(t).salieron], ['dibujos distintos', (t) => r(t).dibujos]);
+    } else if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
     if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
     for (const [texto, valor, clase] of cuentas) this.agregarCuenta(texto, valor, clase);
   }
@@ -192,6 +199,7 @@ export class Mesa {
     if (this.registrador) paneles.push(['estaciones', 'Estaciones']);
     if (this.pesos) paneles.push(['pesos', 'Pesos']);
     if (this.enc.acomodo) paneles.push(['acomodo', 'Acomodo']);
+    if (this.bandejas) paneles.unshift(['en-armado', 'Bandejas']);
     if (!paneles.length) return;
     paneles.push(['nada', 'Solo la línea']);
     const nav = this.$('.solapas');
@@ -270,6 +278,7 @@ export class Mesa {
     this.avisar(pasoEn(this.enc.plc, t));
     this.pesos?.actualizar(t);
     this.registrador?.actualizar(t);
+    this.bandejas?.actualizar(t);
     this.ayuda.actualizar();
 
     this.cuadros++;
