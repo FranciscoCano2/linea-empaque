@@ -1,0 +1,179 @@
+"""Evaluación de una configuración de la línea, para la búsqueda de parámetros.
+
+Un candidato es un juego de valores para los `PARAMETROS`; todo lo demás sale del universo de base. Se corre con varias
+semillas, siempre las mismas para todos los candidatos: la caja número k es igual en todos (`generador.Tandas`).
+
+De cada corrida sale:
+  - **ritmo:** kits por minuto después del arranque. Es el menor de dos: lo que arma el delta y lo que encajona el SCARA.
+    Si uno se atrasa respecto del otro, manda el más lento.
+  - **fallas:** lo que hace inaceptable a la configuración, con los mismos límites que `scripts/criterio_torre.py`. Un
+    candidato con una sola falla en cualquier semilla no sirve, por rápido que sea.
+  - **uso:** qué parte del tiempo pasa cada estación en cada estado. Dice cuál es la que limita.
+
+Es una mirada rápida: no mide luces, choques ni el palet. Los que ganan se confirman con el criterio completo.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import math
+
+VERSION = 3                          # de lo que se mide: si cambia, las corridas guardadas no sirven
+ARRANQUE = 60.0                      # s que se descartan: la línea empieza vacía y C2 tarda en llenarse
+KIT_MAX, KIT_GIRO_MAX = 0.002, math.radians(1.0)
+C2_MAX = 0.0015                      # m
+CERCA_LIMITE = 0.2e-3                # kg: tan cerca del límite de peso, la balanza puede decidir cualquiera de las dos
+AMPLITUD_HUECO = 40                  # mm: el hueco se sortea a más o menos esto del medio
+
+# cuentas de la corrida que tienen que terminar en cero
+ANOMALIAS = ("perdidas", "disparos_perdidos", "final_tomas_fallidas", "final_sin_apoyo", "final_cajas_incompletas",
+             "final_paletizador_fallidas", "final_bandejas_con_resto", "final_formadora_fallidas", "plc_sin_confirmar",
+             "plc_sin_formato", "plc_ventana_invadida", "plc_pesaje_interrumpido", "rastreo_sin_pista", "rastreo_otro_formato",
+             "delta_tomas_fallidas", "zonas_cuenta_negativa", "zonas_salida_por_el_final", "zonas_entrada_con_zona_ocupada",
+             "compuerta_dobles", "pesajes_sin_id", "aceptadas_en_tolva")
+
+
+def _cintas(*nombres):
+    def poner(cfg: dict, v: float) -> None:
+        for n in nombres:
+            cfg["cintas"][n]["velocidad_m_s"] = v
+    return poner
+
+
+def _hueco(cfg: dict, medio: float) -> None:
+    cfg["generador"]["hueco_mm"] = [medio - AMPLITUD_HUECO, medio + AMPLITUD_HUECO]
+
+
+def _indexada(nombre: str):
+    def poner(cfg: dict, v: float) -> None:
+        cfg["cintas"][nombre]["indexado"]["velocidad_m_s"] = v
+    return poner
+
+
+def _compuerta(cfg: dict, s: float) -> None:
+    cfg["compuerta"]["periodo_min_s"] = s
+
+
+@dataclasses.dataclass(frozen=True)
+class Parametro:
+    """Un valor que se mueve: entre `desde` y `hasta`, de a `paso`."""
+
+    desde: float
+    hasta: float
+    paso: float
+    poner: object
+    leer: object
+
+
+PARAMETROS = {
+    "entrada_m_s": Parametro(0.18, 0.34, 0.01, _cintas("c1_entrada"), lambda c: c["cintas"]["c1_entrada"]["velocidad_m_s"]),
+    "hueco_mm": Parametro(120, 230, 10, _hueco, lambda c: sum(c["generador"]["hueco_mm"]) / 2),
+    # un solo encoder: la balanza, la que la alimenta y la del empujador van juntas
+    "balanza_m_s": Parametro(0.40, 0.70, 0.02, _cintas("espaciadora", "balanza", "salida"), lambda c: c["cintas"]["balanza"]["velocidad_m_s"]),
+    "c1_m_s": Parametro(0.20, 0.36, 0.01, _cintas("c1", "retorno"), lambda c: c["cintas"]["c1"]["velocidad_m_s"]),
+    "compuerta_s": Parametro(0.70, 1.10, 0.05, _compuerta, lambda c: c["compuerta"]["periodo_min_s"]),
+    "c2_m_s": Parametro(0.30, 0.80, 0.05, _indexada("c2"), lambda c: c["cintas"]["c2"]["indexado"]["velocidad_m_s"]),
+    "c3_m_s": Parametro(0.30, 0.80, 0.05, _indexada("c3"), lambda c: c["cintas"]["c3"]["indexado"]["velocidad_m_s"]),
+}
+
+
+def actuales(cfg: dict) -> dict[str, float]:
+    return {n: p.leer(cfg) for n, p in PARAMETROS.items()}
+
+
+def aplicar(cfg: dict, valores: dict[str, float]) -> dict:
+    """La configuración de base con esos valores; la original no cambia."""
+    cfg = copy.deepcopy(cfg)
+    for n, v in valores.items():
+        PARAMETROS[n].poner(cfg, v)
+    return cfg
+
+
+def por_minuto(tiempos: list[float], desde: float, hasta: float) -> float:
+    """Cuántos por minuto, entre el último de antes de `desde` y el último de la corrida: así no depende de en qué
+    momento del ciclo cae el corte. Si hace rato que no sale ninguno, cuenta hasta el final."""
+    t = sorted(tiempos)
+    antes = [x for x in t if x <= desde]
+    dentro = [x for x in t if desde < x <= hasta]
+    if len(dentro) < 2:
+        return 0.0
+    t0, n = (antes[-1], len(dentro)) if antes else (dentro[0], len(dentro) - 1)
+    ciclo = (dentro[-1] - t0) / n
+    fin = dentro[-1] if hasta - dentro[-1] < 3 * ciclo else hasta
+    return 60 * n / (fin - t0)
+
+
+def fallas(u, r) -> list[str]:
+    """Todo lo que no puede pasar, en palabras."""
+    c, out = r.contadores, []
+    out += [f"{n} = {c[n]}" for n in ANOMALIAS if c.get(n, 0)]
+    lugares = [set(l) for l in u.lugares]
+    malos = sum(len(k["cajas"]) != len(lugares) or not all(sum(x["formato"] in l for x in k["cajas"]) == 1 for l in lugares) for k in r.kits)
+    if malos:
+        out.append(f"{malos} kits mal armados")
+    cajas = [x for k in r.kits for x in k["cajas"]]
+    corrida = max((math.hypot(*x["error"]) for x in cajas), default=0.0)
+    girada = max((abs(x["giro"]) for x in cajas), default=0.0)
+    if corrida >= KIT_MAX or girada >= KIT_GIRO_MAX:
+        out.append(f"una caja a {1000 * corrida:.2f} mm y {math.degrees(girada):.2f}° de su lugar en el kit")
+    c2 = max((abs(x) for _, x in r.errores_indexado), default=0.0)
+    if c2 >= C2_MAX:
+        out.append(f"una bandeja o caja de envío a {1000 * c2:.2f} mm de su lugar")
+    total = u.soportes["bandeja"].grupo
+    quedan = sum(p.forma == "bandeja" and p.desaparece == u.duracion for p in r.soportes)
+    if quedan != total:
+        out.append(f"quedan {quedan} de {total} bandejas")
+    for e in r.estaciones:
+        motivos = sorted({m for _, estado, m in e.cambios if estado == "falla"})
+        if motivos:
+            out.append(f"falla de {e.titulo}: {', '.join(motivos)}")
+        if e.nombre == "torre" and any(m == "no quedan bandejas vacías" for _, _, m in e.cambios):
+            out.append("la torre se quedó sin bandejas")
+    pes = {e["id"]: e for e in r.eventos if e["tipo"] == "pesaje" and "id" in e and not e.get("interrumpida")}
+    mal = 0
+    for p in r.piezas:
+        if p.caja.id in pes:
+            f = u.formatos[p.caja.formato]
+            margen = abs(p.caja.peso - f.peso) - u.tolerancia_sigma * f.sigma
+            mal += abs(margen) >= CERCA_LIMITE and pes[p.caja.id]["aceptada"] == (margen > 0)
+    if mal:
+        out.append(f"{mal} cajas mal clasificadas por peso")
+    return out
+
+
+def uso(r, desde: float, hasta: float) -> dict[str, dict[str, float]]:
+    """De cada estación, qué parte del tiempo entre `desde` y `hasta` pasa en cada estado. Las que no trabajan, con el motivo."""
+    out = {}
+    for e in r.estaciones:
+        partes: dict[str, float] = {}
+        fines = [*(c[0] for c in e.cambios[1:]), hasta]
+        for (a, estado, motivo), b in zip(e.cambios, fines):
+            estado = estado if estado == "trabajando" else f"{estado}: {motivo}"
+            t = min(b, hasta) - max(a, desde)
+            if t > 0:
+                partes[estado] = partes.get(estado, 0.0) + t / (hasta - desde)
+        out[e.nombre] = {k: round(v, 3) for k, v in partes.items()}
+    return out
+
+
+def evaluar(cfg: dict, valores: dict[str, float], semilla: int, duracion: float) -> dict:
+    """Una corrida de un candidato. `semilla` se suma a la del universo."""
+    from ..escena.linea import correr_linea
+    from ..escena.universo import desde_config
+    nueva = aplicar(cfg, valores)
+    nueva["duracion_s"] = duracion
+    nueva["generador"]["semilla"] += semilla
+    try:
+        u = desde_config(nueva)
+        r = correr_linea(u)
+    except (ValueError, RuntimeError) as e:          # no es posible (balanza, empujador...) o la línea se atascó
+        return {"ritmo": 0.0, "fallas": [f"no corre: {e}"]}
+    cajas = [e["t"] for e in r.eventos_delta if e["tipo"] == "suelta"]
+    delta, scara = por_minuto(cajas, ARRANQUE, duracion) / len(u.lugares), por_minuto([t for t, _ in r.final.encajonados], ARRANQUE, duracion)
+    errores = [math.hypot(*x["error"]) for k in r.kits for x in k["cajas"]]
+    return {"ritmo": round(min(delta, scara), 3), "fallas": fallas(u, r), "delta": round(delta, 3), "scara": round(scara, 3),
+            "kits": len(r.kits), "encajonados": len(r.final.encajonados), "entradas": r.contadores["entradas"],
+            "demora_alta_s": round(r.contadores["demora_alta_s"], 2), "al_retorno": r.contadores["delta_al_retorno"],
+            "caja_mm": round(1000 * max(errores, default=0.0), 2), "uso": uso(r, ARRANQUE, duracion),
+            "t_encajonados": [round(t, 2) for t, _ in r.final.encajonados], "t_kits": [round(k["t"], 2) for k in r.kits]}

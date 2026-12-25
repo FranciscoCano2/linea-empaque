@@ -21,6 +21,7 @@ from criterio_f3 import QUIETA, QUIETA_MM, Movimiento, Quietud  # noqa: E402
 from criterio_torre import LUZ_SUBIDA, MiradaSubida  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena import universo as uni  # noqa: E402
+from linea.optimizador import parametros as par  # noqa: E402
 from linea.escena.generador import ATRASO_REPOSICION, Tandas, _base, flujo_linea  # noqa: E402
 from linea.escena import final as final_mod  # noqa: E402
 from linea.escena.linea import armar_modelo, correr_linea  # noqa: E402
@@ -702,3 +703,49 @@ def test_estaciones_y_senales_de_los_puestos(corta):
     assert len(f["torre_pocas"]) >= 1 and sum(len(f[f"puesto_{k + 1}_empujar"]) // 2 for k in range(PUESTOS)) >= 4
     for e in corta.estaciones:
         assert any(x == PARADA for _, x, _ in e.cambios)
+
+
+# --- búsqueda de parámetros ---
+
+
+@pytest.fixture(scope="module")
+def cfg_torre():
+    return json.loads((RAIZ / "universos/linea-torre.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("nombre", list(par.PARAMETROS))
+def test_un_parametro_se_lee_como_se_pone_y_no_toca_la_base(cfg_torre, nombre):
+    antes = json.dumps(cfg_torre)
+    p = par.PARAMETROS[nombre]
+    for v in (p.desde, p.hasta):
+        nueva = par.aplicar(cfg_torre, {nombre: v})
+        assert par.actuales(nueva) == pytest.approx(par.actuales(cfg_torre) | {nombre: v})
+    assert json.dumps(cfg_torre) == antes
+
+
+def test_aplicar_los_valores_actuales_no_cambia_nada(cfg_torre):
+    assert par.aplicar(cfg_torre, par.actuales(cfg_torre)) == cfg_torre
+
+
+def test_un_candidato_lleva_las_mismas_cajas(cfg_torre, torre):
+    otro = uni.desde_config(par.aplicar(cfg_torre, {"entrada_m_s": 0.26, "hueco_mm": 130}))
+    cajas = [[(f.nombre, y, giro, peso, d) for f, _, y, giro, peso, d in islice(_base(x.generador, x.formatos), 200)] for x in (torre, otro)]
+    assert cajas[0] == cajas[1]
+
+
+def test_el_ritmo_no_depende_de_donde_cae_el_corte():
+    parejo = [4.0 * k for k in range(1, 100)]
+    for desde in (60.0, 61.3, 63.9):
+        for hasta in (180.0, 182.7):
+            assert par.por_minuto(parejo, desde, hasta) == pytest.approx(15.0)
+
+
+def test_una_linea_que_se_clava_pierde_ritmo():
+    clavada = [4.0 * k for k in range(1, 31)]                       # el último, a los 120 s
+    assert par.por_minuto(clavada, 60.0, 180.0) == pytest.approx(7.5)
+    assert par.por_minuto([10.0, 20.0], 60.0, 180.0) == 0.0
+
+
+def test_un_universo_imposible_es_una_falla_y_no_corta_la_busqueda(cfg_torre):
+    r = par.evaluar(cfg_torre, {"balanza_m_s": 3.0}, 0, 90.0)
+    assert r["ritmo"] == 0.0 and r["fallas"][0].startswith("no corre")

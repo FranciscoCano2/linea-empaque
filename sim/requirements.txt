@@ -2,4 +2,5 @@
 # Python 3.10 (py -3.10 -m venv sim/.venv)
 mujoco==3.17.0
 numpy==2.2.6
+optuna==5.1.0
 pytest==9.2.0
