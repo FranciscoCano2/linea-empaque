@@ -32,6 +32,7 @@ from linea.escena.final import APOYO_VERTICAL  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
+from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.encajonado import EJES_SCARA  # noqa: E402
 from linea.plc.estaciones import FALLA  # noqa: E402
 
@@ -172,15 +173,16 @@ class Mirada:
         return None, None
 
 
-def lugar_esperado(u, disp, lugares, n: int, formato: str, giro_envio: float) -> tuple[np.ndarray, float]:
-    """Dónde va una caja del kit `n` de la receta: (x, y) y giro en el marco de la caja de envío."""
+def lugar_esperado(u, disp, lugar: tuple[float, float, float], n: int, giro_envio: float) -> tuple[np.ndarray, float]:
+    """Dónde va una caja del kit `n` de la receta: (x, y) y giro en el marco de la caja de envío. `lugar`: lo mismo, en la bandeja."""
     l = u.acomodo.elegido.lugares[n]
     dir_c3 = disp.cintas["c3"].direccion
     lat = np.array([-dir_c3[1], dir_c3[0]])
-    giro = disp.cintas["c2"].angulo - math.pi * l.girado
-    p = lat * l.ancho + dir_c3 * l.largo + lugares[formato] * np.array([math.cos(giro), math.sin(giro)])
+    giro = disp.cintas["c2"].angulo - math.pi * l.girado - math.pi / 2 * l.cruzado
+    p = lat * l.ancho + dir_c3 * l.largo
+    p = p + lugar[0] * np.array([math.cos(giro), math.sin(giro)]) + lugar[1] * np.array([-math.sin(giro), math.cos(giro)])
     c, s = math.cos(giro_envio), math.sin(giro_envio)
-    return np.array([c * p[0] + s * p[1], -s * p[0] + c * p[1]]), giro - giro_envio
+    return np.array([c * p[0] + s * p[1], -s * p[0] + c * p[1]]), giro + lugar[2] - giro_envio
 
 
 def ejes_medidos(rob, paso: float) -> dict[str, np.ndarray]:
@@ -202,22 +204,38 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
     cfg, cont, rob = u.encajonado, r.contadores, r.final.robots[0]
 
     # los kits, en el orden en que los dejó: el n.º dentro de la caja sale de la receta
-    por_kit = sorted((c for c in mira.cajas.values() if c["suelta"]), key=lambda c: c["suelta"])
-    n_v = len(u.recetas[0])
+    por_id = sorted(((i, c) for i, c in mira.cajas.items() if c["suelta"]), key=lambda x: x[1]["suelta"])
+    por_kit = [c for _, c in por_id]
+    if u.rompecabezas is not None:                                       # cada bandeja lleva las suyas, y las suelta todas juntas
+        lugar = {c["id"]: c["lugar"] for k in r.kits for c in k["cajas"]}
+        kit = {t: n for n, t in enumerate(sorted({c["suelta"] for c in por_kit}))}
+        en_kit, ventosas = [kit[c["suelta"]] for c in por_kit], 1
+        donde = [lugar.get(i, (math.inf, 0.0, 0.0)) for i, _ in por_id]
+    else:
+        ventosas = len(u.recetas[0])
+        en_kit, donde = [j // ventosas for j in range(len(por_kit))], [(lugares[c["formato"]], 0.0, 0.0) for c in por_kit]
+    # si las bandejas salen con huecos, las cajas de arriba caen en los de abajo: de esas se dice cuántas son y se mide el resto
+    firmes, arriba = por_kit, ""
+    if u.rompecabezas is not None and u.rompecabezas.regla != Planificado.nombre:
+        planas = cfg.kits_por_caja // u.acomodo.elegido.capas
+        for c, n in zip(por_kit, en_kit):
+            c["arriba"] = n % cfg.kits_por_caja >= planas
+        firmes = [c for c in por_kit if not c["arriba"]]
+        arriba = f"; sin contar {len(por_kit) - len(firmes)} apoyadas sobre bandejas con huecos"
     # las del último instante todavía no se midieron: la pose se mira cada CADA_POSE pasos
     medibles = [c for c in por_kit if c["suelta"] < u.duracion - 2 * mira.CADA_POSE * u.paso]
     lejos, torcida, medidas = 0.0, 0.0, 0
     for j, c in enumerate(medibles):
-        if c["pose"] is None:
+        if c["pose"] is None or c.get("arriba"):
             continue
         p, giro, inclina, giro_envio = c["pose"]
-        q, g = lugar_esperado(u, disp, lugares, (j // n_v) % cfg.kits_por_caja, c["formato"], giro_envio)
+        q, g = lugar_esperado(u, disp, donde[j], en_kit[j] % cfg.kits_por_caja, giro_envio)
         dg = (giro - g + math.pi / 2) % math.pi - math.pi / 2        # girada media vuelta es la misma caja
         lejos = max(lejos, float(np.linalg.norm(p[:2] - q)))
         torcida = max(torcida, math.degrees(abs(dg)), math.degrees(inclina))
         medidas += 1
-    cae = max((c["cae"] for c in por_kit), default=math.nan)
-    v = max((c["v"] for c in por_kit), default=math.nan)
+    cae = max((c["cae"] for c in firmes), default=math.nan)
+    v = max((c["v"] for c in firmes), default=math.nan)
 
     # C3: en cada avance, la caja que se va tiene todas las cajas de la receta adentro, y las que se
     # dejan después van a otra, que estaba vacía
@@ -225,7 +243,8 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
     a_medias, vistas = [], set()
     for a, b in zip([-1.0, *inicios], inicios):
         dejadas = [c["envio"] for c in medibles if a < c["suelta"] <= b]
-        if len(dejadas) != cfg.kits_por_caja * n_v or len(set(dejadas)) != 1 or dejadas[0] is None or dejadas[0] in vistas:
+        kits = {k for c, k in zip(por_kit, en_kit) if a < c["suelta"] <= b}
+        if len(kits) != cfg.kits_por_caja or u.rompecabezas is None and len(dejadas) != cfg.kits_por_caja * ventosas or len(set(dejadas)) != 1 or dejadas[0] is None or dejadas[0] in vistas:
             a_medias.append(b)
         vistas |= set(dejadas)
 
@@ -233,8 +252,8 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
     fl = r.senales.flancos
     activa = lambda n, t: sum(x <= t + 1e-9 for x in fl[n]) % 2 == 1
     cortes = fl["scara_vacio"][1::2]
-    sin_apoyo = [c["suelta"] for c in por_kit if not c["apoyada"] or not c["toques"]]
-    sin_apoyo += [t for t in cortes if not all(activa(f"scara_apoyo_{k + 1}", t) for k in range(n_v))]
+    sin_apoyo = [c["suelta"] for c in firmes if not c["apoyada"] or not c["toques"]]
+    sin_apoyo += [t for t in cortes if not all(activa(f"scara_apoyo_{k + 1}", t) for k in range(ventosas))]
 
     e = ejes_medidos(rob, u.paso)
     lim = EJES_SCARA
@@ -249,11 +268,11 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
         ("Las cajas cerradas llevan los kits de la receta", f"{len(r.final.cierres)} cerradas, {cont['final_cajas_incompletas']} incompletas",
          cont["final_cajas_incompletas"] == 0 if r.final.cierres else None),
         ("C3 saca cada caja llena y trae una vacía", f"{len(inicios)} avances, {len(a_medias)} mal", not a_medias if inicios else None),
-        ("El vacío se corta con las tres cajas apoyadas", f"{len(cortes)} veces, {len(sin_apoyo)} sin apoyar", bool(cortes) and not sin_apoyo),
-        ("Ninguna caja cae más de 1 mm", f"{f(cae * 1000)} mm en {len(por_kit)} cajas", cae < CAIDA_MAX),
+        ("El vacío se corta con las cajas apoyadas", f"{len(cortes)} veces, {len(sin_apoyo)} sin apoyar", bool(cortes) and not sin_apoyo),
+        ("Ninguna caja cae más de 1 mm", f"{f(cae * 1000)} mm en {len(firmes)} cajas{arriba}", cae < CAIDA_MAX),
         ("Ninguna apoya a más de 0,15 m/s", f"{f(v, 3)} m/s", v <= V_MAX),
-        ("Cada caja en su lugar (< 3 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {medidas} de {len(medibles)} cajas",
-         lejos < LUGAR_MAX and torcida < GIRO_MAX and medidas == len(medibles) if medibles else None),
+        ("Cada caja en su lugar (< 3 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {medidas} de {len(medibles)} cajas{arriba}",
+         lejos < LUGAR_MAX and torcida < GIRO_MAX and medidas == sum(not c.get("arriba") for c in medibles) if medibles else None),
         ("Ningún eje pasa sus límites", f"velocidad {' / '.join(en_grados(e['v']))}; aceleración {' / '.join(f(x, 1) for x in e['a'])}; "
          f"recorrido {' / '.join(en_grados(e['recorrido']))}", not pasa and recorrido is None),
         ("El SCARA no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos", not mira.choques),

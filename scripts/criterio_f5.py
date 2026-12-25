@@ -156,8 +156,9 @@ class MiradaPalet(Mirada):
                 self.vaiven[f] = max(self.vaiven.get(f, 0.0), g)
 
 
-def filas_paletizador(u, mira: MiradaPalet, r) -> list[tuple]:
-    """El criterio del paletizador, el palet y las cajas sobre una corrida: qué se pide, lo medido y si cumple."""
+def filas_paletizador(u, mira: MiradaPalet, r, caen: frozenset[int] = frozenset()) -> list[tuple]:
+    """El criterio del paletizador, el palet y las cajas sobre una corrida: qué se pide, lo medido y si cumple.
+    `caen`: las que el SCARA apoya sobre bandejas con huecos, donde es esperable que se inclinen."""
     f, rob = coma, r.final.robots[1]
     dejadas = [c for c in mira.cajas.values() if c["suelta"]]
     medidas = [c for c in dejadas if c["error"] is not None]
@@ -171,8 +172,8 @@ def filas_paletizador(u, mira: MiradaPalet, r) -> list[tuple]:
     grados = lambda x: " / ".join(f(math.degrees(v), 0) for v in x)
     luces = {q: f"{f(x[0] * 1000, 1)} mm ({x[1]} y {x[2]}, {f(x[3])} s)" for q, x in mira.luz.items()}
 
-    volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA}
-    peor = max(mira.inclina.values(), default=(0.0, 0.0, ""))
+    volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA and i not in caen}
+    peor = max((x for i, x in mira.inclina.items() if i not in caen), default=(0.0, 0.0, ""))
     completos = len(dejadas) // por_palet
     return [
         ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet, {len(r.final.palets)} palets cambiados",
@@ -186,7 +187,7 @@ def filas_paletizador(u, mira: MiradaPalet, r) -> list[tuple]:
          not pasa and lim.fuera_de_recorrido(rob.q) is None if e is not None else None),
         ("Cada caja en su lugar del palet (< 5 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {len(medidas)} de {len(dejadas)}; "
          f"al salir el palet se corren {f(mira.viaje * 1000)} mm", lejos < LUGAR_MAX and torcida < GIRO_MAX if medidas else None),
-        ("Ninguna caja vuelca", f"{len(volcadas)} volcadas de {len(mira.inclina)}; la que más se inclina, {f(peor[0], 1)}° ({f(peor[1])} s, {peor[2]})",
+        ("Ninguna caja vuelca", f"{len(volcadas)} volcadas de {len(mira.inclina.keys() - caen)}; la que más se inclina, {f(peor[0], 1)}° ({f(peor[1])} s, {peor[2]})",
          not volcadas),
         ("Ninguna bandeja ni caja de envío se inclina (< 1°)", f"{f(mira.soportes[0])}° ({mira.soportes[2]}, {f(mira.soportes[1])} s)", mira.soportes[0] < SOPORTE_MAX),
     ]
