@@ -129,8 +129,8 @@
     "tanda": 30,
     "reponer_rechazos": true,
     "hueco_mm": [
-      150,
-      230
+      130,
+      210
     ],
     "desvio_lateral_mm": 5,
     "desvio_giro_grados": 2,

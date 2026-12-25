@@ -1,11 +1,11 @@
 """Criterio de la línea con la torre de bandejas y los puestos de armado (F7), sobre la simulación.
 
 Uso (desde la raíz del repo):
-    sim/.venv/Scripts/python scripts/criterio_torre.py universos/linea-torre.json [--duracion 60] [--semilla 1] [--paradas 40 95.5]
+    sim/.venv/Scripts/python scripts/criterio_torre.py universos/linea-torre.json [--duracion 60] [--semilla 1] [--paradas 40 95.5] [--valores entrada_m_s=0.24]
 
 Una sola corrida, mirada en cada paso, mide lo que piden F3 (estados y paradas), F4 (SCARA) y F5 (palet), y lo propio
 de los puestos. `--semilla N` suma N a las semillas de las cajas y `--paradas` agrega una parada de emergencia en cada
-instante, con el reinicio 4 s después. Sin opciones compara con el guion de salidas/guiones/.
+instante, con el reinicio 4 s después. `--valores` mide un candidato de la búsqueda de parámetros. Sin opciones compara con el guion de salidas/guiones/.
 """
 
 from __future__ import annotations
@@ -33,8 +33,9 @@ from criterio_f6 import PAUSA_KITS, pausa  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.puestos import EMPUJADOR  # noqa: E402
-from linea.escena.universo import cargar  # noqa: E402
+from linea.escena.universo import desde_config  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
+from linea.optimizador.parametros import aplicar  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
 
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
@@ -137,11 +138,13 @@ def main() -> int:
     ap.add_argument("--duracion", type=float)
     ap.add_argument("--semilla", type=int, default=0)
     ap.add_argument("--paradas", type=float, nargs="*", default=[])
+    ap.add_argument("--valores", nargs="*", default=[], metavar="CLAVE=VALOR")
     args = ap.parse_args()
-    u = cargar(args.universo)
+    valores = {k: float(v) for k, v in (x.split("=") for x in args.valores)}
+    u = desde_config(aplicar(json.loads(Path(args.universo).read_text(encoding="utf-8")), valores))
     if not u.lugares:
         ap.error("el universo no tiene puestos de armado")
-    otra = args.duracion is not None or args.semilla or args.paradas
+    otra = args.duracion is not None or args.semilla or args.paradas or valores
     u = dataclasses.replace(u, duracion=args.duracion or u.duracion, generador=dataclasses.replace(u.generador, semilla=u.generador.semilla + args.semilla),
                             paradas=tuple(Parada(t, t + 2, t + 3, t + 4) for t in args.paradas) or u.paradas)
     disp = disposicion.cargar(u.disposicion)
@@ -171,7 +174,7 @@ def main() -> int:
         ("Guion", "Menos de 0,5 MB por minuto", f"{coma(mb, 3)} MB", mb < 0.5),
         ("Guion", "Idéntico al repetir", sha[:16], igual),
     ]
-    nombre = f"{u.nombre}-s{args.semilla}{'-paradas' if args.paradas else ''}{f'-{u.duracion:.0f}s' if args.duracion else ''}"
+    nombre = f"{u.nombre}-s{args.semilla}{'-paradas' if args.paradas else ''}{f'-{u.duracion:.0f}s' if args.duracion else ''}{''.join(f'-{v}' for v in args.valores)}"
     print(f"{nombre}: {coma(u.duracion, 0)} s, {reloj:.0f} s de reloj\n\n| | Criterio | Medido | ¿Cumple? |\n| --- | --- | --- | --- |")
     for z, a, b, ok in filas:
         print(f"| {z} | {a} | {b} | {ok if ok == NO_VA else '**sin medir**' if ok is None else 'sí' if ok else '**no**'} |")

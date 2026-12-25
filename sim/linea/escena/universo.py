@@ -5,6 +5,7 @@ La configuración que ve el usuario está en mm, g y grados; acá se pasa todo a
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import itertools
 import json
@@ -259,6 +260,13 @@ class UniversoLinea:
     def config_cintas(self) -> dict[str, dict]:
         """Lo que necesita `Cintas`: velocidad inicial y mu de cada una."""
         return {n: {"velocidad_m_s": c.velocidad, "mu": self.mu_cinta} for n, c in self.cintas.items()}
+
+
+def desde_config(cfg: dict) -> UniversoLinea:
+    """El universo de una configuración que no está en un archivo (la búsqueda de parámetros)."""
+    if cfg.get("version", 1) != 2:
+        raise ValueError("solo los universos de la línea se arman desde una configuración")
+    return _cargar_linea(copy.deepcopy(cfg))
 
 
 def _ruta(p: str) -> Path:
