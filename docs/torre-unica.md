@@ -89,9 +89,9 @@ Tres corridas de 10 minutos con distintas secuencias de cajas y dos con cinco pa
 | Bandejas y cajas de envío respecto de su lugar en C2 y C3 | 0,32 mm | 0,42 mm | 0,38 mm | 0,22 mm | 0,15 mm |
 | Reposiciones de la torre | 14 | 14 | 14 | 5 | 3 |
 
-El guion de la primera es el del catálogo: pesa 886 kB y sale idéntico al repetirlo.
+El guion de la primera pesa 886 kB y sale idéntico al repetirlo.
 
-El límite ahora es la entrada: llegan 47 cajas por minuto, que alcanzan para 15 kits descontando las rechazadas. Subirla es parte de la búsqueda de parámetros.
+El límite de esa configuración era la entrada: llegaban 47 cajas por minuto, que alcanzan para 15 kits descontando las rechazadas. La búsqueda de parámetros la subió a 51 (`docs/fase-7.md`), y desde ahí el límite es el SCARA. Los números de la tabla son los de antes de ese cambio.
 
 Lo que se comprobó en la escena:
 

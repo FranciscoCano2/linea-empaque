@@ -563,7 +563,7 @@ def test_el_delta_dice_que_caja_le_falta():
 
 # --- la línea entera -----------------------------------------------------------------------------
 
-PARADAS = (Parada(12.8, 14.3, 14.8, 15.3), Parada(20.2, 21.7, 22.2, 22.7))      # la primera, con una bandeja recién empujada; la otra, con un cambio en curso
+PARADAS = (Parada(12.4, 13.9, 14.4, 14.9), Parada(20.2, 21.7, 22.2, 22.7))      # la primera, con una bandeja recién empujada; la otra, con un cambio en curso
 
 
 @pytest.fixture(scope="module")

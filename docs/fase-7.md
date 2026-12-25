@@ -25,8 +25,8 @@ Pedida y confirmada por el autor el 24/12/2026: `docs/torre-unica.md` (los forma
 ## Tareas
 
 - [x] Que la secuencia de cajas no dependa de los rechazos en los universos sueltos. Sin esto, los candidatos no se comparan con las mismas cajas (agente: opus)
-- [ ] Búsqueda de parámetros con Optuna sobre varias semillas (agente: opus)
-- [ ] Corridas largas de los ganadores y comparación con la configuración actual (agente: sonnet)
+- [x] Búsqueda de parámetros con Optuna sobre varias semillas (agente: opus)
+- [x] Corridas largas de los ganadores y comparación con la configuración actual (agente: sonnet)
 - [ ] Catálogo final y textos (agente: sonnet)
 - [ ] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)
@@ -57,6 +57,35 @@ Es una sola semilla y una corrida corta: los kits no alcanzan para elegir. Cada 
 Reponer más tarde no desbalancea los formatos. En 400 sorteos de 10 minutos, la mediana de las cajas aceptadas que sobran de un formato es 11 y el percentil 99, 15, tanto con 8 lugares de atraso como con 3.
 
 **Consecuencia:** cambian las cajas de `f2-suelto`, `f2-corto`, `linea-suelto`, `linea-canto`, `linea-emergencia` y `linea-corto`. Hay que rehacer sus guiones, fijar otra referencia de movimientos y volver a medir sus criterios. Se hace una sola vez, con las configuraciones que elija la búsqueda. `linea-pack` y los de F1 no usan esta entrada.
+
+## Búsqueda de parámetros (25/12/2026)
+
+**Resultado:** la separación media entre cajas baja de 190 a 170 mm (huecos de 130 a 210) y nada más cambia. La línea completa encajona un 7 % más.
+
+| 10 minutos por corrida | Corrida 1 | Corrida 2 | Corrida 3 |
+| --- | --- | --- | --- |
+| Encajonados con 190 mm (antes) | 140 | 138 | 142 |
+| Encajonados con 180 mm | 145 | 144 | 147 |
+| **Encajonados con 170 mm (elegida)** | **151** | **148** | **151** |
+
+Las seis corridas nuevas cumplen el criterio completo (`scripts/criterio_torre.py`), sin demora en la entrada. Las tres separaciones llevan las mismas secuencias de cajas.
+
+**Cómo se buscó.** `scripts/buscar_parametros.py` prueba candidatos en corridas de 3 minutos con dos secuencias de cajas, y Optuna 5.1.0 propone los siguientes. Un candidato con cualquier falla pierde contra uno sin fallas. Fueron 24 candidatos en 79 minutos, moviendo la velocidad de la entrada, la separación, la velocidad de C1 y el tiempo de la compuerta. Los mejores se confirman con el criterio completo en 10 minutos.
+
+**Lo que se aprendió:**
+
+- **El techo es el SCARA.** Tarda 3,66 s por kit: como mucho, 16,4 kits por minuto. Subirlo pide cambiar su ciclo, no las velocidades de las cintas.
+- **Acelerar C2 o C3 no ayuda,** y acelerar la entrada sin medida empeora: desde 0,31 m/s se pierden cajas en todos los candidatos probados, porque la cola llega al comienzo de la cinta y la caja que entra rebota contra ella.
+- **Los que más encajonaban no sirven.** Con 120 y 140 mm salen de 150 a 156 kits, pero la entrada se satura de 63 a 109 s y cada candidato falló un criterio en una de sus dos corridas largas: cajas inclinadas de 20° a 25° en dos de ellos y una caja a 2,10 mm de su lugar en el otro.
+- **Dónde se inclinan.** En una corrida se siguió a las cajas: las dos que se inclinaron estaban en la salida de la compuerta, con otra pegada atrás. La búsqueda corta no lo medía; ahora descarta al candidato si una caja se inclina 5° o más. Con 170 mm, la que más se inclina llega a 3,2°.
+
+**Paradas de emergencia:** dos corridas con cinco paradas cada una (260 y 200 s). Ninguna ventosa soltó nada, ninguna estación terminó en falla y el kit que más se corrió quedó a 1,71 mm. No llegan a completar un palet. En la de 200 s ninguna parada encontró a dos robots cargados a la vez, que es algo que pide el criterio; en la de 260 s sí.
+
+**Guion del catálogo:** pesa 962 kB. Sale idéntico al de la corrida 1 del criterio, hecha aparte.
+
+**Planchas:** a este ritmo quedan 2 o 3 de las 40 a los 10 minutos. Un universo más largo o más rápido necesita más.
+
+**Queda por hacer:** los universos con la planta anterior (`f2-suelto`, `linea-suelto`, `linea-canto` y los cortos) no pasaron por la búsqueda.
 
 ## Fuera de alcance
 
