@@ -45,6 +45,7 @@ import mujoco
 import numpy as np
 
 from ..escena.simulacion import Resultado
+from ..optimizador.rompecabezas import Planificado, armados
 from .reduccion import continuar_hemisferio, reducir, reducir_articular
 
 FIRMA = b"GUION\0"
@@ -318,6 +319,7 @@ def armar_linea(r) -> Guion:
       Los que tienen `pivote` (la L del volteador) no se corren: giran `carrera_rad` alrededor de
       `eje`, que pasa por ese punto, y pueden tardar distinto al volver (`t_vuelta_s`). Las horquillas
       tienen el perfil "posiciones": cada movimiento es [t, hasta dónde, s que tarda], en m;
+    - con el rompecabezas, `rompecabezas`: cómo se fue llenando cada puesto (ver `_rompecabezas_js`)
     - con el delta: sus medidas, sus piezas, las tomas y sueltas (t, tipo, caja, lugar)
       y los kits (t, bandeja, cajas). Las cajas que tomó llevan `tramos`: [marco, comienzo,
       claves], con el marco 1 mientras van pegadas (la pose es relativa a la plataforma);
@@ -574,7 +576,7 @@ def armar_linea(r) -> Guion:
             medidas = {k: _r(v) if not isinstance(v, int) else v for k, v in dataclasses.asdict(rob.brazo).items()}
             extra["robots"].append({
                 "nombre": rob.nombre, "tipo": rob.brazo.tipo, "medidas": medidas, "paso_s": u.paso, "claves": len(idx),
-                "piezas": {n: [{**g, "medias": _r(g["medias"]), "pos": _r(g["pos"]), "quat": _r(g["quat"]),
+                "piezas": {n: [{**{c: v for c, v in g.items() if c != "blanda"}, "medias": _r(g["medias"]), "pos": _r(g["pos"]), "quat": _r(g["quat"]),
                                 "color": _r(g["color"], 3)} for g in gs] for n, gs in rob.piezas.items()},
                 "estados": [[_r(t), e] for t, e in rob.estados],
             })
@@ -593,7 +595,9 @@ def armar_linea(r) -> Guion:
         if r.final.en_torre:
             extra["torre"] = {"aviso": r.final.aviso_torre, "bandejas": [[_r(t), n] for t, n in r.final.en_torre]}
 
-    if u.acomodo is not None:
+    if (rc := u.rompecabezas) is not None:
+        extra["rompecabezas"] = _rompecabezas_js(r, rc)
+    elif u.acomodo is not None:
         extra["acomodo"] = {
             "elegida": u.acomodo.elegido.orientacion, "descartada": u.acomodo.descartada,
             "candidatos": [{"orientacion": a.orientacion, "kits": a.kits, "filas": a.filas,
@@ -625,6 +629,18 @@ def armar_linea(r) -> Guion:
     # en memoria, los mismos valores que se van a leer del archivo
     return Guion(enc, _claves_de(_enteros(claves, res), res),
                  *(lambda d, *rs: (d, list(rs)))(*(_ejes_de(_enteros_ejes(c, res), res) for c in (claves_delta, *claves_robots))))
+
+
+def _rompecabezas_js(r, rc) -> dict:
+    """Cómo se fue llenando cada puesto: `cajas`, [t, puesto, formato, x, y, largo, ancho] en módulos, y `salidas`,
+    [t, puesto]. `armados`: de cuántas formas se puede llenar una bandeja, si la regla las usa."""
+    p, real = r.planificador, r.reloj.real
+    out = {"modulos": list(rc.tablero.modulos), "modulo_m": rc.modulo, "luz_m": rc.luz, "regla": rc.regla, "puestos": len(p.centros),
+           "cajas": [[_r(real(t)), k, z.formato, z.x, z.y, z.largo, z.ancho] for t, k, z in p.dejadas],
+           "salidas": [[_r(real(t)), k] for t, k in p.salieron]}
+    if rc.regla == Planificado.nombre:
+        out["armados"] = len(armados(rc.tablero))
+    return out
 
 
 def _plc_js(r) -> dict:

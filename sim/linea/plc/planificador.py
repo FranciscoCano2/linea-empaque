@@ -117,6 +117,7 @@ class _Plan:
     seguir: Seguimiento
     llevar: object
     espera: float                # s que espera quieto antes de salir
+    pieza: object = None         # con el rompecabezas, qué módulos de la bandeja ocupa
 
     @property
     def fin(self) -> float:
@@ -209,14 +210,14 @@ class Planificador:
                 self.pulmon[o.lugar] = None
         elif tipo == "suelta" and o.tipo != "fallida":
             if plan.destino == "bandeja":
-                self._dejada(o.formato, plan.lugar)
+                self._dejada(plan)
             else:
                 self.pulmon[plan.lugar] = o.formato
                 self.contadores["pulmon_max"] = max(self.contadores["pulmon_max"],
                                                     sum(f is not None for f in self.pulmon))
 
-    def _dejada(self, formato: str, lugar: int) -> None:
-        self.en_kit.add(formato)
+    def _dejada(self, plan: _Plan) -> None:
+        self.en_kit.add(plan.origen.formato)
         if self.en_kit >= set(self.formatos_kit):
             self.aviso = True
 
@@ -369,19 +370,18 @@ class Planificador:
         medio = math.sqrt(max(resto, 0.0))
         return None if a > medio + 1e-6 else t + (-medio - a) / self.celda.v_c1
 
-    def _en_bandeja(self, formato: str, lugar: int) -> tuple[np.ndarray, float]:
-        """Dónde va esa caja, y desde cuándo hay una bandeja quieta para recibirla."""
-        return self.celda.kit[formato], self.bandeja_lista
+    def _en_bandeja(self, formato: str, lugar: int, pieza) -> tuple[np.ndarray, float, float]:
+        """Dónde va esa caja, con qué giro, y desde cuándo hay una bandeja quieta para recibirla."""
+        return self.celda.kit[formato], self.celda.giro_bandeja, self.bandeja_lista
 
-    def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int) -> _Plan | None:
+    def _armar(self, t: float, pos, psi: float, o: _Origen, destino: str, lugar: int, pieza=None) -> _Plan | None:
         c, lim = self.celda, self.lim
         desde = Marco.quieto(float(pos[0]), float(pos[1]))
         z0 = float(pos[2])
         sube = 0.0 if z0 >= c.z_espera - 1e-6 else lim.despegue
         if destino == "bandeja":
-            hacia, llegar = self._en_bandeja(o.formato, lugar)
+            hacia, giro_final, llegar = self._en_bandeja(o.formato, lugar, pieza)
             z1 = c.z_bandeja + c.altos[o.formato]
-            giro_final = c.giro_bandeja
         else:
             hacia = c.lugares_pulmon[lugar]
             z1 = c.z_cinta + c.altos[o.formato]
@@ -409,7 +409,7 @@ class Planificador:
                 return None
             if not o.quieta and not self._en_zona(o.marco.en(llevar.t_h0)):
                 return None                      # en marcha: dentro de la zona hasta que deja de seguirla
-        return _Plan(o, destino, lugar, toma, seguir, llevar, t0 - t)
+        return _Plan(o, destino, lugar, toma, seguir, llevar, t0 - t, pieza)
 
     def _ejecutar(self, plan: _Plan) -> None:
         o = plan.origen

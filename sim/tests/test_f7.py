@@ -9,6 +9,7 @@ import sys
 from collections import Counter
 from itertools import islice
 from pathlib import Path
+from types import SimpleNamespace
 
 import mujoco
 import numpy as np
@@ -520,25 +521,30 @@ def _plan(k=4):
     class _P:
         recibe, avisado = True, False
 
-        def completar(self):
+        def completar(self, carga):
             self.recibe, self.avisado = False, True
     p.circuito = type("C", (), {"recibidores": [_P() for _ in range(k)]})()
+    p.celda = SimpleNamespace(altos=dict.fromkeys(("F1", "F2", "F3", "F4", "F5"), 0.03))
     return p
+
+
+def _deja(p, formato: str, puesto: int) -> None:
+    p._dejada(SimpleNamespace(origen=SimpleNamespace(formato=formato), lugar=puesto))
 
 
 def test_un_kit_lleva_una_caja_por_lugar_con_cualquiera_de_sus_formatos():
     p = _plan()
-    p._dejada("F2", 1)
+    _deja(p, "F2", 1)
     assert p.faltan(1) == ["F3", "F4", "F5"] and p.faltan(0) == ["F1", "F2", "F3", "F4", "F5"]
-    p._dejada("F4", 1)
-    p._dejada("F3", 3)
+    _deja(p, "F4", 1)
+    _deja(p, "F3", 3)
     assert p.faltan(1) == ["F3"] and p.avisos == [] and p.esperados() == ["F1", "F2", "F3", "F4", "F5"]
 
 
 def test_avisa_del_kit_completo_recien_con_la_ventosa_arriba():
     p = _plan()
     for f in ("F1", "F3", "F5"):
-        p._dejada(f, 2)
+        _deja(p, f, 2)
     p._avisar(0.0)
     assert p.completados == [] and not p.circuito.recibidores[2].avisado and p.abiertos() == [0, 1, 3]
     p.tray.z = 0.6

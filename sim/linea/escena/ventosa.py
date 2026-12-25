@@ -1,4 +1,4 @@
-"""Ventosa del delta: pega la caja al tocarla y la suelta al cortar el vacío.
+"""Ventosa del delta y placa del SCARA: pega la caja al tocarla y la suelta al cortar el vacío.
 
 Como dice el anteproyecto, no se simula el vacío: al tocar, una soldadura (restricción
 `weld` de MuJoCo) une la caja a la plataforma del delta con la pose relativa que tenían en
@@ -99,24 +99,72 @@ class Ventosa:
             b = self.bajo_la_punta(d, habilitados)
             if b < 0:
                 return None
-            pp, qp = d.xpos[self.plataforma], d.xquat[self.plataforma]
-            Rp = d.xmat[self.plataforma].reshape(3, 3)
-            relpos = Rp.T @ (d.xpos[b] - pp)
-            qinv = np.empty(4)
-            mujoco.mju_negQuat(qinv, qp)
-            relquat = np.empty(4)
-            mujoco.mju_mulQuat(relquat, qinv, d.xquat[b])
-            e = self.eq[b]
-            self.m.eq_data[e, 0:3] = 0.0              # ancla en el centro de la caja
-            self.m.eq_data[e, 3:6] = relpos
-            self.m.eq_data[e, 6:10] = relquat
-            self.m.eq_data[e, 10] = 1.0               # escala de par
-            d.eq_active[e] = 1
-            self.pegada = Toma(t, b, relpos, relquat)
-            return ("toma", b)
+            return self.pegar(t, d, b)
         if not vacio and self.pegada is not None:
             b = self.pegada.cuerpo
             d.eq_active[self.eq[b]] = 0
             self.pegada = None
             return ("suelta", b)
         return None
+
+    def pegar(self, t: float, d: mujoco.MjData, b: int) -> tuple[str, int]:
+        """Suelda la caja con la pose relativa que tiene ahora."""
+        pp, qp = d.xpos[self.plataforma], d.xquat[self.plataforma]
+        Rp = d.xmat[self.plataforma].reshape(3, 3)
+        relpos = Rp.T @ (d.xpos[b] - pp)
+        qinv = np.empty(4)
+        mujoco.mju_negQuat(qinv, qp)
+        relquat = np.empty(4)
+        mujoco.mju_mulQuat(relquat, qinv, d.xquat[b])
+        e = self.eq[b]
+        self.m.eq_data[e, 0:3] = 0.0              # ancla en el centro de la caja
+        self.m.eq_data[e, 3:6] = relpos
+        self.m.eq_data[e, 6:10] = relquat
+        self.m.eq_data[e, 10] = 1.0               # escala de par
+        d.eq_active[e] = 1
+        self.pegada = Toma(t, b, relpos, relquat)
+        return ("toma", b)
+
+
+class PlacaVentosas:
+    """Muchas ventosas chicas en una placa, con válvula propia: la que no toca una caja se cierra y no le quita vacío a
+    las demás. Una caja queda tomada si la tapan enteras al menos `MIN_VENTOSAS`; la pega una sola soldadura."""
+
+    MIN_VENTOSAS = 3
+
+    def __init__(self, m: mujoco.MjModel, plataforma: int, puntas: np.ndarray, radio: float, cuerpos: dict[int, np.ndarray], prefijo: str):
+        """`puntas`: (n, 2), m en el marco de la placa, que tiene el origen en el plano de las ventosas."""
+        self.puntas = np.column_stack([puntas, np.zeros(len(puntas))])
+        self.radio, self.plataforma = radio, plataforma
+        self.una = {b: Ventosa(m, plataforma, 0.0, {b: h}, prefijo) for b, h in cuerpos.items()}
+        self.medias = cuerpos
+        self.con_vacio: dict[int, int] = {}              # caja pegada -> ventosas que la tienen
+
+    @property
+    def vacio(self) -> bool:
+        return bool(self.con_vacio)
+
+    @property
+    def cerradas(self) -> int:
+        """Vacuostatos: cuántas ventosas tienen una caja."""
+        return sum(self.con_vacio.values())
+
+    def scan(self, t: float, d: mujoco.MjData, vacio: bool, habilitados=None) -> list[tuple[str, int]]:
+        if not vacio:
+            sueltas = [self.una[b].scan(t, d, False) for b in self.con_vacio]
+            self.con_vacio = {}
+            return sueltas
+        out = []
+        p = d.xpos[self.plataforma] + self.puntas @ d.xmat[self.plataforma].reshape(3, 3).T
+        for b in habilitados or ():
+            if b in self.con_vacio or b not in self.una or np.hypot(*(d.xpos[b] - d.xpos[self.plataforma])[:2]) > 0.3:
+                continue
+            q = (p - d.xpos[b]) @ d.xmat[b].reshape(3, 3)
+            h = self.medias[b]
+            n = int(np.count_nonzero((np.abs(q[:, 0]) <= h[0] - self.radio) & (np.abs(q[:, 1]) <= h[1] - self.radio)
+                                     & (q[:, 2] <= h[2] + TOQUE) & (q[:, 2] >= h[2] - HUNDIDA)))
+            if n >= self.MIN_VENTOSAS:
+                self.una[b].pegar(t, d, b)
+                self.con_vacio[b] = n
+                out.append(("toma", b))
+        return out

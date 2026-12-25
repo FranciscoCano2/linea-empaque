@@ -414,7 +414,7 @@ def test_cada_caja_de_envio_lleva_su_receta(corrida, disp):
     assert len(con_pose) >= 3 * c["kits"]
     for j, x in con_pose:
         p, giro, inclina, giro_envio = x["pose"]
-        lugar, g = lugar_esperado(u, disp, lugares, (j // 3) % c["kits"], x["formato"], giro_envio)
+        lugar, g = lugar_esperado(u, disp, (lugares[x["formato"]], 0.0, 0.0), (j // 3) % c["kits"], giro_envio)
         dg = (giro - g + math.pi / 2) % math.pi - math.pi / 2
         assert np.linalg.norm(p[:2] - lugar) < LUGAR_MAX and max(math.degrees(abs(dg)), math.degrees(inclina)) < GIRO_MAX
 

@@ -33,6 +33,7 @@ from ..plc.emergencia import TiempoMaquina
 from ..plc.entrada import Entrada, FormatoNominal, Geometria
 from ..plc.planificador import Celda, Planificador
 from ..plc.planificador_puestos import PlanificadorPuestos
+from ..plc.planificador_rompecabezas import PlanificadorRompecabezas
 from ..plc.rastreo import Rastreo
 from ..plc.retorno import Retorno
 from ..plc.revision import GeometriaRevision, Revision, VistaPack
@@ -56,6 +57,13 @@ COLOR_FORMATO = {
     "F3": [0.93, 0.80, 0.55, 1.0],
     "F4": [0.60, 0.80, 0.66, 1.0],
     "F5": [0.80, 0.62, 0.70, 1.0],
+    # las del rompecabezas: seis tonos que se distinguen de a pares, también con daltonismo; el panel usa los mismos
+    "R1": [0.227, 0.557, 0.902, 1.0],
+    "R2": [0.933, 0.373, 0.141, 1.0],
+    "R3": [0.071, 0.722, 0.604, 1.0],
+    "R4": [0.902, 0.643, 0.0, 1.0],
+    "R5": [0.427, 0.22, 0.769, 1.0],
+    "R6": [0.659, 0.173, 0.361, 1.0],
 }
 BANDEJA = [0.30, 0.34, 0.40, 1.0]
 CARTON = final_mod.CARTON
@@ -588,8 +596,12 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
     por_puestos = encaj is not None and disp.bandejas is not None
     if por_puestos:
         celda_kit = _celda(u, disp, ind_c2, perfiles[nombre_c2])
-        planificador = mando_delta = PlanificadorPuestos(
-            celda_kit, acum, encaj.circuito.plc, u.lugares, [np.array([x_, disp.bandejas.y]) for x_ in disp.bandejas.centros], ret)
+        centros_ = [np.array([x_, disp.bandejas.y]) for x_ in disp.bandejas.centros]
+        if (rc := u.rompecabezas) is not None:
+            planificador = PlanificadorRompecabezas(celda_kit, acum, encaj.circuito.plc, rc.tablero, rc.modulo, rc.regla, centros_, ret)
+        else:
+            planificador = PlanificadorPuestos(celda_kit, acum, encaj.circuito.plc, u.lugares, centros_, ret)
+        mando_delta = planificador
     # C2 a demanda: avanza con el kit completo, si se cumplen sus condiciones
     plc_c2 = None
     if ind_c2 is not None and planificador is not None and not por_puestos:
@@ -806,13 +818,13 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             orden = mando_delta(tm, rastreo, ventosa.vacio, c2_arranca)
             for k_ in planificador.completados if por_puestos else ():
                 kits.append(_medir_kit(t, d, encaj.circuito.en_puesto(d, k_), [a for a in activas if a.estado == "suelta"],
-                                       u.lugares_kit(), ind_c2["sop"]) | {"puesto": k_})
+                                       planificador.esperadas(k_), ind_c2["sop"]) | {"puesto": k_})
             tcp, giro_tcp, pedir_vacio = orden.tcp, orden.giro, orden.vacio
             v_tcp, v_giro = orden.v_tcp * ritmo, orden.v_giro * ritmo
             if c2_arranca:
                 bandeja = next(a for a, puesto in ind_c2["vivos"] if puesto == ind_c2["puesto_delta"])
                 kits.append(_medir_kit(t, d, bandeja, [a for a in activas if a.estado == "suelta"],
-                                       u.lugares_kit(), ind_c2["sop"]))
+                                       [(f_, s_, 0.0, 0.0) for f_, s_ in u.lugares_kit().items()], ind_c2["sop"]))
                 if encaj is not None:
                     encaj.kit_completo()
             # con el delta quieto valen las piezas del paso anterior
@@ -1362,9 +1374,10 @@ def _en_pulmon(d: mujoco.MjData, a: Activa, pu) -> bool:
     return pu.x[0] <= p[0] <= pu.x[1] and pu.y[0] <= p[1] <= pu.y[1]
 
 
-def _medir_kit(t: float, d: mujoco.MjData, bandeja: Activa, cajas: list[Activa], lugares: dict[str, float],
-               sop) -> dict:
-    """Qué lleva la bandeja que sale de la zona del delta y cuánto se aparta cada caja de su lugar."""
+def _medir_kit(t: float, d: mujoco.MjData, bandeja: Activa, cajas: list[Activa],
+               esperadas: list[tuple[str, float, float, float]], sop) -> dict:
+    """Qué lleva la bandeja que sale de la zona del delta, dónde va cada caja y cuánto se aparta de ahí.
+    `esperadas`: formato, lugar en la bandeja (m) y giro de cada una; si hay varias del mismo formato, vale la más cercana."""
     b = bandeja.cuerpo.body
     w, qx, qy, qz = d.xquat[b]
     giro_b = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
@@ -1373,9 +1386,10 @@ def _medir_kit(t: float, d: mujoco.MjData, bandeja: Activa, cajas: list[Activa],
         q = _local(d, b, d.xpos[a.cuerpo.body])
         f = a.cuerpo.formato
         w, qx, qy, qz = d.xquat[a.cuerpo.body]
-        g = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - giro_b
+        _, x, y, giro = min((e for e in esperadas if e[0] == f), key=lambda e: math.hypot(q[0] - e[1], q[1] - e[2]), default=(f, math.nan, 0.0, 0.0))
+        g = math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)) - giro_b - giro
         out.append({"formato": f, "id": a.pieza.caja.id,
-                    "error": [float(q[0] - lugares.get(f, math.nan)), float(q[1])],
+                    "lugar": (x, y, giro), "error": [float(q[0] - x), float(q[1] - y)],
                     "giro": float((g + math.pi / 2) % math.pi - math.pi / 2)})
     return {"t": t, "bandeja": bandeja.pieza.caja.id, "cajas": out}
 

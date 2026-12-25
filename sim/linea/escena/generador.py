@@ -166,19 +166,32 @@ def _base(gen: GeneradorLinea, formatos: dict[str, Formato]) -> Iterator[tuple[F
     Con `gen.tanda`, las cajas vienen en tandas con cantidades fijas de cada formato, en orden
     al azar: cada caja se sortea entre las que le quedan a su tanda. Así el excedente de un
     formato no crece con el tiempo.
+
+    Con `gen.rachas`, cada formato llega varias veces seguidas. Cuántas, sale de otra semilla: los números de cada
+    caja son los mismos que sin rachas.
     """
     nombres = list(gen.mezcla)
     acum_formato = np.cumsum([gen.mezcla[n] for n in nombres])
     acum_defecto = np.cumsum([d.proporcion for d in gen.defectos])
     rng = np.random.Generator(np.random.PCG64(gen.semilla))
     quedan = [0] * len(nombres)                  # de la tanda en curso
+    rng_rachas = np.random.Generator(np.random.PCG64([gen.semilla, 7]))
+    k, racha = -1, 0                             # formato de la racha en curso y cuántas faltan
     while True:
         u_formato, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, gen)
         if gen.tanda is not None:
             if not any(quedan):
                 quedan = [gen.tanda[n] for n in nombres]
             acum_formato = np.cumsum(quedan) / sum(quedan)
-        k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
+        if gen.rachas is None:
+            k = min(int(np.searchsorted(acum_formato, u_formato, side="right")), len(nombres) - 1)
+        elif not racha:
+            # otro formato, si queda alguno en la tanda
+            otros = np.array([n if i != k else 0 for i, n in enumerate(quedan)])
+            otros = otros if otros.any() else np.array(quedan)
+            k = min(int(np.searchsorted(np.cumsum(otros) / otros.sum(), u_formato, side="right")), len(nombres) - 1)
+            racha = min(int(rng_rachas.integers(gen.rachas[0], gen.rachas[1] + 1)), quedan[k])
+        racha = max(racha - 1, 0)
         if gen.tanda is not None:
             quedan[k] -= 1
         f = formatos[nombres[k]]
@@ -209,6 +222,8 @@ def flujo_linea(gen: GeneradorLinea, formatos: dict[str, Formato], velocidad: fl
 def _validar(gen: GeneradorLinea, velocidad: float) -> None:
     if velocidad <= 0:
         raise ValueError("la cinta de entrada tiene que avanzar")
+    if gen.rachas is not None and (gen.tanda is None or not 1 <= gen.rachas[0] <= gen.rachas[1]):
+        raise ValueError("las rachas van con una entrada por tandas")
     if gen.hueco[0] <= 0:
         raise ValueError("el hueco mínimo tiene que ser positivo")
 
