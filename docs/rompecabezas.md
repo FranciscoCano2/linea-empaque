@@ -1,10 +1,10 @@
 # Bandejas como rompecabezas
 
-> **Estado:** idea del autor, confirmada el 25/12/2026 con las tres decisiones como están. Los números de las primeras secciones son de una cuenta sin física.
+> **Estado:** idea del autor, confirmada el 25/12/2026 con las tres decisiones como están, y hecha. Los números de las primeras secciones son de la cuenta previa, sin física; los medidos en la línea simulada están en «Resultados».
 
 ## La idea
 
-Hoy cada bandeja lleva 3 cajas en fila y el armado es siempre el mismo. Acá cada bandeja lleva **de 5 a 7 cajas que la llenan entera**, y el dibujo cambia según qué cajas van llegando.
+Antes, cada bandeja llevaba 3 cajas en fila y el armado era siempre el mismo. Acá cada bandeja lleva **de 5 a 7 cajas que la llenan entera**, y el dibujo cambia según qué cajas van llegando.
 
 ![Doce bandejas seguidas](dibujos/rompecabezas.svg)
 
@@ -72,3 +72,42 @@ En las dos primeras columnas la bandeja sale solo cuando está completa. En la �
 1. **Estos tres universos** se suman al catálogo.
 2. **"Rompecabezas" pasa a ser la línea completa,** la que se abre primero. La de 3 cajas queda como otro universo.
 3. **La búsqueda en los universos de la planta anterior espera.** Conviene decidir primero cuáles quedan en el catálogo.
+
+## Resultados (25/12/2026)
+
+Corridas de 13 minutos con física, medidas con `scripts/criterio_torre.py`:
+
+| | Rompecabezas, 3 corridas | Rachas, 2 corridas | Sin planificar, 1 corrida |
+| --- | --- | --- | --- |
+| Bandejas que salieron | 96 / 94 / 97 | 103 / 99 | 106 |
+| Bandejas llenas | **todas** | **todas** | 6 |
+| Dibujos distintos | 71 / 79 / 81 | 41 / 47 | 102 |
+| Cajas puestas por minuto (mínimo 30) | 47,5 / 46,6 / 48,0 | 45,5 / 43,8 | 45,6 |
+| Cajas de envío cerradas | 23 / 23 / 23 | 24 / 24 | 26 |
+| Palets completos | 1 en cada una | 1 en cada una | 1 |
+| Mayor error al dejar una caja en la bandeja (máximo 2 mm) | 1,44 mm | 1,38 mm | 1,24 mm |
+| Mayor error en la caja de envío (máximo 3 mm) | 2,02 mm | 1,96 mm | 1,77 mm |
+| Cajas buenas rechazadas | 0 | 0 | 0 |
+| Choques de los robots | 0 | 0 | 0, y 2 cajas que rozaron la placa del SCARA al volcarse |
+
+**Las seis cumplen el criterio completo.** En la primera tanda, cuatro habían dado un «no» que era de la medición y no de la línea. El criterio daba por pasada a C1 una caja girada unos 2° entre 3 y 4 ms antes que el sensor (tres corridas), y no distinguía los efectos de los huecos en «Sin planificar» (una). Se corrigió y esas cuatro se repitieron enteras.
+
+**Paradas de emergencia:** una corrida de 4 minutos en Rompecabezas y otra en Rachas, con cinco paradas cada una. En las dos hubo una parada con el delta y el SCARA cargados. Ninguna ventosa soltó nada, las tres cajas que se estaban pesando fueron a la tolva y después siguieron saliendo bandejas llenas. No llegan a completar un palet. En «Sin planificar» no se probaron paradas.
+
+**Guiones del catálogo:** pesan entre 1,13 y 1,27 MB y salen idénticos a los de las corridas del criterio, hechas aparte.
+
+### Lo que se aprendió
+
+- **La entrada marca el ritmo,** no el planificador: al triplicar el peso del tiempo del delta, la diferencia queda dentro del ruido.
+- **La cuenta sin física acertó** en lo principal: 100 % de bandejas llenas en los dos universos planificados y casi ninguna en el otro.
+- **Una bandeja con huecos trae problemas aguas abajo.** En «Sin planificar», las cajas de la capa de arriba se vuelcan en los huecos de la de abajo. Al volcarse, alguna roza la placa del SCARA, que todavía está subiendo, y otras quedan encajadas y corren a la vecina.
+
+### Cómo se mide «Sin planificar»
+
+Esos efectos salen de los huecos y no del robot, así que el criterio los informa aparte:
+
+- Las cajas de la capa de arriba no cuentan para el lugar, la caída ni la inclinación.
+- Las de abajo se miden como las dejó el SCARA, 0,3 s después de soltarlas, y se dice cuánto las corren las que caen después: hasta 2,93 mm.
+- Los roces de una caja que se vuelca con la placa se cuentan en la misma fila, pero no como choque. Cualquier otro contacto del SCARA sigue siendo un choque.
+
+En los universos planificados no cambia nada: se miden todas las cajas y cualquier contacto es un choque.
