@@ -111,6 +111,17 @@ Lo que se comprobó en la escena:
 
 Los rieles y los empujadores de los puestos se mueven, pero todavía no tienen a la vista lo que los mueve.
 
-## Falta comprobar
+## Las juntas de C1 quedan a la misma altura
 
-- En C1 también hay juntas a la misma altura. En 30 s, 3 de 24 cajas rozaron un canto. No causó fallas, pero puede ser parte de lo que se corren las cajas en el kit.
+En C1 también pasa que el borde de una caja choque con el canto de la zona siguiente. Se probó corregirlo con una bajada en cada junta, que la cinta recupera en su largo para que el circuito de C1 y el retorno cierre. **Se descartó:** elimina el choque, pero en C1 las cajas se detienen a hacer cola, y a caballo de un escalón una caja apenas girada queda vibrando. En el banco (`sim/experimentos/f7_juntas.py`), con cajas giradas 2°:
+
+| Bajada en cada junta | Cajas que pegan al cruzar | Detenidas que siguen vibrando | La más rápida |
+| --- | --- | --- | --- |
+| 0 (como está) | 6 de 300 | 2 de 123 | 7,7 mm/s |
+| 0,02 mm | 0 de 300 | 34 de 123 | 7,8 mm/s |
+| 0,05 mm | 0 de 300 | 52 de 123 | 13,5 mm/s |
+| 0,2 mm | 0 de 300 | 51 de 123 | 17,7 mm/s |
+
+En la línea, con 0,2 mm, una caja no quedaba quieta en las paradas y la balanza leía con 0,31 g de error, sobre un máximo de 0,2.
+
+El choque, en cambio, no tiene consecuencias medibles. En tres corridas (210 s en total) pegaron 8 de 163 cajas, y las 7 que llegaron a un kit quedaron a 0,18–1,01 mm de su lugar, dentro de lo que se corren las demás (hasta 1,27). Las cámaras 2 y 3 vuelven a medir cada caja antes de que el delta la tome.
