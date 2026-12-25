@@ -6,8 +6,8 @@ semillas, siempre las mismas para todos los candidatos: la caja número k es igu
 De cada corrida sale:
   - **ritmo:** kits por minuto después del arranque. Es el menor de dos: lo que arma el delta y lo que encajona el SCARA.
     Si uno se atrasa respecto del otro, manda el más lento.
-  - **fallas:** lo que hace inaceptable a la configuración, con los mismos límites que `scripts/criterio_torre.py`. Un
-    candidato con una sola falla en cualquier semilla no sirve, por rápido que sea.
+  - **fallas:** lo que hace inaceptable a la configuración, con los mismos límites que `scripts/criterio_torre.py`, salvo la
+    inclinación, que es más exigente. Un candidato con una sola falla en cualquier semilla no sirve, por rápido que sea.
   - **uso:** qué parte del tiempo pasa cada estación en cada estado. Dice cuál es la que limita.
 
 Es una mirada rápida: no mide luces, choques ni el palet. Los que ganan se confirman con el criterio completo.
@@ -19,10 +19,11 @@ import copy
 import dataclasses
 import math
 
-VERSION = 3                          # de lo que se mide: si cambia, las corridas guardadas no sirven
+VERSION = 4                          # de lo que se mide: si cambia, las corridas guardadas no sirven
 ARRANQUE = 60.0                      # s que se descartan: la línea empieza vacía y C2 tarda en llenarse
 KIT_MAX, KIT_GIRO_MAX = 0.002, math.radians(1.0)
 C2_MAX = 0.0015                      # m
+INCLINA_MAX = 5.0                    # grados. Con cajas espaciadas no pasan de 0,4; en la compuerta con fila, de 6 a 25
 CERCA_LIMITE = 0.2e-3                # kg: tan cerca del límite de peso, la balanza puede decidir cualquiera de las dos
 AMPLITUD_HUECO = 40                  # mm: el hueco se sortea a más o menos esto del medio
 
@@ -104,9 +105,34 @@ def por_minuto(tiempos: list[float], desde: float, hasta: float) -> float:
     return 60 * n / (fin - t0)
 
 
-def fallas(u, r) -> list[str]:
-    """Todo lo que no puede pasar, en palabras."""
+class Inclinacion:
+    """Lo que más se inclina una caja que va por las cintas. No cuentan las rechazadas, que caen a la tolva."""
+
+    CADA = 5                         # pasos
+
+    def __init__(self, tolva):
+        self.x0, self.x1, self.y0, self.y1 = tolva[0] - 0.05, tolva[1] + 0.05, tolva[2], tolva[3] + 0.06
+        self.k, self.peor = 0, (0.0, 0.0, 0.0)           # grados, cuándo (s) y en qué x (m)
+
+    def __call__(self, t, m, d, activas, soportes=()) -> None:
+        self.k += 1
+        if self.k % self.CADA:
+            return
+        for a in activas:
+            b = a.cuerpo.body
+            x, y = d.xpos[b][:2]
+            if a.estado != "linea" or (self.x0 < x < self.x1 and self.y0 < y < self.y1):
+                continue
+            g = math.degrees(math.acos(max(-1.0, min(1.0, float(d.xmat[b][8])))))
+            if g > self.peor[0]:
+                self.peor = (g, t, float(x))
+
+
+def fallas(u, r, inclina: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[str]:
+    """Todo lo que no puede pasar, en palabras. `inclina` es lo peor que vio `Inclinacion`."""
     c, out = r.contadores, []
+    if inclina[0] >= INCLINA_MAX:
+        out.append(f"una caja se inclinó {inclina[0]:.1f}° a los {inclina[1]:.1f} s, en x = {inclina[2]:.2f} m")
     out += [f"{n} = {c[n]}" for n in ANOMALIAS if c.get(n, 0)]
     lugares = [set(l) for l in u.lugares]
     malos = sum(len(k["cajas"]) != len(lugares) or not all(sum(x["formato"] in l for x in k["cajas"]) == 1 for l in lugares) for k in r.kits)
@@ -159,6 +185,7 @@ def uso(r, desde: float, hasta: float) -> dict[str, dict[str, float]]:
 
 def evaluar(cfg: dict, valores: dict[str, float], semilla: int, duracion: float) -> dict:
     """Una corrida de un candidato. `semilla` se suma a la del universo."""
+    from ..escena import disposicion
     from ..escena.linea import correr_linea
     from ..escena.universo import desde_config
     nueva = aplicar(cfg, valores)
@@ -166,13 +193,16 @@ def evaluar(cfg: dict, valores: dict[str, float], semilla: int, duracion: float)
     nueva["generador"]["semilla"] += semilla
     try:
         u = desde_config(nueva)
-        r = correr_linea(u)
+        disp = disposicion.cargar(u.disposicion)
+        mira = Inclinacion(disp.tolva[:4]) if disp.volteador is None else None        # el volteador inclina a propósito
+        r = correr_linea(u, observador=mira)
     except (ValueError, RuntimeError) as e:          # no es posible (balanza, empujador...) o la línea se atascó
         return {"ritmo": 0.0, "fallas": [f"no corre: {e}"]}
     cajas = [e["t"] for e in r.eventos_delta if e["tipo"] == "suelta"]
     delta, scara = por_minuto(cajas, ARRANQUE, duracion) / len(u.lugares), por_minuto([t for t, _ in r.final.encajonados], ARRANQUE, duracion)
     errores = [math.hypot(*x["error"]) for k in r.kits for x in k["cajas"]]
-    return {"ritmo": round(min(delta, scara), 3), "fallas": fallas(u, r), "delta": round(delta, 3), "scara": round(scara, 3),
+    peor = mira.peor if mira is not None else (0.0, 0.0, 0.0)
+    return {"ritmo": round(min(delta, scara), 3), "fallas": fallas(u, r, peor), "inclina": round(peor[0], 1), "delta": round(delta, 3), "scara": round(scara, 3),
             "kits": len(r.kits), "encajonados": len(r.final.encajonados), "entradas": r.contadores["entradas"],
             "demora_alta_s": round(r.contadores["demora_alta_s"], 2), "al_retorno": r.contadores["delta_al_retorno"],
             "caja_mm": round(1000 * max(errores, default=0.0), 2), "uso": uso(r, ARRANQUE, duracion),

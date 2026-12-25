@@ -749,3 +749,15 @@ def test_una_linea_que_se_clava_pierde_ritmo():
 def test_un_universo_imposible_es_una_falla_y_no_corta_la_busqueda(cfg_torre):
     r = par.evaluar(cfg_torre, {"balanza_m_s": 3.0}, 0, 90.0)
     assert r["ritmo"] == 0.0 and r["fallas"][0].startswith("no corre")
+
+
+def test_la_busqueda_descarta_la_caja_que_se_inclina_pero_no_la_rechazada():
+    from types import SimpleNamespace as N
+    mira = par.Inclinacion((1.0, 1.2, -0.5, -0.2))
+    d = N(xpos=np.array([[0.51, 0.0, 0.8], [1.11, -0.38, 0.7]]), xmat=np.zeros((2, 9)))
+    d.xmat[:, 8] = math.cos(math.radians(18.5)), math.cos(math.radians(50))
+    activas = [N(estado="linea", cuerpo=N(body=b)) for b in (0, 1)]
+    for k in range(par.Inclinacion.CADA):
+        mira(0.001 * k, None, d, activas)
+    assert mira.peor[0] == pytest.approx(18.5) and mira.peor[2] == pytest.approx(0.51)
+    assert mira.peor[0] > par.INCLINA_MAX

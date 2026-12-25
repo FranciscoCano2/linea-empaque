@@ -76,11 +76,11 @@ def renglon(c: dict) -> str:
         return f"{100 * sum(v) / len(v):.0f}" if v else "—"
     return (f"| {' '.join(f'{k}={v:g}' for k, v in c['valores'].items()) or 'actual'} | {c['ritmo']:.2f} | {media('delta'):.2f} | {media('scara'):.2f} | "
             f"{trabaja('delta')} / {trabaja('scara')} | {media('demora_alta_s'):.0f} | {media('al_retorno'):.0f} | "
-            f"{max((x.get('caja_mm', 0) for x in c['corridas'])):.2f} | {'; '.join(c['fallas']) or 'ninguna'} |")
+            f"{max((x.get('caja_mm', 0) for x in c['corridas'])):.2f} | {max((x.get('inclina', 0) for x in c['corridas'])):.1f} | {'; '.join(c['fallas']) or 'ninguna'} |")
 
 
-CABEZA = ("| Candidato | Kits/min | Delta | SCARA | % trabajando delta / SCARA | Entrada demorada, s | Al retorno | Caja más corrida, mm | Fallas |\n"
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+CABEZA = ("| Candidato | Kits/min | Delta | SCARA | % trabajando delta / SCARA | Entrada demorada, s | Al retorno | Caja más corrida, mm | Más inclinada, ° | Fallas |\n"
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
 
 def main() -> int:
