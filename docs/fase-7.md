@@ -14,7 +14,7 @@ Criterio del anteproyecto: el catálogo anda desde la URL pública y cada univer
    - Una corrida de 10 minutos tarda unos 20 en calcularse. Se busca con corridas cortas y se confirman en largo solo los mejores.
 2. **Qué parámetros se mueven.** Velocidades de cinta, separación de la entrada y mezcla de formatos. La geometría queda fija.
 3. **Dónde se publica.** El anteproyecto dice arya, en `/linea`, y deja abierta la opción de un nombre propio.
-4. **Qué universos van en el catálogo.** Los seis de hoy.
+4. **Qué universos van en el catálogo.** Los seis de hoy. Después se sumaron `linea-torre` y los tres de rompecabezas; el catálogo final está por definirse.
 
 Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el momento.
 
@@ -22,11 +22,17 @@ Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el m
 
 Pedida y confirmada por el autor el 24/12/2026: `docs/torre-unica.md` (los formatos y las recetas, en `docs/torre-de-bandejas.md`). Va antes que la búsqueda de parámetros, y `linea-torre` reemplaza a `linea-suelto` en el catálogo. Hecha el 24/12/2026: cumple el criterio en tres corridas de 10 minutos con distintas cajas y en dos con cinco paradas cada una.
 
+## Segunda etapa: bandejas como rompecabezas
+
+Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres universos nuevos de 13 minutos, con bandejas de 5 a 7 cajas que se arman según el orden de llegada: `linea-rompecabezas`, `linea-rachas` y `linea-sin-planificar`. El primero pasa a ser «Línea completa», el que se abre al entrar, y `linea-torre` queda como «Kits de tres». Los resultados están en ese documento.
+
 ## Tareas
 
 - [x] Que la secuencia de cajas no dependa de los rechazos en los universos sueltos. Sin esto, los candidatos no se comparan con las mismas cajas (agente: opus)
 - [x] Búsqueda de parámetros con Optuna sobre varias semillas (agente: opus)
 - [x] Corridas largas de los ganadores y comparación con la configuración actual (agente: sonnet)
+- [x] Universos rompecabezas: algoritmo, placa del SCARA, criterio y panel de bandejas (agente: opus)
+- [ ] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
 - [ ] Catálogo final y textos (agente: sonnet)
 - [ ] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)

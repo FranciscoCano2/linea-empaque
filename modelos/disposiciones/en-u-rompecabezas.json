@@ -1,0 +1,21 @@
+{
+  "base": "en-u-torre.json",
+  "nombre": "en-u-rompecabezas",
+  "descripcion": "La celda de la torre única para las bandejas rompecabezas: la caja de envío es más larga, y la formadora y su cargador se corren para quedar centrados con el primer puesto de C3.",
+  "formadora": {
+    "largo_mm": 570,
+    "techo_mm": [
+      130,
+      160
+    ],
+    "t_forma_s": 1.5,
+    "cargador_mm": [
+      -296,
+      1825
+    ],
+    "luz_plancha_mm": 5,
+    "despegue_mm": 10,
+    "t_carro_s": 1.0,
+    "t_cargador_s": 0.3
+  }
+}

@@ -195,6 +195,18 @@ export interface AcomodoGuion {
   candidatos: { orientacion: Orientacion; kits: number; filas: number; intercalados: number; capas: number }[];
 }
 
+/** Bandejas rompecabezas: cómo se fue llenando cada puesto, en módulos. */
+export interface RompecabezasGuion {
+  modulos: [number, number]; // a lo largo y a lo ancho de la bandeja
+  modulo_m: number;
+  luz_m: number; // entre dos cajas
+  regla: string; // cómo eligió el lugar de cada caja
+  puestos: number;
+  cajas: [number, number, string, number, number, number, number][]; // [t, puesto, formato, x, y, largo, ancho]
+  salidas: [number, number][]; // [t, puesto]
+  armados?: number; // de cuántas formas se puede llenar una, si la regla las usa
+}
+
 /** Sección `plc` (F3): lo que muestra la HMI y las paradas de emergencia. */
 export interface PlcGuion {
   estaciones: { nombre: string; titulo: string; cambios: [number, Estado, string][] }[]; // [t, estado, motivo]
@@ -247,6 +259,7 @@ export interface Encabezado {
   torre?: TorreGuion;
   packs?: PackGuion[]; // en modo pack
   acomodo?: AcomodoGuion;
+  rompecabezas?: RompecabezasGuion;
   plc?: PlcGuion;
   config?: { pack?: { fila: number; filas: number }; formatos: Record<string, { peso_g: number; sigma_g: number; medidas_mm: { avance: number; ancho: number; alto: number } }>; balanza: { tolerancia_sigma: number } }; // la del universo
 }

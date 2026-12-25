@@ -47,6 +47,7 @@ class LugarKit:
     largo: float             # m a lo largo de la fila de ventosas
     ancho: float             # m
     girado: bool             # media vuelta
+    cruzado: bool = False    # un cuarto de vuelta: el largo de la bandeja va a lo ancho de la caja de envío
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,27 @@ class Acomodo:
             out.append(LugarKit(capa, (i - (self.intercalados - 1) / 2) * self.corrimiento,
                                 (self.ancho_kit + LUZ_KITS) / 2 * (self.filas - 1 - 2 * j), bool(capa % 2)))
         return out
+
+
+@dataclass(frozen=True)
+class AcomodoBandejas(Acomodo):
+    """Capas enteras de cajas del mismo alto, lado a lado y cruzadas (`acomodar_bandejas`)."""
+
+    @property
+    def lugares(self) -> list[LugarKit]:
+        return [LugarKit(capa, (j - (self.filas - 1) / 2) * (self.ancho_kit + LUZ_KITS), 0.0, False, True)
+                for capa in range(self.capas) for j in range(self.filas)]
+
+
+def acomodar_bandejas(capa: Medidas, interior: Medidas) -> AcomodoBandejas:
+    """Cuántas bandejas llenas entran en la caja de envío. `capa`: largo, ancho y alto de lo que lleva cada una.
+    Van cruzadas, una al lado de la otra a lo largo de la caja, y una capa sobre otra: son todas planas."""
+    (a, b, c), (largo, ancho, alto) = capa, interior
+    filas = int((largo + LUZ_KITS + EPS) // (b + LUZ_KITS)) if a <= ancho + EPS else 0
+    capas = int((alto + EPS) // c)
+    if not filas or not capas:
+        raise ValueError("ninguna bandeja entra en la caja de envío")
+    return AcomodoBandejas("acostada", filas, 1, capas, c, 2 * c, b, 0.0)
 
 
 def acomodar(formatos: dict[str, Medidas], lugares: dict[str, float], paso: float, interior: Medidas, orientacion: str) -> Acomodo:

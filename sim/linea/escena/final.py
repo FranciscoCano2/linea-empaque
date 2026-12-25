@@ -32,7 +32,7 @@ from . import puestos
 from .abastecimiento import MecanismoGrabado
 from .generador import Caja
 from .simulacion import Pieza
-from .ventosa import Ventosa, agregar_soldaduras
+from .ventosa import PlacaVentosas, Ventosa, agregar_soldaduras
 
 CERRADA = "caja_cerrada"
 CARTON = [0.72, 0.58, 0.40, 1.0]
@@ -40,6 +40,10 @@ ROBOT = [0.90, 0.52, 0.16, 1.0]
 MASA_HERRAMIENTA = 50.0      # kg: como la plataforma del delta, para que lo que lleva no la mueva
 Z_PLACA_SCARA = 0.10         # m del TCP a la placa de las ventosas: queda arriba del borde de la caja
 CAMISA = 0.04                # m que cuelga de la placa el cuerpo de cada cilindro
+# Con el rompecabezas, el SCARA lleva una placa con una ventosa chica en el centro de cada módulo, colgada de un solo
+# cilindro. Las ventosas son de goma y ceden: choca la placa, no ellas
+R_CHICA, ALTO_CHICA, ESPESOR_PLACA = 0.009, 0.012, 0.010      # m
+MARGEN_PLACA = 0.002         # m que le falta a la placa para llegar al borde de los módulos
 APOYO_VERTICAL = 0.7         # un contacto sostiene una caja si su normal es casi vertical; contra una pared, no
 LUZ_PALET = 0.006            # m entre cajas en el palet
 
@@ -73,9 +77,26 @@ def ventosas_scara(u, lugares: dict[str, float]) -> dict[str, tuple[float, float
     return {f: (x, altos[f] - min(altos.values())) for f, x in lugares.items()}
 
 
-def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float) -> dict[str, list[dict]]:
+def puntas_placa(rc) -> np.ndarray:
+    """(n, 2), m: el centro de cada módulo de la bandeja."""
+    L, A = rc.tablero.modulos
+    return np.array([((x + 0.5 - L / 2) * rc.modulo, (y + 0.5 - A / 2) * rc.modulo) for x in range(L) for y in range(A)])
+
+
+def _placa(rc, largo: float) -> list[dict]:
+    """La placa del rompecabezas con su vástago y dos guías que no la dejan girar."""
+    medias = [n * rc.modulo / 2 - MARGEN_PLACA for n in rc.tablero.modulos]
+    z = ALTO_CHICA + ESPESOR_PLACA
+    out = [_geom("caja", (*medias, ESPESOR_PLACA / 2), (0, 0, ALTO_CHICA + ESPESOR_PLACA / 2), dm.GRIS_BRAZO),
+           _geom("cilindro", (0.006, (largo + 0.012 - z) / 2, 0), (0, 0, (largo + 0.012 + z) / 2), dm.ACERO)]
+    out += [_geom("cilindro", (0.004, (largo + 0.012 - z) / 2, 0), (x, 0, (largo + 0.012 + z) / 2), dm.ACERO) for x in (-0.03, 0.03)]
+    return out + [_geom("cilindro", (R_CHICA, ALTO_CHICA / 2, 0), (x, y, ALTO_CHICA / 2), dm.GOMA) | {"blanda": True} for x, y in puntas_placa(rc)]
+
+
+def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float, rc=None) -> dict[str, list[dict]]:
     """Formas de cada pieza móvil, en el marco de `Scara.poses`. Cada ventosa (con su vástago) es
-    una pieza aparte, `ventosa_<k>`, con el origen en la punta: baja respecto de la herramienta."""
+    una pieza aparte, `ventosa_<k>`, con el origen en la punta: baja respecto de la herramienta. Con el
+    rompecabezas (`rc`) hay una sola, la placa."""
     xs = [x for x, _ in puntas.values()]
     herr = [_geom("cilindro", (0.012, 0.24, 0), (0, 0, Z_PLACA_SCARA + 0.24), dm.ACERO),
             _geom("caja", ((max(xs) - min(xs)) / 2 + 0.025, 0.022, 0.006), ((max(xs) + min(xs)) / 2, 0, Z_PLACA_SCARA),
@@ -86,7 +107,7 @@ def piezas_scara(b: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: fl
         largo = Z_PLACA_SCARA - 0.008 - dz - 0.012           # adentro, el vástago llega hasta la placa
         if largo - CARRERA < Z_PLACA_SCARA - 0.006 - CAMISA - dz - 0.012:
             raise ValueError("el vástago de una ventosa se sale de su cilindro")
-        ventosas[f"ventosa_{k}"] = [_geom("cilindro", (0.006, largo / 2, 0), (0, 0, 0.012 + largo / 2), dm.ACERO),
+        ventosas[f"ventosa_{k}"] = _placa(rc, largo) if rc is not None else [_geom("cilindro", (0.006, largo / 2, 0), (0, 0, 0.012 + largo / 2), dm.ACERO),
                                     _geom("cilindro", (r_ventosa, 0.006, 0), (0, 0, 0.006), dm.GOMA)]
     return {
         "brazo": [_geom("caja", (b.l1 / 2, 0.045, 0.03), (b.l1 / 2, 0, -0.035)),
@@ -126,14 +147,15 @@ def piezas_paletizador(b: Paletizador) -> dict[str, list[dict]]:
     }
 
 
+PLACA = {"placa": (0.0, 0.0)}                 # como si fuera una sola ventosa, en el eje de la herramienta
 ESLABONES_SCARA = ("brazo", "antebrazo")
 ESLABONES_PALETIZADOR = ("torreta", "brazo", "antebrazo", "biela_1", "biela_2", "triangulo", "muneca")
 _TIPOS = {"caja": mujoco.mjtGeom.mjGEOM_BOX, "cilindro": mujoco.mjtGeom.mjGEOM_CYLINDER}
 
 
 def _geoms(b, nombre: str, piezas: list[dict], choca: bool) -> None:
-    grupo = dm.PALETA if choca else 0
     for k, g in enumerate(piezas):
+        grupo = dm.PALETA if choca and not g.get("blanda") else 0
         b.add_geom(name=f"{nombre}_{k}", type=_TIPOS[g["tipo"]], size=g["medias"], pos=g["pos"], quat=g["quat"],
                    rgba=g["color"], mass=MASA_HERRAMIENTA if k == 0 else 0.0, contype=grupo, conaffinity=grupo)
 
@@ -157,9 +179,9 @@ def _brazo(spec: mujoco.MjSpec, robot: str, eslabones: tuple[str, ...], piezas: 
     return h
 
 
-def _scara(spec: mujoco.MjSpec, brazo: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float) -> None:
+def _scara(spec: mujoco.MjSpec, brazo: Scara, puntas: dict[str, tuple[float, float]], r_ventosa: float, rc=None) -> None:
     """El brazo, con una junta deslizante por ventosa."""
-    piezas = piezas_scara(brazo, puntas, r_ventosa)
+    piezas = piezas_scara(brazo, puntas, r_ventosa, rc)
     h = _brazo(spec, "scara", ESLABONES_SCARA, piezas)
     for k, (x, dz) in enumerate(puntas.values()):
         v = h.add_body(name=f"scara_ventosa_{k}", pos=[x, 0, dz], gravcomp=1.0)
@@ -205,8 +227,12 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
         w.add_geom(name=f"cerradora_lado_{k}", type=caja, pos=[x[0], x[1] + lado * ancho, z0 / 2],
                    size=[medio, 0.012, z0 / 2], rgba=dm.GRIS_MOTOR, **fijo)
 
-    grupos = por_lugar(u, lugares)
-    _scara(spec, s, ventosas_scara(u, {f: lugares[f] for f in grupos}), disp.r_ventosa_scara)
+    if u.rompecabezas is not None:
+        grupos = {"placa": tuple(u.formatos)}
+        _scara(spec, s, PLACA, disp.r_ventosa_scara, u.rompecabezas)
+    else:
+        grupos = por_lugar(u, lugares)
+        _scara(spec, s, ventosas_scara(u, {f: lugares[f] for f in grupos}), disp.r_ventosa_scara)
     _brazo(spec, "paletizador", ESLABONES_PALETIZADOR, piezas_paletizador(p))
     for k, l in enumerate(grupos.values()):
         agregar_soldaduras(spec, f"scara_ventosa_{k}", [n for f in l for n in nombres[f]], "scara")
@@ -333,7 +359,8 @@ class FinalDeLinea:
         s, zc = disp.scara, disp.z_cinta
         envio, bandeja = u.soportes["caja_envio"], u.soportes["bandeja"]
         self.envio = envio
-        altos = {f: 2 * u.formatos[f].medias[2] for f in lugares}
+        rc = u.rompecabezas
+        altos = {f: 2 * u.formatos[f].medias[2] for f in (lugares if rc is None else u.formatos)}
         bajo = min(altos.values())
         r, phi = polar(s.base, puesto(ind_c2, ind_c2["puesto_scara"]), -math.pi / 2)
         giro = ind_c2["tramo"].angulo
@@ -347,13 +374,13 @@ class FinalDeLinea:
             z_apoyo = zc + envio.pared + (l.capa // 2) * ac.alto_par
             if l.capa % 2:                                   # la primera que toca abajo manda la altura
                 z_apoyo += ac.alto_max
-            dejar.append(Lugar(rk, pk, z_apoyo + bajo + SUELTA_SOBRE, giro - math.pi * l.girado))
-        self.puntas = ventosas_scara(u, lugares)
+            dejar.append(Lugar(rk, pk, z_apoyo + bajo + SUELTA_SOBRE, giro - math.pi * l.girado - math.pi / 2 * l.cruzado))
+        self.puntas = PLACA if rc is not None else ventosas_scara(u, lugares)
         z_alto = zc + max(envio.medidas[2], bandeja.medidas[2] + max(altos.values())) + bajo + 0.04
         z_alto = max(z_alto, zc + disp.formadora.techo[1] + bajo + 0.02)     # pasa sobre la esquina de la formadora
-        if len(lugares) != VENTOSAS_SCARA:
+        if rc is None and len(lugares) != VENTOSAS_SCARA:
             raise ValueError(f"el SCARA tiene {VENTOSAS_SCARA} ventosas y el kit, {len(lugares)} cajas")
-        self.scara = Encajonador(s, toma, dejar, z_alto, len(lugares))
+        self.scara = Encajonador(s, toma, dejar, z_alto, len(self.puntas))
 
         # paletizador
         p, h_palet = disp.paletizador, disp.transportador.alto + disp.alto_palet
@@ -380,7 +407,10 @@ class FinalDeLinea:
 
         self.herr = [_HerramientaScara(m, s, self.scara),
                      _Herramienta(m, "paletizador", ESLABONES_PALETIZADOR, p, self.pale)]
-        self.ventosas_s = {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[g].medias) for g in self.grupos[f] for c in mod.cuerpos[g]},
+        self.placa = None if rc is None else PlacaVentosas(
+            m, self.herr[0].cuerpos[0], puntas_placa(rc), R_CHICA, {c.body: np.array(f.medias) for g, f in u.formatos.items() for c in mod.cuerpos[g]}, "scara")
+        self.en_caja, self.por_cerrar = 0, []                # cajas sueltas por el SCARA en la de envío actual, y en las que siguen
+        self.ventosas_s = {} if rc is not None else {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[g].medias) for g in self.grupos[f] for c in mod.cuerpos[g]},
                                       prefijo="scara", punta=np.zeros(3))
                            for f, b in zip(self.puntas, self.herr[0].cuerpos)}
         self.ventosa_p = Ventosa(m, self.herr[1].body, 0.0,
@@ -495,7 +525,7 @@ class FinalDeLinea:
         kit = self.circuito.plc.puestos[self.ind_c2["puesto_scara"]] == puestos.KIT if self.por_puestos else reg.c2[-1]
         sc.e.kit = kit and self.perfil_c2.lista(tm) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
         sc.e.caja = c3_quieta and reg.c3[reg.puesto_carga] == "abierta"
-        sc.e.tomadas = sum(v.vacio for v in self.ventosas_s.values())
+        sc.e.tomadas = self._tomadas()
         sc.e.apoyadas = self._apoyadas(d) if sc.bajar else [False] * sc.ventosas
         sc.scan(tm)
         if arriba_antes and not sc.sobre_c2:
@@ -532,6 +562,8 @@ class FinalDeLinea:
         if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(tm):
             c3_quieta = False                # arranca en este mismo paso
             reg.c3_indexa()
+            self.por_cerrar.append(self.en_caja)
+            self.en_caja = 0
             sc.c3_indexo()
 
         for h in self.herr:
@@ -555,13 +587,24 @@ class FinalDeLinea:
         c.con_resto += bool(np.any((np.abs(resto[:, 0]) < lx / 2) & (np.abs(resto[:, 1]) < ly / 2) & (resto[:, 2] > 0) & (resto[:, 2] < lz + 0.1)))
         c.plc.vaciar()
 
+    def _tomadas(self) -> int:
+        """Vacuostatos del SCARA. Los de la placa van juntos: tiene que cerrar una ventosa por módulo ocupado, y eso lo
+        dice la carga que viajó con la bandeja."""
+        if self.placa is None:
+            return sum(v.vacio for v in self.ventosas_s.values())
+        return int(self.placa.vacio and self.placa.cerradas >= self.circuito.plc.cargas[self.ind_c2["puesto_scara"]])
+
     def _apoyadas(self, d: mujoco.MjData) -> list[bool]:
         """El sensor de cada cilindro: si la caja que lleva su ventosa se apoyó en algo. Mira los
-        contactos del último paso."""
+        contactos del último paso. La placa del rompecabezas tiene uno solo: frena con la primera que apoya."""
         c = d.contact
         cuerpos = self.m.geom_bodyid[c.geom]
         sostiene = np.abs(c.frame[:, 2]) > APOYO_VERTICAL
         salida = []
+        if self.placa is not None:
+            llevadas = np.array([*self.placa.con_vacio], dtype=int)
+            q = np.where(np.isin(cuerpos[:, 0], llevadas), cuerpos[:, 0], cuerpos[:, 1])
+            return [bool(np.any(sostiene & np.isin(q, llevadas) & (c.pos[:, 2] < d.xpos[q, 2])))]
         for v in self.ventosas_s.values():
             b = v.pegada.cuerpo if v.vacio else -1
             toca = sostiene & (cuerpos == b).any(axis=1) & (c.pos[:, 2] < d.xpos[b, 2])
@@ -590,7 +633,8 @@ class FinalDeLinea:
                     x.pieza.muestrear(t, d, x.cuerpo.body)
                 x.pieza.desaparece, x.pieza.destino, x.estado = t, "caja_envio", "encajada"
                 self.grupo.baja(d, x.cuerpo)
-        self.incompletas += n != self.u.encajonado.kits_por_caja * len(self.lugares_kit)
+        # con el rompecabezas, las que llevaban las bandejas: el SCARA cuenta las que suelta
+        self.incompletas += n != (self.por_cerrar.pop(0) if self.placa is not None else self.u.encajonado.kits_por_caja * len(self.lugares_kit))
         if a.pieza.t[-1] != t:
             a.pieza.muestrear(t, d, b)
         a.pieza.desaparece, a.pieza.destino = t, "cerrada"
@@ -609,7 +653,12 @@ class FinalDeLinea:
         """Después de la cinemática del paso: tomar y soltar."""
         self.formadora.ventosas(t, d)
         pide = self.scara.vacio
-        if pide or any(v.vacio for v in self.ventosas_s.values()):
+        if self.placa is not None:
+            if pide != self.placa.vacio or pide and self.scara.sobre_c2 and not self._tomadas():
+                for ev in self.placa.scan(t, d, pide, [a.cuerpo.body for a in activas if a.estado == "suelta"] if pide else None):
+                    self.en_caja += ev[0] == "suelta"
+                    self._evento(0, ev, "scara", t, d, activas)
+        elif pide or any(v.vacio for v in self.ventosas_s.values()):
             faltan = pide and not all(v.vacio for v in self.ventosas_s.values())
             hab = [a.cuerpo.body for a in activas if a.estado == "suelta"] if faltan else None
             for v in self.ventosas_s.values():
@@ -636,7 +685,7 @@ class FinalDeLinea:
 
     def resultado(self, real) -> ResultadoFinal:
         """`real`: del tiempo de máquina al real. Los movimientos de los mecanismos van en el de máquina."""
-        piezas = [piezas_scara(self.disp.scara, self.puntas, self.disp.r_ventosa_scara), piezas_paletizador(self.disp.paletizador)]
+        piezas = [piezas_scara(self.disp.scara, self.puntas, self.disp.r_ventosa_scara, self.u.rompecabezas), piezas_paletizador(self.disp.paletizador)]
         robots = [RobotGrabado(n, h.brazo, pz, *h.claves(), [(real(t), e) for t, e in h.plc.estados], ev)
                   for n, h, pz, ev in zip(("scara", "paletizador"), self.herr, piezas, self.eventos)]
         robots[0].ventosas = [(f"ventosa_{k}", (x, 0.0, dz), c.movimientos)

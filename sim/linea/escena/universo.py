@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..optimizador import acomodo as aco
+from ..optimizador.rompecabezas import REGLAS, Tablero, piezas
 from ..plc.emergencia import Parada, TiempoMaquina
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE
 
@@ -122,6 +123,7 @@ class GeneradorLinea:
     # formato -> cajas en cada tanda balanceada; None: cada caja se sortea sin mirar las demás
     tanda: dict[str, int] | None = None
     repone: bool = False                 # cada tanda agrega las cajas que rechazó la balanza
+    rachas: tuple[int, int] | None = None    # cuántas iguales seguidas llegan, como mínimo y como máximo
     lote: int | None = None              # cajas aceptadas de cada lote de un solo formato (modo pack, ver `Lotes`)
 
 
@@ -190,6 +192,15 @@ class Pack:
 
 
 @dataclass(frozen=True)
+class Rompecabezas:
+    """Sección "rompecabezas": cada bandeja se llena entera, con un dibujo que cambia según qué cajas llegan."""
+    tablero: Tablero
+    modulo: float                # m, lado de cada módulo de la bandeja
+    luz: float                   # m entre dos cajas vecinas
+    regla: str                   # cómo elige el lugar de cada caja (`optimizador/rompecabezas.REGLAS`)
+
+
+@dataclass(frozen=True)
 class UniversoLinea:
     nombre: str
     disposicion: Path
@@ -226,6 +237,7 @@ class UniversoLinea:
     # qué formatos pueden ir en cada lugar del kit, de adelante para atrás. Vacío: un kit lleva una caja de
     # cada formato, el más chico adelante
     lugares: tuple[tuple[str, ...], ...] = ()
+    rompecabezas: Rompecabezas | None = None
 
     @property
     def recetas(self) -> tuple[tuple[str, ...], ...]:
@@ -237,7 +249,9 @@ class UniversoLinea:
     def lugares_kit(self) -> dict[str, float]:
         """Centro de cada caja del kit a lo largo de la bandeja (m desde el centro, + hacia donde
         avanza), en fila y del formato más chico adelante. Los formatos que se turnan en un lugar van
-        centrados en el mismo punto."""
+        centrados en el mismo punto. Con el rompecabezas no hay lugares fijos."""
+        if self.rompecabezas is not None:
+            return {}
         if self.lugares:
             largos = {n: max(2 * self.formatos[f].medias[0] for f in l) for n, l in enumerate(self.lugares)}
             pos = aco.lugares_kit(largos, self.soportes["bandeja"].medidas[0], self.encajonado.paso_kit)
@@ -378,6 +392,9 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             raise ValueError("una pila completa no entra debajo de la torre, o la torre llena queda demasiado alta")
         if soportes["bandeja"].grupo < 2 * len(t.centros) + t.en_torre + t.apiladas:
             raise ValueError("faltan cuerpos de bandeja para arrancar")
+    rompecabezas = _rompecabezas(cfg["rompecabezas"], formatos, mezcla, soportes["bandeja"]) if "rompecabezas" in cfg else None
+    if rompecabezas is not None and (lugares or encajonado is None or disp.bandejas is None or not encajonado.kits_por_caja):
+        raise ValueError("el rompecabezas va con los puestos de bandejas, sin \"kit\" y con los kits por caja de envío en la receta")
     paradas = tuple(Parada(float(p["t_s"]), float(p["suelta_s"]), float(p["rearme_s"]), float(p["marcha_s"]))
                     for p in cfg.get("paradas", ()))
     TiempoMaquina(paradas)                               # valida el orden de los pasos
@@ -405,6 +422,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             tanda=tanda,
             repone=bool(g.get("reponer_rechazos", False)),
             lote=None if lote is None else int(lote),
+            rachas=None if g.get("rachas") is None else (int(g["rachas"][0]), int(g["rachas"][1])),
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,
@@ -424,6 +442,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
         arrastre_en_la_base=bool(cfg.get("arrastre_en_la_base", False)),
         pack=pack,
         lugares=lugares,
+        rompecabezas=rompecabezas,
     )
     u = u if encajonado is None else _acomodar(u, disp.volteador is not None)
     if disp.bandejas is not None:
@@ -431,9 +450,35 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     return u
 
 
+def _rompecabezas(r: dict, formatos: dict[str, Formato], mezcla: dict[str, float], bandeja: Soporte) -> Rompecabezas:
+    modulo, luz = r["modulo_mm"] / 1000, r["luz_mm"] / 1000
+    modulos = {}
+    for n, f in formatos.items():
+        lados = [(2 * v + luz) / modulo for v in f.medias[:2]]
+        if any(abs(v - round(v)) > 1e-6 for v in lados):
+            raise ValueError(f"la {n} no ocupa módulos enteros de {r['modulo_mm']} mm con {r['luz_mm']} mm de luz")
+        modulos[n] = (round(lados[0]), round(lados[1]))
+    if len({round(f.medias[2], 6) for f in formatos.values()}) > 1:
+        raise ValueError("en el rompecabezas todas las cajas tienen el mismo alto: así una bandeja se apila sobre cualquier otra")
+    if any(n * modulo > v + 1e-9 for n, v in zip(r["modulos"], bandeja.medidas)):
+        raise ValueError("los módulos no entran en la bandeja")
+    if r["regla"] not in REGLAS:
+        raise ValueError(f"no hay una regla {r['regla']!r}: están {', '.join(REGLAS)}")
+    return Rompecabezas(Tablero.de(r["modulos"], modulos, mezcla, r["cajas"]), modulo, luz, r["regla"])
+
+
 def _verificar_alcance(u: UniversoLinea, disp) -> None:
     """Los puestos de las puntas quedan fuera de la zona del delta, que es un cilindro entero: acá se comprueba cada caja."""
     t, b = disp.bandejas, u.soportes["bandeja"].medidas[2]
+    if (rc := u.rompecabezas) is not None:
+        for f, lista in piezas(rc.tablero).items():
+            for x in t.centros:
+                for p in lista:
+                    dx, dy = rc.tablero.centro(p, rc.modulo)
+                    try:
+                        disp.delta.ik((x + dx, t.y + dy, disp.z_cinta + t.escalon + b + 2 * u.formatos[f].medias[2]))
+                    except ValueError as e:
+                        raise ValueError(f"universo {u.nombre}: el delta no llega a un lugar de la {f} en el puesto de x = {x:.3f} m: {e}") from e
     for x in t.centros:
         for f, lugar in u.lugares_kit().items():
             p = (x + lugar * disp.cintas["c2"].direccion[0], t.y, disp.z_cinta + t.escalon + b + 2 * u.formatos[f].medias[2])
@@ -448,6 +493,12 @@ def _acomodar(u: UniversoLinea, hay_volteador: bool) -> UniversoLinea:
     volteador si van de canto."""
     envio = u.soportes["caja_envio"]
     largo, ancho, alto = envio.medidas
+    if (rc := u.rompecabezas) is not None:
+        capa = (*(n * rc.modulo - rc.luz for n in rc.tablero.modulos), 2 * max(f.medias[2] for f in u.formatos.values()))
+        a = aco.acomodar_bandejas(capa, (largo - 2 * envio.pared, ancho - 2 * envio.pared, alto - envio.pared))
+        if hay_volteador or u.encajonado.kits_por_caja != a.kits:
+            raise ValueError(f"universo {u.nombre}: en la caja de envío entran {a.kits} bandejas acostadas")
+        return dataclasses.replace(u, acomodo=aco.Eleccion(a, (a,)))
     medidas = {f: tuple(2 * v for v in u.formatos[f].medias) for f in sorted(f for f, p in u.generador.mezcla.items() if p > 0)}
     if u.lugares:                        # de cada lugar, la medida más grande entre los formatos que se turnan
         medidas = {l[0]: tuple(max(medidas[f][k] for f in l) for k in range(3)) for l in u.lugares}

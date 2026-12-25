@@ -248,13 +248,15 @@ export class Escena {
     const mallas = new Map<string, () => THREE.Mesh[]>();
     for (const [pieza, geoms] of Object.entries(piezas)) {
       // las piezas repetidas comparten geometría y material
-      const partes = geoms.map((g) => ({
+      const { sueltas, series } = agrupar(geoms);
+      const partes = sueltas.map((g) => ({
         g,
         geo: g.tipo === 'caja' ? new THREE.BoxGeometry(2 * g.medias[0], 2 * g.medias[1], 2 * g.medias[2]) : geometriaRedonda(g),
         mat: new THREE.MeshStandardMaterial({ color: new THREE.Color(g.color[0], g.color[1], g.color[2]), roughness: 0.45, metalness: 0.2 }),
       }));
-      mallas.set(pieza, () =>
-        partes.map(({ g, geo, mat }) => {
+      mallas.set(pieza, () => [
+        ...series.map(mallaEnSerie),
+        ...partes.map(({ g, geo, mat }) => {
           const malla = new THREE.Mesh(geo, mat);
           malla.position.set(...g.pos);
           malla.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
@@ -263,7 +265,7 @@ export class Escena {
           malla.userData.fondo = true;
           return malla;
         }),
-      );
+      ]);
     }
     return orden.map((pieza) => {
       const grupo = new THREE.Group();
@@ -449,4 +451,30 @@ function texturaCinta(): THREE.Texture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = THREE.RepeatWrapping;
   return t;
+}
+
+const SERIE = 8; // desde cuántas piezas iguales conviene dibujarlas juntas
+
+/** Separa las piezas iguales que se repiten mucho, como las ventosas de la placa del SCARA. */
+function agrupar(geoms: GeomDelta[]): { sueltas: GeomDelta[]; series: GeomDelta[][] } {
+  const iguales = new Map<string, GeomDelta[]>();
+  for (const g of geoms) {
+    const clave = JSON.stringify([g.tipo, g.medias, g.quat, g.color]);
+    iguales.set(clave, [...(iguales.get(clave) ?? []), g]);
+  }
+  const series = [...iguales.values()].filter((v) => v.length >= SERIE);
+  const juntas = new Set(series.flat());
+  return { sueltas: geoms.filter((g) => !juntas.has(g)), series };
+}
+
+function mallaEnSerie(serie: GeomDelta[]): THREE.Mesh {
+  const [g] = serie;
+  const geo = g.tipo === 'caja' ? new THREE.BoxGeometry(2 * g.medias[0], 2 * g.medias[1], 2 * g.medias[2]) : geometriaRedonda(g);
+  const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(g.color[0], g.color[1], g.color[2]), roughness: 0.45, metalness: 0.2 });
+  const im = new THREE.InstancedMesh(geo, mat, serie.length);
+  const giro = new THREE.Quaternion(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
+  serie.forEach((s, k) => im.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(...s.pos), giro, new THREE.Vector3(1, 1, 1))));
+  im.castShadow = im.receiveShadow = true;
+  im.userData.fondo = true;
+  return im;
 }

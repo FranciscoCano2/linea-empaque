@@ -1,8 +1,23 @@
 [
   {
-    "nombre": "linea-torre",
+    "nombre": "linea-rompecabezas",
     "titulo": "Línea completa",
-    "descripcion": "De la caja suelta al palet, con cajas de cinco tamaños. El delta arma cuatro kits a la vez, cada uno sale cuando se completa y una sola torre repone las bandejas."
+    "descripcion": "De la caja suelta al palet. El delta llena cada bandeja con 5 a 7 cajas, como un rompecabezas, y el dibujo cambia según qué cajas van llegando."
+  },
+  {
+    "nombre": "linea-rachas",
+    "titulo": "Cajas en rachas",
+    "descripcion": "Las cajas llegan de a dos a cuatro iguales seguidas. El delta reparte cada racha entre las cuatro bandejas para llenarlas igual."
+  },
+  {
+    "nombre": "linea-sin-planificar",
+    "titulo": "Sin planificar",
+    "descripcion": "Las mismas cajas que la línea completa, pero cada una va al primer lugar libre. Quedan huecos en casi todas las bandejas."
+  },
+  {
+    "nombre": "linea-torre",
+    "titulo": "Kits de tres",
+    "descripcion": "Cada bandeja lleva siempre una caja chica, una mediana y una grande, en fila. Son cinco tamaños y una sola torre repone las bandejas."
   },
   {
     "nombre": "linea-canto",

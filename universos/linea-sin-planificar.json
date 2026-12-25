@@ -1,0 +1,224 @@
+{
+  "version": 2,
+  "nombre": "linea-sin-planificar",
+  "descripcion": "Para comparar: las mismas cajas que el rompecabezas, pero cada una va al primer lugar libre de la bandeja más llena. Cuando ninguna de las que hay a mano entra, la bandeja sale como está, con huecos.",
+  "disposicion": "modelos/disposiciones/en-u-rompecabezas.json",
+  "duracion_s": 780,
+  "paso_s": 0.001,
+  "muestreo_hz": 100,
+  "mu_cinta": 0.6,
+  "cintas": {
+    "c1_entrada": {
+      "velocidad_m_s": 0.2
+    },
+    "espaciadora": {
+      "velocidad_m_s": 0.5
+    },
+    "balanza": {
+      "velocidad_m_s": 0.5
+    },
+    "salida": {
+      "velocidad_m_s": 0.5
+    },
+    "c1": {
+      "velocidad_m_s": 0.25,
+      "acumulacion": true
+    },
+    "retorno": {
+      "velocidad_m_s": 0.25
+    },
+    "c2": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 300,
+        "periodo_s": 0.9,
+        "velocidad_m_s": 0.6,
+        "aceleracion_m_s2": 2.0
+      }
+    },
+    "reposicion": {
+      "velocidad_m_s": 0.0
+    },
+    "torre": {
+      "velocidad_m_s": 0.0
+    },
+    "reparto": {
+      "velocidad_m_s": 0.0
+    },
+    "c3": {
+      "indexado": {
+        "a_demanda": true,
+        "paso_mm": 500,
+        "periodo_s": 1.5,
+        "velocidad_m_s": 0.5,
+        "aceleracion_m_s2": 1.5
+      }
+    }
+  },
+  "formatos": {
+    "R1": {
+      "medidas_mm": {
+        "avance": 54,
+        "ancho": 54,
+        "alto": 26
+      },
+      "peso_g": 14,
+      "sigma_g": 0.5
+    },
+    "R2": {
+      "medidas_mm": {
+        "avance": 54,
+        "ancho": 84,
+        "alto": 26
+      },
+      "peso_g": 20,
+      "sigma_g": 0.7
+    },
+    "R3": {
+      "medidas_mm": {
+        "avance": 54,
+        "ancho": 114,
+        "alto": 26
+      },
+      "peso_g": 27,
+      "sigma_g": 0.9
+    },
+    "R4": {
+      "medidas_mm": {
+        "avance": 54,
+        "ancho": 144,
+        "alto": 26
+      },
+      "peso_g": 34,
+      "sigma_g": 1.1
+    },
+    "R5": {
+      "medidas_mm": {
+        "avance": 84,
+        "ancho": 84,
+        "alto": 26
+      },
+      "peso_g": 31,
+      "sigma_g": 1.0
+    },
+    "R6": {
+      "medidas_mm": {
+        "avance": 84,
+        "ancho": 114,
+        "alto": 26
+      },
+      "peso_g": 42,
+      "sigma_g": 1.4
+    }
+  },
+  "rompecabezas": {
+    "modulo_mm": 30,
+    "modulos": [
+      8,
+      6
+    ],
+    "luz_mm": 6,
+    "cajas": [
+      5,
+      7
+    ],
+    "regla": "primer_lugar"
+  },
+  "generador": {
+    "semilla": 20261226,
+    "cinta": "c1_entrada",
+    "borde_trasero_mm": 10,
+    "mezcla": {
+      "R1": 0.25,
+      "R2": 0.2,
+      "R3": 0.15,
+      "R4": 0.15,
+      "R5": 0.15,
+      "R6": 0.1
+    },
+    "tanda": 60,
+    "reponer_rechazos": true,
+    "hueco_mm": [
+      130,
+      210
+    ],
+    "desvio_lateral_mm": 5,
+    "desvio_giro_grados": 2,
+    "defectos": {
+      "tasa": 0.05,
+      "tipos": {
+        "sin_prospecto": {
+          "peso_relativo": -0.15,
+          "proporcion": 0.3333333333333333
+        },
+        "sin_blister": {
+          "peso_relativo": -0.4,
+          "proporcion": 0.3333333333333333
+        },
+        "sobrepeso": {
+          "peso_relativo": 0.15,
+          "proporcion": 0.3333333333333334
+        }
+      }
+    },
+    "grupo": {
+      "R1": 30,
+      "R2": 25,
+      "R3": 20,
+      "R4": 20,
+      "R5": 18,
+      "R6": 14
+    }
+  },
+  "balanza": {
+    "tolerancia_sigma": 3,
+    "asentamiento_ms": 5,
+    "ventana_ms": 70
+  },
+  "compuerta": {
+    "periodo_min_s": 0.9
+  },
+  "final_c1": {
+    "estacion": "delta"
+  },
+  "retiro_perdidas_s": 3.0,
+  "vaciar_tolva_con": 6,
+  "soportes": {
+    "bandeja": {
+      "cinta": "c2",
+      "medidas_mm": {
+        "avance": 270,
+        "ancho": 200,
+        "alto": 15
+      },
+      "peso_g": 80,
+      "grupo": 28
+    },
+    "caja_envio": {
+      "cinta": "c3",
+      "medidas_mm": {
+        "avance": 388,
+        "ancho": 260,
+        "alto": 62
+      },
+      "pared_mm": 4,
+      "peso_g": 180,
+      "grupo": 4
+    }
+  },
+  "tolerancia_guion": {
+    "posicion_mm": 0.5,
+    "giro_grados": 0.5
+  },
+  "encajonado": {
+    "kits_por_caja": 4,
+    "puesto_carga": 1,
+    "puesto_cierre": 2,
+    "t_cierre_s": 2.0,
+    "capas_palet": 2,
+    "cajas_cerradas": 24,
+    "kits_iniciales": false,
+    "planchas": 40,
+    "palets_vacios": 3
+  }
+}

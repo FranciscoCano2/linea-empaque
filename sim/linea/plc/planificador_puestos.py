@@ -36,6 +36,7 @@ class PlanificadorPuestos(Planificador):
         self.circuito = circuito
         self.grupos = grupos
         self.lugar_de = {f: n for n, g in enumerate(grupos) for f in g}
+        self._avance = np.array([math.cos(celda.giro_bandeja), math.sin(celda.giro_bandeja)])
         self.destinos = [{f: c + s for f, s in celda.kit.items()} for c in centros]
         self.puestos: list[dict[int, str]] = [{} for _ in centros]       # por puesto: lugar -> formato que ya tiene
         self.avisos: list[int] = []                      # puestos con el kit completo, a la espera de que suba la ventosa
@@ -53,23 +54,30 @@ class PlanificadorPuestos(Planificador):
         if self.avisos and self.tray.estado(t)[0][2] >= self.z_libre:
             self.completados, self.avisos = self.avisos, []
             for k in self.completados:
-                self.circuito.recibidores[k].completar()
-                self.puestos[k] = {}
+                self._completar(k)
                 self.contadores["kits"] += 1
         self.aviso = bool(self.avisos)
+
+    def _completar(self, k: int) -> None:
+        self.circuito.recibidores[k].completar(len(self.grupos))
+        self.puestos[k] = {}
+
+    def esperadas(self, k: int) -> list[tuple[str, float, float, float]]:
+        """De la bandeja recién completada en ese puesto: formato, lugar en la bandeja (m) y giro de cada caja."""
+        return [(f, float(np.dot(s, self._avance)), 0.0, 0.0) for f, s in self.celda.kit.items()]
 
     def __call__(self, t: float, rastreo: Rastreo, vacio: bool, c2_arranco: bool = False):
         self._avisar(t)
         return super().__call__(t, rastreo, vacio, False)
 
-    def _en_bandeja(self, formato: str, lugar: int) -> tuple[np.ndarray, float]:
-        return self.destinos[lugar][formato], -math.inf
+    def _en_bandeja(self, formato: str, lugar: int, pieza) -> tuple[np.ndarray, float, float]:
+        return self.destinos[lugar][formato], self.celda.giro_bandeja, -math.inf
 
-    def _dejada(self, formato: str, lugar: int) -> None:
-        kit = self.puestos[lugar]
+    def _dejada(self, plan) -> None:
+        kit, formato = self.puestos[plan.lugar], plan.origen.formato
         kit[self.lugar_de[formato]] = formato
         if len(kit) == len(self.grupos):
-            self.avisos.append(lugar)
+            self.avisos.append(plan.lugar)
             self.aviso = True
 
     def _planear(self, t: float, rastreo: Rastreo) -> None:

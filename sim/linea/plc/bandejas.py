@@ -211,6 +211,7 @@ class Puesto(_Estacion):
         self.nombre = nombre
         self.en_rieles = True
         self.completa = False                            # el delta terminó el kit y salió de arriba
+        self.carga = 0                                   # lo que lleva: cajas o, con el rompecabezas, módulos ocupados
         self.vacia_desde = math.inf                      # s en que se quedó sin repuesto
         self.bajando = self.abajo = False                # la horquilla baja, o ya espera la bandeja
         self.en_estacion = False                         # sensor: hay una bandeja sobre la horquilla baja
@@ -225,11 +226,12 @@ class Puesto(_Estacion):
     def recibe(self) -> bool:
         return self.estado == "llenando" and not self.completa
 
-    def completar(self) -> None:
-        """El delta avisa que terminó el kit y que la ventosa ya está por arriba."""
+    def completar(self, carga: int = 0) -> None:
+        """El delta avisa que terminó el kit y que la ventosa ya está por arriba. `carga` viaja con la bandeja por
+        C2: con eso el SCARA sabe cuánto tiene que tomar."""
         if not self.recibe:
             raise RuntimeError(f"t = {self.t:.3f} s: el {self.nombre} no estaba recibiendo cajas")
-        self.completa, self._t_completa = True, self.t
+        self.completa, self._t_completa, self.carga = True, self.t, carga
 
     def ciclo(self):
         c, z, tm = self.circuito, self.z, self.tm
@@ -245,7 +247,7 @@ class Puesto(_Estacion):
             yield from self._mover(self.empujador, 1, tm.empuje)
             while not self.en_cinta or self.en_rieles:
                 yield from self._fallar(f"la bandeja del {self.nombre} no llegó a C2")
-            c.puestos[self.puesto], self.completa = KIT, False
+            c.puestos[self.puesto], c.cargas[self.puesto], self.completa = KIT, self.carga, False
             self._pasar("volviendo")
             yield from self._mover(self.empujador, 0, tm.suelta)
             c.ocupan.discard(self.puesto)
@@ -513,6 +515,7 @@ class Circuito:
         if self.total >= traba:
             raise ValueError(f"con {traba} bandejas o más el circuito se puede trabar")
         self.puestos, self.quieta, self.t = [HUECO] * lugares, True, 0.0
+        self.cargas = [0] * lugares                      # de cada lugar de C2, lo que lleva su bandeja
         self.ocupan: set[int] = set()                    # lugares con un empujador metido en C2
         self.recibidores = [Puesto(self, f"puesto {i + 1}", i, z, tm) for i in range(k)]
         self.apilador = Apilador(self, lugares - 1, z_apilador, tm, apiladas, tope)
@@ -553,13 +556,14 @@ class Circuito:
         """C2 empieza a avanzar un puesto."""
         if not self.pide_avance:
             raise RuntimeError(f"t = {self.t:.3f} s: C2 no puede avanzar")
-        self.puestos.pop()
-        self.puestos.insert(0, HUECO)
+        for lista, nuevo in ((self.puestos, HUECO), (self.cargas, 0)):
+            lista.pop()
+            lista.insert(0, nuevo)
         self.quieta = False
 
     def vaciar(self) -> None:
         """El SCARA se llevó el kit: queda la bandeja vacía."""
-        self.puestos[-2] = VACIA
+        self.puestos[-2], self.cargas[-2] = VACIA, 0
 
     def scan(self, t: float, c2_quieta: bool) -> None:
         self.t, self.quieta = t, c2_quieta

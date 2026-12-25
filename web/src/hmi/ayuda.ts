@@ -21,7 +21,7 @@ const PASOS: Paso[] = [
     titulo: 'La línea',
     donde: '.escena',
     texto:
-      '<p>Es una línea de fin de empaque: las cajas se pesan, un robot delta arma kits, otro robot los pone en cajas de envío y el último apila esas cajas en un palet.</p>',
+      '<p>Es una línea de fin de empaque: las cajas se pesan, un robot delta las acomoda en bandejas, otro robot pasa esas tandas a cajas de envío y el último apila esas cajas en un palet.</p>',
     probar: 'Arrastrá para girar la vista. Acercate con la rueda del mouse o con dos dedos.',
   },
   {
@@ -41,6 +41,15 @@ const PASOS: Paso[] = [
       '<p>El delta llena cuatro bandejas a la vez, en el orden que le convenga. Cuando una se completa, un empujador la pasa a la cinta y una horquilla sube la de repuesto.</p>' +
       '<p>Todas las bandejas salen de una sola torre, de a una, por la cinta de abajo. Las que vacía el SCARA se apilan en la otra punta y vuelven a la torre cuando quedan pocas.</p>',
     probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra son los avisos de pocas bandejas; saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
+  },
+  {
+    titulo: 'Las bandejas en armado',
+    donde: '.en-armado',
+    panel: 'en-armado',
+    texto:
+      '<p>Son las cuatro bandejas que llena el delta, vistas desde arriba. Cada color es un tamaño de caja, igual que en la línea.</p>' +
+      '<p>Con las cajas que tiene a mano, el programa decide cuál tomar, en qué bandeja va, dónde y si la gira. Por eso el dibujo cambia según el orden en que llegan.</p>',
+    probar: 'Poné la velocidad en ×4 y mirá cómo cambian los dibujos. Después elegí “Sin planificar”, con las mismas cajas, y compará los huecos que quedan.',
   },
   {
     titulo: 'Elegir qué ver',

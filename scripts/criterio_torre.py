@@ -36,9 +36,11 @@ from linea.escena.puestos import EMPUJADOR  # noqa: E402
 from linea.escena.universo import desde_config  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador.parametros import aplicar  # noqa: E402
+from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
 
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
+CAJAS_MIN = 30.0                     # cajas por minuto con el rompecabezas: las de esos 10 kits de tres
 KIT_MAX, KIT_GIRO_MAX = 2.0, 1.0     # mm y grados
 C2_MAX = 1.5                         # mm, una bandeja respecto de su lugar en C2
 LUZ_SUBIDA = 0.0005                  # m
@@ -94,15 +96,33 @@ class MiradaSubida:
                 self.luces.append((abs(d.body(f"{n}_riel_{q}").xpos[0] - x) - (self.pb.riel[0] + self.largo + s * self.ancho) / 2, "un riel", t))
 
 
-def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[tuple]:
-    f, cont, circuito = coma, r.contadores, r.final
+def fila_kits(u, r) -> tuple:
+    """Qué lleva cada bandeja que salió de los puestos."""
+    if (rc := u.rompecabezas) is not None:
+        modulos = {n: a * b for n, a, b in rc.tablero.formatos}
+        total, (menos, mas) = rc.tablero.modulos[0] * rc.tablero.modulos[1], rc.tablero.cajas
+        llena = [sum(modulos[c["formato"]] for c in k["cajas"]) == total for k in r.kits]
+        cuantas = sorted(len(k["cajas"]) for k in r.kits)
+        dibujos = {tuple(sorted((c["formato"], *(round(1000 * v) for v in c["lugar"][:2])) for c in k["cajas"])) for k in r.kits}
+        texto = f"{len(r.kits)} bandejas, {sum(llena)} llenas; {len(dibujos)} dibujos distintos"
+        if rc.regla != Planificado.nombre:
+            return "Ninguna bandeja lleva cajas de más", f"{texto}; hasta {max(cuantas, default=0)} cajas", cuantas[-1] <= mas if cuantas else None
+        return (f"Cada bandeja sale llena, con {menos} a {mas} cajas", f"{texto}; de {cuantas[0] if cuantas else 0} a {cuantas[-1] if cuantas else 0} cajas",
+                all(llena) and menos <= cuantas[0] and cuantas[-1] <= mas if cuantas else None)
     lugares = [set(l) for l in u.lugares]
     malos = [k for k in r.kits if len(k["cajas"]) != len(lugares) or not all(sum(c["formato"] in l for c in k["cajas"]) == 1 for l in lugares)]
+    recetas = {tuple(sorted(c["formato"] for c in k["cajas"])) for k in r.kits}
+    return ("Cada kit lleva una caja chica, una mediana y una grande", f"{len(r.kits)} kits, {len(malos)} mal; {len(recetas)} de {len(u.recetas)} recetas",
+            not malos if r.kits else None)
+
+
+def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[tuple]:
+    f, cont, circuito = coma, r.contadores, r.final
     cajas = [c for k in r.kits for c in k["cajas"]]
-    err = max((1000 * math.hypot(*c["error"]) for c in cajas), default=math.nan)
+    errores = [1000 * math.hypot(*c["error"]) for c in cajas]            # sin número: una caja que no iba en esa bandeja
+    err = math.nan if any(map(math.isnan, errores)) else max(errores, default=math.nan)
     giro = max((abs(math.degrees(c["giro"])) for c in cajas), default=math.nan)
     por_puesto = [sum(k["puesto"] == p for k in r.kits) for p in range(len(disp.bandejas.centros))]
-    recetas = {tuple(sorted(c["formato"] for c in k["cajas"])) for k in r.kits}
     quieto = pausa([k["t"] for k in r.kits], u.duracion)
     bandejas = [p for p in r.soportes if p.forma == "bandeja"]
     total = u.soportes["bandeja"].grupo
@@ -115,7 +135,7 @@ def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[
     roce = min(subida.luces, default=(math.nan, "", math.nan))
     pesos = clasificacion(u, r)
     return [
-        ("Cada kit lleva una caja chica, una mediana y una grande", f"{len(r.kits)} kits, {len(malos)} mal; {len(recetas)} de {len(u.recetas)} recetas", not malos if r.kits else None),
+        fila_kits(u, r),
         ("Kits en su lugar (< 2 mm, < 1°)", f"{f(err)} mm, {f(giro)}°", err < KIT_MAX and giro < KIT_GIRO_MAX if cajas else None),
         ("Los cuatro puestos trabajan", " / ".join(map(str, por_puesto)) + " kits", min(por_puesto) > 0 if len(r.kits) > 20 else None),
         ("Un kit sin terminar no frena la línea", f"lo más que pasó sin que saliera uno, {f(quieto, 1)} s", quieto < PAUSA_KITS if r.kits else None),
@@ -142,7 +162,7 @@ def main() -> int:
     args = ap.parse_args()
     valores = {k: float(v) for k, v in (x.split("=") for x in args.valores)}
     u = desde_config(aplicar(json.loads(Path(args.universo).read_text(encoding="utf-8")), valores))
-    if not u.lugares:
+    if not u.lugares and u.rompecabezas is None:
         ap.error("el universo no tiene puestos de armado")
     otra = args.duracion is not None or args.semilla or args.paradas or valores
     u = dataclasses.replace(u, duracion=args.duracion or u.duracion, generador=dataclasses.replace(u.generador, semilla=u.generador.semilla + args.semilla),
@@ -163,13 +183,15 @@ def main() -> int:
     igual = NO_VA if otra else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
     mal, minutos = mov.sin_trabajar(r), u.duracion / 60
     ritmo, mb = len(r.kits) / minutos, len(datos) / 1e6 / minutos
+    cajas = sum(len(k["cajas"]) for k in r.kits) / minutos
     filas = [
         *(("Puestos", *x) for x in filas_puestos(u, disp, delta, subida, r)),
-        ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), ritmo >= RITMO_MIN),
+        ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), ritmo >= RITMO_MIN) if u.rompecabezas is None else
+        ("Puestos", "Al menos 30 cajas por minuto", f"{coma(cajas, 1)}, en {coma(ritmo, 1)} bandejas", cajas >= CAJAS_MIN),
         ("Estados", "Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {coma(v[0], 3)} s)" for n, v in mal.items())
          or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),
         *(("SCARA", *x) for x in filas_scara(u, disp, scara, r)),
-        *(("Palet", *x) for x in filas_paletizador(u, palet, r)),
+        *(("Palet", *x) for x in filas_paletizador(u, palet, r, frozenset(i for i, c in scara.cajas.items() if c.get("arriba")))),
         *(("Parada", a.removeprefix("Parada: ").capitalize(), b, c) for a, b, c in (filas_parada(u, quietud, r) if u.paradas else ())),
         ("Guion", "Menos de 0,5 MB por minuto", f"{coma(mb, 3)} MB", mb < 0.5),
         ("Guion", "Idéntico al repetir", sha[:16], igual),
