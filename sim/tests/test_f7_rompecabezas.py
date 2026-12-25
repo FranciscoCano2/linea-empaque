@@ -7,8 +7,10 @@ import itertools
 import json
 import math
 import random
+import sys
 from collections import Counter, deque
 from pathlib import Path
+from types import SimpleNamespace as N
 
 import mujoco
 import numpy as np
@@ -22,6 +24,9 @@ from linea.optimizador import acomodo as aco
 from linea.optimizador.rompecabezas import VACIA, Estado, Planificado, PrimerLugar, Tablero, armados, piezas, receta, valores
 
 RAIZ = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RAIZ / "scripts"))
+from criterio_f3 import Movimiento  # noqa: E402
+
 UNIVERSOS = ("linea-rompecabezas", "linea-rachas", "linea-sin-planificar")
 
 
@@ -270,3 +275,16 @@ def test_la_disposicion_centra_la_formadora():
     largo = u.soportes["caja_envio"].medidas[0]
     assert d.formadora.cargador[0] == pytest.approx(d.cintas["c3"].desde[0] + largo / 2 + 0.01)
     assert math.isclose(d.bandejas.centros[0], disposicion.cargar(RAIZ / "modelos/disposiciones/en-u-torre.json").bandejas.centros[0])
+
+
+def test_una_caja_girada_es_de_c1_recien_cuando_suelta_s3(u):
+    """El criterio no puede darla por pasada antes que el sensor, que ve hasta la esquina de atrás."""
+    mov = Movimiento(u)
+    x, y, _ = u.formatos["R4"].medias
+    caja = N(estado="linea", cuerpo=N(formato="R4"), pieza=N(caja=N(id=0)))
+    for grados in (0.0, 2.0, -2.0):
+        g = math.radians(grados)
+        R = (math.cos(g), -math.sin(g), 0.0, math.sin(g), math.cos(g), 0.0, 0.0, 0.0, 1.0)
+        atras = x * math.cos(g) + y * abs(math.sin(g))
+        de = lambda paso: mov._de_caja(caja, (mov.s3 + atras + paso, 0.0, mov.disp.z_cinta), R)
+        assert de(-0.0002) == "entrada" and de(0.0002) == "c1"

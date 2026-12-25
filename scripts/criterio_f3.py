@@ -123,7 +123,7 @@ class Movimiento:
         self.packs = [] if ag is None else [(n, self.disp.cintas[c]) for n, c in (
             ("agrupadora", ag.carril), ("agrupadora", ag.grupo), ("tunel", ag.tunel), ("revision", ag.revision))]
 
-    def _de_caja(self, a, p) -> str | tuple[str, ...] | None:
+    def _de_caja(self, a, p, R) -> str | tuple[str, ...] | None:
         if a.estado != "linea" or abs(p[2] - self.disp.z_cinta) > 0.05:
             return None
         if self.packs:
@@ -138,7 +138,8 @@ class Movimiento:
         medio = (self.u.formatos_entrada if vd is not None and p[0] < vd.esquina[0] else self.u.formatos)[a.cuerpo.formato].medias[0]
         if abs(p[1]) > self.disp.cintas["salida"].ancho / 2:
             return "c1" if self.disp.retorno is not None and p[0] > self.s3 else None
-        if p[0] - medio >= self.s3:
+        x, y, _ = self.u.formatos[a.cuerpo.formato].medias
+        if p[0] - abs(R[0]) * x - abs(R[1]) * y >= self.s3:     # girada, s3 la ve hasta que pasa la esquina de atrás
             return "c1" if self.c1 is not None else None
         return "entrada" if p[0] + medio >= self.s0 else None
 
@@ -180,7 +181,7 @@ class Movimiento:
             mirar(b, (d.xquat if e == "volteador" else d.xpos)[b].copy(), e, self.MAQUINA)
         for a in activas:
             p = d.xpos[a.cuerpo.body]
-            mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_caja(a, p), self.CAJA)
+            mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_caja(a, p, d.xmat[a.cuerpo.body]), self.CAJA)
         for a in soportes:
             p = d.xpos[a.cuerpo.body]
             mirar((a.cuerpo.body, a.pieza.caja.id), p[:2].copy(), self._de_soporte(a, p), self.CAJA)

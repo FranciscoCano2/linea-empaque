@@ -38,6 +38,7 @@ from linea.plc.estaciones import FALLA  # noqa: E402
 
 CAIDA_MAX, V_MAX = 1e-3, 0.15        # m y m/s, al dejar una caja
 LUGAR_MAX, GIRO_MAX = 3e-3, 1.0      # m y grados, dentro de la caja de envío
+ASENTADA = 0.3                       # s después de soltarla en que se mira cómo la dejó el SCARA
 LUZ_MIN = 0.010                      # m entre el SCARA y lo que no toca
 RITMO_MIN = 10.0                     # kits por minuto
 RITMO_DE = "linea-suelto"            # la consigna de F4 lo pide ahí; los demás tienen otra entrada de cajas
@@ -62,6 +63,7 @@ class Mirada:
         self.scara = None                                # por cuerpo, si es del SCARA
         self.cajas: dict[int, dict] = {}                 # por id: lo que se midió de cada caja que llevó
         self.choques: dict[tuple[str, str], tuple[int, float]] = {}      # par de geoms -> (pasos, primer instante)
+        self.tocadas: dict[tuple[str, str], set[int]] = {}      # por par, las cajas ya soltadas que tocó (-1: otra cosa)
         self.luz = {self.ROBOT: (math.inf, "", "", 0.0), "carga": (math.inf, "", "", 0.0)}      # m, entre qué geoms y cuándo
         self.mide = {self.ROBOT: 0, "carga": 0}          # cuántas veces se midió
         self.cede = 0.0                                  # m que se corre una caja respecto de su ventosa
@@ -95,8 +97,9 @@ class Mirada:
             if x < tope:
                 self.luz[que], tope = (x, self.nombre[a[i]], self.nombre[b[j]], t), x
 
-    def _chocar(self, a: str, b: str, t: float) -> None:
+    def _chocar(self, a: str, b: str, t: float, caja: int = -1) -> None:
         par = tuple(sorted((a, b)))
+        self.tocadas.setdefault(par, set()).add(caja)
         n, desde = self.choques.get(par, (0, t))
         self.choques[par] = (n + 1, desde)
 
@@ -121,8 +124,10 @@ class Mirada:
         self.k += 1
         if d.ncon:
             propio = self.scara[m.geom_bodyid[d.contact.geom]].any(axis=1)
+            sueltas = {a.cuerpo.body: a.pieza.caja.id for a in activas if a.estado == "suelta" and a.pieza.caja.id in self.cajas} if propio.any() else {}
             for i in np.nonzero(propio)[0]:
-                self._chocar(*(self.nombre[g] for g in d.contact.geom[i]), t)
+                caja = next((sueltas[b] for b in m.geom_bodyid[d.contact.geom[i]] if b in sueltas), -1)
+                self._chocar(*(self.nombre[g] for g in d.contact.geom[i]), t, caja)
         llevadas = {}
         for a in activas:
             i, b = a.pieza.caja.id, a.cuerpo.body
@@ -130,7 +135,7 @@ class Mirada:
                 c = self.cajas.get(i)
                 if c is None:
                     c = self.cajas[i] = {"formato": a.cuerpo.formato, "v": 0.0, "v_previa": 0.0, "cae": 0.0, "suelta": None,
-                                         "pose": None, "envio": None, "aire": False, "apoyada": True, "toques": 0}
+                                         "dejada": None, "pose": None, "envio": None, "aire": False, "apoyada": True, "toques": 0}
                     v = min(self.ventosas, key=lambda v: float(np.linalg.norm(d.xpos[v][:2] - d.xpos[b][:2])))
                     c["ventosa"], c["rel"] = v, d.xpos[b] - d.xpos[v]
                 rel = d.xpos[b] - d.xpos[c["ventosa"]]
@@ -146,6 +151,8 @@ class Mirada:
                     c["v"] = max(c["v"], abs(float(d.qvel[a.cuerpo.dof + 2])))
                 if self.k % self.CADA_POSE == 0:
                     c["pose"], c["envio"] = self._en_su_caja(d, b, soportes)
+                    if c["dejada"] is None and t >= c["suelta"] + ASENTADA:
+                        c["dejada"] = c["pose"]
         if llevadas:
             self._apoyos(t, m, d, llevadas)
             for b, c in llevadas.items():
@@ -224,11 +231,13 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
         arriba = f"; sin contar {len(por_kit) - len(firmes)} apoyadas sobre bandejas con huecos"
     # las del último instante todavía no se midieron: la pose se mira cada CADA_POSE pasos
     medibles = [c for c in por_kit if c["suelta"] < u.duracion - 2 * mira.CADA_POSE * u.paso]
-    lejos, torcida, medidas = 0.0, 0.0, 0
+    lejos, torcida, medidas, corridas = 0.0, 0.0, 0, 0.0
     for j, c in enumerate(medibles):
         if c["pose"] is None or c.get("arriba"):
             continue
-        p, giro, inclina, giro_envio = c["pose"]
+        # con huecos, una que cae después puede empujar a esta: su lugar se mide como la dejó el SCARA, y lo que se corre se dice aparte
+        p, giro, inclina, giro_envio = c["dejada"] or c["pose"] if arriba else c["pose"]
+        corridas = max(corridas, float(np.linalg.norm(c["pose"][0][:2] - p[:2])))
         q, g = lugar_esperado(u, disp, donde[j], en_kit[j] % cfg.kits_por_caja, giro_envio)
         dg = (giro - g + math.pi / 2) % math.pi - math.pi / 2        # girada media vuelta es la misma caja
         lejos = max(lejos, float(np.linalg.norm(p[:2] - q)))
@@ -264,6 +273,11 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
 
     fallas = [(x.nombre, t, m) for x in r.estaciones for t, est, m in x.cambios if est == FALLA]
     anom = {k: cont[k] for k in (*ANOMALIAS, "final_sin_apoyo") if cont.get(k)}
+    # una caja soltada sobre un hueco se vuelca, y el borde que levanta puede rozar la placa que sube: se cuenta aparte
+    en_hueco = {i for i, c in mira.cajas.items() if c.get("arriba")}
+    roces = {p for p in mira.choques if mira.tocadas[p] <= en_hueco}
+    choques = {p: x for p, x in mira.choques.items() if p not in roces}
+    rozan = len({i for p in roces for i in mira.tocadas[p]})
     return [
         ("Las cajas cerradas llevan los kits de la receta", f"{len(r.final.cierres)} cerradas, {cont['final_cajas_incompletas']} incompletas",
          cont["final_cajas_incompletas"] == 0 if r.final.cierres else None),
@@ -271,11 +285,12 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
         ("El vacío se corta con las cajas apoyadas", f"{len(cortes)} veces, {len(sin_apoyo)} sin apoyar", bool(cortes) and not sin_apoyo),
         ("Ninguna caja cae más de 1 mm", f"{f(cae * 1000)} mm en {len(firmes)} cajas{arriba}", cae < CAIDA_MAX),
         ("Ninguna apoya a más de 0,15 m/s", f"{f(v, 3)} m/s", v <= V_MAX),
-        ("Cada caja en su lugar (< 3 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {medidas} de {len(medibles)} cajas{arriba}",
+        ("Cada caja en su lugar (< 3 mm, < 1°)", f"{f(lejos * 1000)} mm, {f(torcida)}° en {medidas} de {len(medibles)} cajas{arriba}{f', que después las corren hasta {f(corridas * 1000)} mm' if arriba else ''}",
          lejos < LUGAR_MAX and torcida < GIRO_MAX and medidas == sum(not c.get("arriba") for c in medibles) if medibles else None),
         ("Ningún eje pasa sus límites", f"velocidad {' / '.join(en_grados(e['v']))}; aceleración {' / '.join(f(x, 1) for x in e['a'])}; "
          f"recorrido {' / '.join(en_grados(e['recorrido']))}", not pasa and recorrido is None),
-        ("El SCARA no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in mira.choques.items()) or "0 contactos", not mira.choques),
+        ("El SCARA no choca con nada", ", ".join(f"{a}–{b}: {n} pasos desde {f(t, 3)} s" for (a, b), (n, t) in choques.items()) or "0 contactos"
+         + (f"; {rozan} {'caja rozó' if rozan == 1 else 'cajas rozaron'} la placa al volcarse en un hueco" if roces else ""), not choques),
         ("El SCARA pasa a 10 mm o más de lo demás", luces["scara"],
          mira.luz["scara"][0] >= LUZ_MIN if mira.mide["scara"] else None),
         ("El kit que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
