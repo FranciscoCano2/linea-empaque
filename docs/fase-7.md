@@ -156,6 +156,27 @@ En los cuatro universos de rompecabezas, los carteles de las estaciones ya no di
 
 Los guiones ya calculados se reescribieron con esa misma función, sin volver a simular. El control es Parada de emergencia, recalculada entera. La ayuda explica qué es un kit y qué marca el rombo ámbar.
 
+## C4: la caja llena no espera a las que vienen (26/12/2026)
+
+Pedida y confirmada por el autor. Antes, C3 avanzaba solo con cada caja llena, y una caja cerrada esperaba a las siguientes para llegar al paletizador. Ahora cambia de cinta apenas se llena: C3 queda corta (formadora y carga) y C4 la lleva por la cerradora hasta el robot, con dos lugares de espera. El diseño está en `docs/linea-completa.md`.
+
+Se recalcularon los siete universos:
+
+| Universo | De cerrada a apilada (mediana) | Apiladas, de las cerradas | Paletizador en espera |
+| --- | --- | --- | --- |
+| Línea completa | 102,4 → 8,7 s | 20 → 22 de 23 | 83 → 81 % |
+| Cajas en rachas | 90,2 → 8,8 s | 21 → 24 de 24 | 82 → 79 % |
+| Sin planificar | 89,0 → 8,7 s | 22 → 25 de 26 | 81 → 78 % |
+| Kits de tres | 48,0 → 8,6 s | 34 → 36 de 37 | 62 → 58 % |
+| Cajas de canto | 105,9 → 8,8 s | 14 → 16 de 17 | 84 → 82 % |
+| Modo pack | 147,9 → 8,8 s | 10 → 13 de 13 | 91 → 89 % |
+| Parada de emergencia | no llegaba ninguna → 8,9 s | 0 → 3 de 4 | 93 → 83 % |
+
+- **La caja ya no espera; el robot, sí.** Apila en unos 7 s y recibe una caja cada 15 a 45 s, según el universo. Eso lo fija el ritmo de la línea aguas arriba: para que trabaje más hay que encajonar más rápido.
+- **La que falta en algunos** es la última: se cerró segundos antes del final de la corrida.
+- **Las bandejas no cambian,** salvo en Sin planificar, que termina con 105 en vez de 106.
+- **Los dos lugares de espera no se llenan** en estos universos: en ninguno se frenó C3. Se probaron aparte, con el paletizador detenido a propósito.
+
 ## Publicación
 
 **En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión `017211a1fb`). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
