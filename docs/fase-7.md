@@ -34,7 +34,7 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Universos rompecabezas: algoritmo, placa del SCARA, criterio y panel de bandejas (agente: opus)
 - [x] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
 - [x] Catálogo final y textos (agente: sonnet)
-- [ ] Script de build y despliegue de archivos estáticos (agente: sonnet)
+- [x] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)
 
 ## La secuencia de cajas (24/12/2026)
@@ -158,7 +158,9 @@ Los guiones ya calculados se reescribieron con esa misma función, sin volver a 
 
 ## Publicación
 
-El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
+**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión `017211a1fb`). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
+
+Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Falta el enlace desde el portfolio y medir los fps en un celular.
 
 ## Fuera de alcance
 

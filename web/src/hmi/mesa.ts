@@ -228,18 +228,17 @@ export class Mesa {
 
   private async armarUniversos(): Promise<void> {
     const titulo = this.$('.universo h1');
-    titulo.textContent = this.enc.universo;
     const resp = await fetch('./catalogo.json');
-    if (!resp.ok) return;
+    const universos = resp.ok ? ((await resp.json()) as Universo[]) : [];
+    // el nombre del archivo, solo si el catálogo no trae el título: si no, se vería un instante al cargar
+    titulo.textContent = universos.find((u) => u.nombre === this.enc.universo)?.titulo ?? this.enc.universo;
+    if (!universos.length) return;
     const lista = this.$('.universo ul');
-    for (const u of (await resp.json()) as Universo[]) {
+    for (const u of universos) {
       const a = crear('a');
       a.href = `?guion=${encodeURIComponent(u.nombre)}`;
       a.append(crear('b', '', u.titulo), crear('span', '', `${Math.round(u.duracion_s / 60)} min`), crear('p', '', u.descripcion));
-      if (u.nombre === this.enc.universo) {
-        a.setAttribute('aria-current', 'page');
-        titulo.textContent = u.titulo;
-      }
+      if (u.nombre === this.enc.universo) a.setAttribute('aria-current', 'page');
       const li = crear('li');
       li.append(a);
       lista.append(li);
