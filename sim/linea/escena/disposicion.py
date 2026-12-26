@@ -946,6 +946,7 @@ def _armar_cilindro_delgado(w, b, nombre: str, e: Empujador, t: Tramo, zc: float
 Y_DEDOS, ANCHO_DEDO, GROSOR_DEDO = 0.036, 0.016, 0.006      # m
 BAJO_LA_BANDA = 0.001        # m que quedan los dedos acostados por debajo de la banda: no frenan la caja
 Y_PLACA = 0.082              # m, placa que lleva los dedos: pasa por afuera de la caja más ancha
+INERCIA_L = 1.0              # kg·m², del motor y la reducción
 
 
 def _armar_volteador(w, v: VolteadorD, t: Tramo, zc: float, caja_fija) -> None:
@@ -955,8 +956,8 @@ def _armar_volteador(w, v: VolteadorD, t: Tramo, zc: float, caja_fija) -> None:
     ca, sa = math.cos(t.angulo / 2), math.sin(t.angulo / 2)
     lat = np.array([-t.direccion[1], t.direccion[0]])
     b = w.add_body(name="volteador", pos=[*map(float, v.esquina), zc - BAJO_LA_BANDA], quat=[ca, 0.0, 0.0, sa], gravcomp=1.0)
-    b.add_joint(name="volteador", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0.0, 1.0, 0.0],
-                range=[0.0, math.pi / 2], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+    # sin tope: el recorrido lo pone el PLC. Con la inercia del motor, la caja no la empuja dentro de un paso
+    b.add_joint(name="volteador", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[0.0, 1.0, 0.0], armature=INERCIA_L)
     e, x_t = GROSOR_DEDO / 2, -v.base * 0.7                  # x_t: dónde cruza el travesaño
     kw = dict(rgba=VERDE_ESTACION, contype=PALETA, conaffinity=PALETA, friction=[MU_PALETA, 0.005, 0.0001], priority=2,
               group=GRUPO_PALETAS)

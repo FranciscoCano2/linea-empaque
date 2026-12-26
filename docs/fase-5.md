@@ -94,6 +94,8 @@ Es una L de dedos que gira 90° alrededor de su esquina, a los dos costados de u
 3. Un haz a 45 mm de altura confirma que quedó parada. Si no, la estación queda en falla y la compuerta no libera más cajas.
 4. La cinta arranca con rampa y entrega la caja a la velocidad de C1. Cuando la caja libró los dedos, la L vuelve.
 
+> **Corregido en F7 (25/12/2026):** la tabla que sigue se midió con un error. El tope de la bisagra de la L estaba en 1,57° en vez de 90°, así que la L cedía ante la caja. Con la L firme, a 0,6 s la caja no se balancea, y ese es el tiempo que usa hoy `linea-canto` (`docs/fase-7.md`, "El catálogo final").
+
 **El giro no puede ser rápido.** `sim/experimentos/f5_volteador.py` pasa cada formato con tres posiciones de llegada y mide el vaivén al terminar de girar:
 
 | Tiempo de giro | Vaivén máximo (F3, 90 mm de alto) | Ciclo por caja |

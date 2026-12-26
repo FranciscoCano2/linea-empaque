@@ -37,7 +37,7 @@ MM = 1e-3
 ACTUALES = {"F1": (0.060, 0.100, 0.020), "F2": (0.080, 0.120, 0.030), "F3": (0.100, 0.140, 0.040)}
 FINOS = {"F1": (0.060, 0.100, 0.032), "F2": (0.080, 0.120, 0.032), "F3": (0.090, 0.140, 0.032)}
 LUGARES = {"F1": 0.105, "F2": 0.0, "F3": -0.105}
-SEPARADOS = {"F1": 0.120, "F2": 0.0, "F3": -0.120}           # los de linea-canto: dejan intercalar tres kits de 32 mm
+SEPARADOS = {"F1": 0.120, "F2": 0.0, "F3": -0.120}           # dejan intercalar tres kits de 32 mm
 
 
 @pytest.fixture(scope="module")
@@ -380,12 +380,12 @@ def _con(canto, **cambios) -> dict:
 
 
 @pytest.mark.parametrize("cambio, error", [
-    ({"disposicion": "modelos/disposiciones/en-u-completa.json"}, "no tiene volteador"),
+    ({"disposicion": "modelos/disposiciones/en-u-torre.json"}, "no tiene volteador"),
     ({"soportes__caja_envio__medidas_mm__alto": 80}, "acostadas"),
     ({"compuerta__periodo_min_s": 1.5}, "por caja"),
     ({"cintas__volteador__velocidad_m_s": 0.5}, "velocidad de C1"),
     ({"arrastre_en_la_base": False}, "base"),
-    ({"soportes__caja_envio__medidas_mm__alto": 164}, "desnivel"),       # dos capas de canto: 30 mm, y los cilindros tienen 25
+    ({"soportes__caja_envio__medidas_mm__alto": 164}, "desnivel"),       # dos capas de canto: 24 mm más lo que suelta, y los cilindros tienen 25
 ])
 def test_configuraciones_que_no_pueden_andar(canto, cambio, error):
     from linea.escena.universo import _cargar_linea
@@ -398,14 +398,14 @@ def test_configuraciones_que_no_pueden_andar(canto, cambio, error):
 
 # --- volteador en la línea, con una parada de emergencia a medio giro ---------------------------
 
-PARADA = Parada(6.40, 7.7, 7.9, 8.1)
+PARADA = Parada(6.10, 7.4, 7.6, 7.8)
 
 
 class _Mira:
     """Lo que pasa con la L y las cajas en cada paso, sacado de la simulación."""
 
     def __init__(self):
-        self.t, self.ang, self.cajas, self.geom = [], [], {}, []
+        self.t, self.ang, self.cajas, self.geom, self.hundida = [], [], {}, [], []
 
     def __call__(self, t, m, d, activas, soportes=()):
         b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "volteador")
@@ -413,6 +413,7 @@ class _Mira:
         self.t.append(t)
         self.ang.append(float(d.qpos[m.jnt_qposadr[m.body_jntadr[b]]]))
         self.geom.append(np.concatenate([d.geom_xpos[g], d.geom_xmat[g]]))
+        self.hundida.append(min((float(c.dist) for c in d.contact if b in m.geom_bodyid[c.geom]), default=0.0))
         for a in activas:
             self.cajas.setdefault(a.pieza.caja.id, []).append((t, a.estado, *d.xpos[a.cuerpo.body], float(d.xmat[a.cuerpo.body][8])))
 
@@ -420,7 +421,7 @@ class _Mira:
 @pytest.fixture(scope="module")
 def con_parada(canto):
     mira = _Mira()
-    r = correr_linea(dataclasses.replace(canto, duracion=12.0, paradas=(PARADA,)), observador=mira)
+    r = correr_linea(dataclasses.replace(canto, duracion=11.4, paradas=(PARADA,)), observador=mira)
     return r, mira
 
 
@@ -435,7 +436,9 @@ def test_la_caja_a_medio_girar_aguanta_la_parada_y_termina_de_canto(con_parada):
     r, mira = con_parada
     t, ang = np.array(mira.t), np.array(mira.ang)
     frenada = (t > PARADA.t + RAMPA + 0.01) & (t < PARADA.marcha)
-    assert np.ptp(ang[frenada]) < 1e-6                       # la caja empuja la bisagra; se corrige en cada paso
+    assert np.ptp(ang[frenada]) < 1e-6
+    # la L es firme: con el tope de la bisagra mal puesto, la caja se hundía 3 mm en los dedos y rebotaba
+    assert min(np.array(mira.hundida)[frenada]) > -1e-4
     c = r.contadores
     assert c["volteador_fallas"] == 0 and c["volteador_volteadas"] >= 2 and c["perdidas"] == 0 and c["rastreo_sin_pista"] == 0
     girando = 0
@@ -444,7 +447,7 @@ def test_la_caja_a_medio_girar_aguanta_la_parada_y_termina_de_canto(con_parada):
         en_parada = h[(h[:, 0] > PARADA.t + RAMPA + 0.3) & (h[:, 0] < PARADA.marcha)]
         if len(en_parada) and 0.05 < en_parada[0, 4] < 0.95:
             girando += 1
-            assert np.ptp(en_parada[:, 1:4], axis=0).max() < 1e-3        # no resbala de los dedos
+            assert np.ptp(en_parada[:, 1:4], axis=0).max() < 5e-5        # no resbala de los dedos ni rebota
         paso = h[h[:, 1] > 1.32]                             # ya en C1
         if len(paso):
             assert paso[:, 4].min() > math.cos(math.radians(8))
@@ -471,27 +474,27 @@ def test_el_guion_repite_la_l(con_parada):
     assert enc["acomodo"]["elegida"] == "canto" and [c["kits"] for c in enc["acomodo"]["candidatos"]] == [4, 6, 0]
 
 
-def test_las_bandejas_no_se_inclinan_en_los_elevadores(canto):
+def test_las_bandejas_no_se_inclinan_en_los_elevadores(u):
     """El arrastre se aplica en la base, a la altura de la cinta, y las de los elevadores van en un cuerpo que
     se mueve. Una bandeja pasa del último puesto de C2 al elevador que baja y se arrima al tope."""
-    mod = armar_modelo(canto)
+    mod = armar_modelo(u)
     m, d, disp = mod.m, mujoco.MjData(mod.m), mod.disposicion
     mujoco.mj_forward(m, d)
-    cfg = canto.config_cintas() | {n: {"velocidad_m_s": 0.0, "mu": canto.mu_cinta} for n in ("elevador_baja", "elevador_sube")}
+    cfg = u.config_cintas() | {n: {"velocidad_m_s": 0.0, "mu": u.mu_cinta} for n in ("elevador_baja", "elevador_sube")}
     cintas = Cintas(m, cfg, en_la_base=True)
     por = {c.nombre: c for c in cintas.cintas}
-    e, c2, sop = disp.elevadores, disp.cintas["c2"], canto.soportes["bandeja"]
-    perfil = PerfilIndexado(canto.cintas["c2"].indexado)
+    e, c2, sop = disp.elevadores, disp.cintas["c2"], u.soportes["bandeja"]
+    perfil = PerfilIndexado(u.cintas["c2"].indexado)
     x0 = e.x_baja + e.arrimo + perfil.ix.paso
     b = Grupo(mod).alta(d, NS(formato="bandeja", peso=sop.peso), np.array([x0, c2.desde[1], mod.z_cinta + sop.medidas[2] / 2 + 1e-4]),
                         c2.angulo, np.zeros(2)).body
     perfil.arrancar(0.0)
     peor, en_tope = 0.0, False
     for k in range(2500):
-        t = k * canto.paso
+        t = k * u.paso
         avanza = perfil.en_movimiento(t)
         en_tope = en_tope or not avanza and d.xpos[b][0] <= e.x_baja + 0.0015
-        v = perfil.velocidad(t + canto.paso / 2) if avanza else 0.0
+        v = perfil.velocidad(t + u.paso / 2) if avanza else 0.0
         por["c2"].velocidad = v
         por["elevador_baja"].velocidad = -v if v else 0.0 if en_tope else -e.v_arrimo
         cintas.aplicar(d)

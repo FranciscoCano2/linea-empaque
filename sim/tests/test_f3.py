@@ -1,7 +1,7 @@
 """Tests de F3: tiempo de máquina, estados de las estaciones, C2 por señales, tabla de E/S,
 parada de emergencia y sección `plc` del guion.
 
-La lógica se prueba con señales armadas a mano. La simulación es `linea-emergencia` recortada a
+La lógica se prueba con señales armadas a mano. La simulación es `linea-corto` recortada a
 30 s con tres paradas seguidas: en pleno traslado de los dos robots, en pleno indexado de C2 y en
 pleno pesaje. Corre dos veces a la vez, en dos procesos, para comprobar que el guion se repite.
 """
@@ -253,7 +253,7 @@ def test_estados_del_cambio_de_palet():
 
 @pytest.fixture(scope="module")
 def u():
-    return cargar(RAIZ / "universos" / "linea-emergencia.json")
+    return cargar(RAIZ / "universos" / "linea-corto.json")
 
 
 def _perfil() -> PerfilIndexado:
@@ -448,7 +448,7 @@ def _universo(u):
 
 
 def _bytes_otra_vez() -> bytes:
-    return armar_linea(correr_linea(_universo(cargar(RAIZ / "universos" / "linea-emergencia.json")))).a_bytes()
+    return armar_linea(correr_linea(_universo(cargar(RAIZ / "universos" / "linea-corto.json")))).a_bytes()
 
 
 @pytest.fixture(scope="module")
