@@ -1,7 +1,7 @@
 {
   "version": 2,
   "nombre": "linea-canto",
-  "descripcion": "La línea completa con cajas de 32 mm de grosor: el optimizador elige ponerlas de canto, el volteador las para después de la balanza y entran 6 kits por caja de envío en lugar de 4. 10 min.",
+  "descripcion": "Cajas de 32 mm de grosor: el optimizador elige ponerlas de canto y el volteador las para después de la balanza. Entran 6 kits por caja de envío en lugar de 4. El delta arma cuatro kits a la vez sobre los puestos de la torre única.",
   "disposicion": "modelos/disposiciones/en-u-canto.json",
   "duracion_s": 600,
   "paso_s": 0.001,
@@ -33,20 +33,20 @@
     "c2": {
       "indexado": {
         "a_demanda": true,
-        "paso_mm": 360,
-        "periodo_s": 1.0,
+        "paso_mm": 300,
+        "periodo_s": 0.9,
         "velocidad_m_s": 0.6,
         "aceleracion_m_s2": 2.0
       }
     },
-    "vuelta": {
-      "indexado": {
-        "a_demanda": true,
-        "paso_mm": 810,
-        "periodo_s": 1.2,
-        "velocidad_m_s": 1.0,
-        "aceleracion_m_s2": 3.0
-      }
+    "reposicion": {
+      "velocidad_m_s": 0.0
+    },
+    "torre": {
+      "velocidad_m_s": 0.0
+    },
+    "reparto": {
+      "velocidad_m_s": 0.0
     },
     "c3": {
       "indexado": {
@@ -70,23 +70,34 @@
     },
     "F2": {
       "medidas_mm": {
-        "avance": 80,
+        "avance": 72,
         "ancho": 120,
         "alto": 32
       },
-      "peso_g": 45,
+      "peso_g": 40,
       "sigma_g": 1.5
     },
     "F3": {
       "medidas_mm": {
-        "avance": 90,
+        "avance": 84,
         "ancho": 140,
         "alto": 32
       },
-      "peso_g": 80,
+      "peso_g": 75,
       "sigma_g": 2
     }
   },
+  "kit": [
+    [
+      "F1"
+    ],
+    [
+      "F2"
+    ],
+    [
+      "F3"
+    ]
+  ],
   "generador": {
     "semilla": 20261223,
     "cinta": "c1_entrada",
@@ -98,7 +109,10 @@
     },
     "tanda": 30,
     "reponer_rechazos": true,
-    "hueco_mm": [270, 370],
+    "hueco_mm": [
+      235,
+      335
+    ],
     "desvio_lateral_mm": 5,
     "desvio_giro_grados": 2,
     "defectos": {
@@ -130,7 +144,7 @@
     "ventana_ms": 70
   },
   "compuerta": {
-    "periodo_min_s": 1.9
+    "periodo_min_s": 1.7
   },
   "final_c1": {
     "estacion": "delta"
@@ -141,19 +155,19 @@
     "bandeja": {
       "cinta": "c2",
       "medidas_mm": {
-        "avance": 320,
+        "avance": 270,
         "ancho": 200,
         "alto": 15
       },
       "peso_g": 80,
-      "grupo": 12
+      "grupo": 28
     },
     "caja_envio": {
       "cinta": "c3",
       "medidas_mm": {
         "avance": 390,
         "ancho": 320,
-        "alto": 97
+        "alto": 91
       },
       "pared_mm": 4,
       "peso_g": 180,
@@ -165,7 +179,7 @@
     "giro_grados": 0.5
   },
   "encajonado": {
-    "paso_kit_mm": 120,
+    "paso_kit_mm": 116,
     "puesto_carga": 1,
     "puesto_cierre": 2,
     "t_cierre_s": 2.0,

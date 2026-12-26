@@ -1,8 +1,8 @@
 {
   "version": 2,
   "nombre": "linea-emergencia",
-  "descripcion": "La línea completa con una parada de emergencia: frena con los robots llevando cajas, se rearma y sigue desde donde quedó. 3 min.",
-  "disposicion": "modelos/disposiciones/en-u-completa.json",
+  "descripcion": "La línea completa con una parada de emergencia: frena con los dos robots llevando cajas, se rearma y sigue desde donde quedó. 3 min.",
+  "disposicion": "modelos/disposiciones/en-u-rompecabezas.json",
   "duracion_s": 180,
   "paso_s": 0.001,
   "muestreo_hz": 100,
@@ -30,20 +30,20 @@
     "c2": {
       "indexado": {
         "a_demanda": true,
-        "paso_mm": 360,
-        "periodo_s": 1.0,
+        "paso_mm": 300,
+        "periodo_s": 0.9,
         "velocidad_m_s": 0.6,
         "aceleracion_m_s2": 2.0
       }
     },
-    "vuelta": {
-      "indexado": {
-        "a_demanda": true,
-        "paso_mm": 810,
-        "periodo_s": 1.2,
-        "velocidad_m_s": 1.0,
-        "aceleracion_m_s2": 3.0
-      }
+    "reposicion": {
+      "velocidad_m_s": 0.0
+    },
+    "torre": {
+      "velocidad_m_s": 0.0
+    },
+    "reparto": {
+      "velocidad_m_s": 0.0
     },
     "c3": {
       "indexado": {
@@ -56,48 +56,91 @@
     }
   },
   "formatos": {
-    "F1": {
+    "R1": {
       "medidas_mm": {
-        "avance": 60,
-        "ancho": 100,
-        "alto": 20
+        "avance": 54,
+        "ancho": 54,
+        "alto": 26
       },
-      "peso_g": 25,
-      "sigma_g": 1
+      "peso_g": 14,
+      "sigma_g": 0.5
     },
-    "F2": {
+    "R2": {
       "medidas_mm": {
-        "avance": 80,
-        "ancho": 120,
-        "alto": 30
+        "avance": 54,
+        "ancho": 84,
+        "alto": 26
       },
-      "peso_g": 45,
-      "sigma_g": 1.5
+      "peso_g": 20,
+      "sigma_g": 0.7
     },
-    "F3": {
+    "R3": {
       "medidas_mm": {
-        "avance": 100,
-        "ancho": 140,
-        "alto": 40
+        "avance": 54,
+        "ancho": 114,
+        "alto": 26
       },
-      "peso_g": 80,
-      "sigma_g": 2
+      "peso_g": 27,
+      "sigma_g": 0.9
+    },
+    "R4": {
+      "medidas_mm": {
+        "avance": 54,
+        "ancho": 144,
+        "alto": 26
+      },
+      "peso_g": 34,
+      "sigma_g": 1.1
+    },
+    "R5": {
+      "medidas_mm": {
+        "avance": 84,
+        "ancho": 84,
+        "alto": 26
+      },
+      "peso_g": 31,
+      "sigma_g": 1.0
+    },
+    "R6": {
+      "medidas_mm": {
+        "avance": 84,
+        "ancho": 114,
+        "alto": 26
+      },
+      "peso_g": 42,
+      "sigma_g": 1.4
     }
   },
+  "rompecabezas": {
+    "modulo_mm": 30,
+    "modulos": [
+      8,
+      6
+    ],
+    "luz_mm": 6,
+    "cajas": [
+      5,
+      7
+    ],
+    "regla": "planificado"
+  },
   "generador": {
-    "semilla": 20261212,
+    "semilla": 20261226,
     "cinta": "c1_entrada",
     "borde_trasero_mm": 10,
     "mezcla": {
-      "F1": 0.3333333333333333,
-      "F2": 0.3333333333333333,
-      "F3": 0.33333333333333337
+      "R1": 0.25,
+      "R2": 0.2,
+      "R3": 0.15,
+      "R4": 0.15,
+      "R5": 0.15,
+      "R6": 0.1
     },
-    "tanda": 30,
+    "tanda": 60,
     "reponer_rechazos": true,
     "hueco_mm": [
-      150,
-      230
+      130,
+      210
     ],
     "desvio_lateral_mm": 5,
     "desvio_giro_grados": 2,
@@ -119,9 +162,12 @@
       }
     },
     "grupo": {
-      "F1": 40,
-      "F2": 40,
-      "F3": 40
+      "R1": 30,
+      "R2": 25,
+      "R3": 20,
+      "R4": 20,
+      "R5": 18,
+      "R6": 14
     }
   },
   "balanza": {
@@ -141,19 +187,19 @@
     "bandeja": {
       "cinta": "c2",
       "medidas_mm": {
-        "avance": 320,
+        "avance": 270,
         "ancho": 200,
         "alto": 15
       },
       "peso_g": 80,
-      "grupo": 12
+      "grupo": 28
     },
     "caja_envio": {
       "cinta": "c3",
       "medidas_mm": {
-        "avance": 390,
-        "ancho": 320,
-        "alto": 80
+        "avance": 388,
+        "ancho": 260,
+        "alto": 62
       },
       "pared_mm": 4,
       "peso_g": 180,
@@ -171,7 +217,7 @@
     "t_cierre_s": 2.0,
     "capas_palet": 2,
     "cajas_cerradas": 24,
-    "kits_iniciales": true,
+    "kits_iniciales": false,
     "planchas": 40,
     "palets_vacios": 3
   },
