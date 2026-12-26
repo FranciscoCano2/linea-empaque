@@ -38,6 +38,7 @@ from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador.parametros import aplicar  # noqa: E402
 from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
+from linea.plc.estaciones import BLOQUEADA  # noqa: E402
 
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
 CAJAS_MIN = 30.0                     # cajas por minuto con el rompecabezas: las de esos 10 kits de tres

@@ -14,6 +14,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts")]
 
 from criterio_f3 import QUIETA, QUIETA_MM, Movimiento, Quietud  # noqa: E402
+from criterio_torre import filas_c4  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena.final import CERRADA  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
@@ -198,6 +199,13 @@ def test_la_caja_cruza_a_c4_con_lo_suyo_en_su_lugar(corrida):
     tomas = [t for t, tipo, i in r.final.robots[1].eventos if tipo == "toma" and i == cerrada]
     paradas = sum(p.marcha - p.t for p in PARADAS)
     assert tomas and tomas[0] - r.reloj.real(r.inicios_indexado["c3"][0]) - paradas < 9.0
+
+
+def test_el_criterio_mide_c4(corrida):
+    u, r, *_ = corrida
+    filas = filas_c4(u, r)
+    assert [ok for *_, ok in filas[1:]] == [True, True] and "1 cajas" in filas[0][1]
+    assert filas_c4(u, dataclasses.replace(r, final=dataclasses.replace(r.final, cierres=[])))[0][2] is None
 
 
 def test_las_paradas_y_los_estados_cubren_a_c4(corrida):
