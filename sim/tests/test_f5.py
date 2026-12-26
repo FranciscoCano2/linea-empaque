@@ -236,15 +236,15 @@ def test_el_paletizador_arma_un_palet_sin_chocar(nombre, cajas):
 
 def test_un_choque_del_paletizador_se_ve():
     """Que el criterio pueda dar mal. Contra la estructura se mide la distancia: se baja la herramienta
-    sobre C3. Contra las cajas se cuentan los contactos: se pone una adentro del brazo."""
+    sobre C4. Contra las cajas se cuentan los contactos: se pone una adentro del brazo."""
     u, m, d, herr = _escena_del_paletizador("linea-canto")
     mira = MiradaPalet(u, dm.cargar(u.disposicion))
-    c3 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "c3")
-    d.qpos[herr.q:herr.q + 3] = d.geom_xpos[c3] + (0.0, 0.0, m.geom_size[c3][2] - 0.002)
+    c4 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "c4_z03")
+    d.qpos[herr.q:herr.q + 3] = d.geom_xpos[c4] + (0.0, 0.0, m.geom_size[c4][2] - 0.002)
     mujoco.mj_fwdPosition(m, d)
     for _ in range(2):
         mira(0.0, m, d, [], [])
-    assert mira.luz["paletizador"][0] < 0 and "c3" in mira.luz["paletizador"][1:3] and mira.choques == {}
+    assert mira.luz["paletizador"][0] < 0 and "c4_z03" in mira.luz["paletizador"][1:3] and mira.choques == {}
 
     b, brazo = (mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in ("caja_cerrada_00", "paletizador_brazo"))
     geoms = range(m.body_geomadr[b], m.body_geomadr[b] + m.body_geomnum[b])
