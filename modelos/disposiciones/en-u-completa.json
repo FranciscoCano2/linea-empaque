@@ -7,7 +7,7 @@
     "vuelta": { "desde_mm": [130, 550], "hasta_mm": [3020, 550], "ancho_mm": 240, "z_mm": 500 },
     "c3": { "desde_mm": [-500, 1225], "hasta_mm": [455, 1225] },
     "c4": { "desde_mm": [455, 1225], "hasta_mm": [2455, 1225], "ancho_mm": 450,
-            "zonas": { "cantidad": 4, "sensor_antes_del_fin_mm": 100, "rampa_m_s2": 1.5 } }
+            "zonas": { "cantidad": 4, "sensor_antes_del_fin_mm": 100, "rampa_m_s2": 1.5, "baja_mm": 0.05 } }
   },
   "patas_abiertas": ["c2"],
   "scara": { "base_mm": [250, 860], "eslabones_mm": [250, 250], "codo": 1, "z_brazos_mm": 1250 },

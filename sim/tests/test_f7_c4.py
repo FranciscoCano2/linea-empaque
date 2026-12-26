@@ -11,10 +11,11 @@ import numpy as np
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts")]
+sys.path[:0] = [str(RAIZ / "sim"), str(RAIZ / "scripts"), str(RAIZ / "sim/experimentos")]
 
 from criterio_f3 import QUIETA, QUIETA_MM, Movimiento, Quietud  # noqa: E402
 from criterio_torre import filas_c4  # noqa: E402
+from f7_junta_c4 import GIROS, JUNTA, MEDIAS, armar, correr  # noqa: E402
 from linea.escena import disposicion as disp_mod  # noqa: E402
 from linea.escena.final import CERRADA  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
@@ -224,3 +225,35 @@ def test_el_guion_lleva_los_motores_de_c4(corrida):
         c = cintas[n]
         assert c["velocidad_m_s"] == V and c["arranques"]["rampa_m_s2"] == RAMPA and c["arranques"]["inicial"] == 0
         assert [anda for _, anda in c["arranques"]["movimientos"]] == [(k + 1) % 2 for k in range(len(z.motor))]
+
+
+@pytest.mark.parametrize("nombre", ["rompecabezas", "canto", "pack", "suelto"])
+def test_cada_zona_va_un_poco_mas_baja_que_la_anterior(nombre):
+    d = disp_mod.cargar(cargar(RAIZ / f"universos/linea-{nombre}.json").disposicion)
+    alturas = [d.z_cinta, *(d.cintas[z].z for z in d.acumuladoras["c4"].zonas)]
+    assert np.allclose(-np.diff(alturas), 0.00005)
+
+
+def test_la_planta_no_se_carga_con_c4_a_la_misma_altura():
+    u = cargar(RAIZ / "universos/linea-corto.json")
+    d = disp_mod.cargar(u.disposicion)
+    planas = {n: dataclasses.replace(t, z=None) if n.startswith("c4_") else t for n, t in d.cintas.items()}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(disp_mod, "cargar", lambda ruta: dataclasses.replace(d, cintas=planas))
+        with pytest.raises(ValueError, match="0,05 mm más baja"):
+            correr_linea(dataclasses.replace(u, duracion=0.01))
+
+
+def test_la_caja_de_envio_no_choca_con_el_canto_de_la_zona_siguiente():
+    """Con las cintas a la misma altura, a veces el borde de la caja pega contra el canto y la caja gira."""
+    def giros(baja: float) -> list[float]:
+        sale = []
+        for medias in MEDIAS.values():
+            m, cintas = armar(baja, medias, 0.9, 0.0)
+            for giro in GIROS:
+                sale += [correr(m, cintas, medias, JUNTA - medias[0] - 0.03 + q, giro, lambda t: V, 0.12)[1]
+                         for q in np.linspace(0, DT * V, 60, endpoint=False)]
+        return sale
+
+    assert max(giros(0.0)) > 1.0
+    assert max(giros(0.00005)) < 0.01

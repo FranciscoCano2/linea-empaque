@@ -43,6 +43,7 @@ LARGO_CON_PATAS = 0.4                      # m: los tramos más cortos se apoyan
 
 MU_PALETA = 0.15         # fricción de la cara de la compuerta contra las cajas
 DESNIVEL = (0.00019, 0.001) # m que cada cinta de abajo va por debajo de la anterior
+DESNIVEL_C4 = (0.00004, 0.00006)     # m, ídem C4. Acá una caja puede parar a caballo de la junta: desde 0,1 mm queda vibrando
 # grupo de geoms de las paletas de los empujadores del retorno: los haces no lo ven (la paleta
 # en reposo queda donde está el emisor del sensor de la zona)
 GRUPO_PALETAS = 3
@@ -383,11 +384,13 @@ def cargar(ruta: str | Path) -> Disposicion:
         k_z = int(z["cantidad"])
         largo = recta.largo / k_z
         antes = z["sensor_antes_del_fin_mm"] / 1000
+        baja = z.get("baja_mm", 0) / 1000          # cada zona, más baja que la cinta de la que recibe
         nombres, ns, pos = [], [], []
         for k in range(k_z):
             nz = f"{n}_z{k + 1:02d}"
             cintas[nz] = Tramo(nz, recta.desde + recta.direccion * largo * k,
-                               recta.desde + recta.direccion * largo * (k + 1), recta.ancho)
+                               recta.desde + recta.direccion * largo * (k + 1), recta.ancho,
+                               cfg["z_cinta_mm"] / 1000 - baja * (k + 1) if baja else None)
             s_k = largo * (k + 1) - antes
             sensores[f"s_{nz}"] = Sensor(f"s_{nz}", nz, recta.desde + recta.direccion * s_k)
             nombres.append(nz)

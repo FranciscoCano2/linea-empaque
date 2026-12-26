@@ -391,7 +391,7 @@ class FinalDeLinea:
         p, h_palet = disp.paletizador, disp.transportador.alto + disp.alto_palet
         r, phi = polar(p.base, self._en_descarga())
         alto = envio.medidas[2]
-        toma_p = Lugar(r, phi % (2 * math.pi), zc + alto + 0.0005, 0.0)
+        toma_p = Lugar(r, phi % (2 * math.pi), disp.cintas[disp.acumuladoras["c4"].zonas[-1]].z + alto + 0.0005, 0.0)
         capa = lugares_en_grilla(disp.palet[:2], disp.palet[2:], envio.medidas[0], envio.medidas[1], LUZ_PALET)
         dejar_p = []
         for n in range(cfg.capas_palet):
@@ -445,6 +445,10 @@ class FinalDeLinea:
         v = self.u.cintas[acu.zonas[0]].velocidad
         if not (math.isclose(v, ix.velocidad) and math.isclose(v, self.perfil_c3.v_pico) and math.isclose(acu.rampa, ix.aceleracion)):
             raise ValueError("C4 lleva la misma velocidad y la misma rampa que el avance de C3")
+        alturas = [disp.z_cinta, *(disp.z_cinta if disp.cintas[n].z is None else disp.cintas[n].z for n in acu.zonas)]
+        if any(not dm.DESNIVEL_C4[0] <= a - b <= dm.DESNIVEL_C4[1] for a, b in zip(alturas, alturas[1:])):
+            raise ValueError("cada zona de C4 va 0,05 mm más baja que la cinta de la que recibe: a la misma altura, la caja choca "
+                             "con el canto y gira; más baja, queda vibrando si para a caballo de la junta")
         zona, pase = disp.cintas[acu.zonas[0]].largo, 2 * disp.pase[0] + disp.pase[1]
         haz = acu.pos_sensores[0]
         # dónde queda el frente: en la cerradora, por el avance de C3; en las demás, frenando desde el haz
