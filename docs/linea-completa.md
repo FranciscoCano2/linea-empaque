@@ -46,6 +46,8 @@ Ahora la caja llena cambia de cinta, como las individuales:
 - **De ahí al robot, sin parar.** Una zona frena la caja solo si la de adelante está ocupada. Con el paletizador ocupado esperan hasta tres cajas, más una en la cerradora, y C3 no se entera.
 - **Dónde va cada haz:** 10 mm más allá de un largo de la caja de envío. Cuando el frente lo corta, la caja ya dejó la zona anterior, y al frenar queda apoyada en una sola cinta. Por eso cambia con la caja: está a 100 mm del final de la zona para las de 388 y 390 mm y a 154 mm para la de 336 mm.
 
+- **Cada zona va 0,05 mm más baja que la anterior.** A la misma altura, a veces el borde de la caja choca con el canto de la cinta que sigue y la caja gira. El motivo de esa medida está en `docs/fase-7.md`.
+
 La lógica está en `sim/linea/plc/c4.py` y se prueba en `sim/tests/test_f7_c4.py`. Las mediciones, en `docs/fase-7.md`.
 
 ### Guion v5 (22/12/2026)

@@ -177,6 +177,24 @@ Se recalcularon los siete universos:
 - **Las bandejas no cambian,** salvo en Sin planificar, que termina con 105 en vez de 106.
 - **Los dos lugares de espera no se llenan** en estos universos: en ninguno se frenó C3. Se probaron aparte, con el paletizador detenido a propósito.
 
+### El choque en las juntas de C4
+
+Con la primera versión de C4, tres universos no cumplieron el criterio: Línea completa, Cajas de canto y Kits de tres. Había cajas giradas de 1,23° a 1,64° dentro de la caja de envío, con un máximo de 1°. Las bandejas salían iguales a las de antes.
+
+Las cintas estaban a la misma altura. A veces el borde de la caja de envío chocaba con el canto de la que sigue: la caja entera giraba de golpe (0,70° en el caso que se siguió) y lo de adentro quedaba atrás. Es lo mismo que pasaba en las cintas de las bandejas (`docs/torre-unica.md`).
+
+La solución es que cada zona vaya apenas más baja que la anterior. En un banco (`sim/experimentos/f7_junta_c4.py`), con las dos medidas de caja, cargadas parejo y descentradas:
+
+| Bajada en cada junta | Chocan al cruzar | Lo que más gira | Detenidas a caballo que siguen vibrando |
+| --- | --- | --- | --- |
+| 0 (la primera versión) | 16 de 1.440 | 3,77° | 0 de 300 |
+| **0,05 mm (elegida)** | **0 de 1.440** | **0,00°** | **0 de 300** |
+| 0,1 mm | 0 de 1.440 | 0,00° | 3 de 300 |
+| 0,15 mm | 0 de 1.440 | 0,00° | 12 de 300 |
+| 0,2 mm | 0 de 1.440 | 0,00° | 18 de 300 |
+
+La planta no se carga si la bajada no es esa.
+
 ## Publicación
 
 **En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión `017211a1fb`). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
