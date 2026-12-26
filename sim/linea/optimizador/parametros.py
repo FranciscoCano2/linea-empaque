@@ -52,6 +52,12 @@ def _indexada(nombre: str):
     return poner
 
 
+def _c3(cfg: dict, v: float) -> None:
+    """C4 recibe la caja copiando el avance de C3: van a la misma velocidad."""
+    _indexada("c3")(cfg, v)
+    cfg["cintas"]["c4"]["velocidad_m_s"] = v
+
+
 def _compuerta(cfg: dict, s: float) -> None:
     cfg["compuerta"]["periodo_min_s"] = s
 
@@ -75,7 +81,7 @@ PARAMETROS = {
     "c1_m_s": Parametro(0.20, 0.36, 0.01, _cintas("c1", "retorno"), lambda c: c["cintas"]["c1"]["velocidad_m_s"]),
     "compuerta_s": Parametro(0.70, 1.10, 0.05, _compuerta, lambda c: c["compuerta"]["periodo_min_s"]),
     "c2_m_s": Parametro(0.30, 0.80, 0.05, _indexada("c2"), lambda c: c["cintas"]["c2"]["indexado"]["velocidad_m_s"]),
-    "c3_m_s": Parametro(0.30, 0.80, 0.05, _indexada("c3"), lambda c: c["cintas"]["c3"]["indexado"]["velocidad_m_s"]),
+    "c3_m_s": Parametro(0.30, 0.80, 0.05, _c3, lambda c: c["cintas"]["c3"]["indexado"]["velocidad_m_s"]),
 }
 
 

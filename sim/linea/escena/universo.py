@@ -152,11 +152,10 @@ class CintaU:
 class Encajonado:
     """Sección "encajonado": cómo se llena y se cierra la caja de envío y cómo se paletiza."""
     kits_por_caja: int           # si el universo no lo dice, los que da el optimizador de acomodo
-    puesto_carga: int            # puesto de C3 donde el SCARA llena la caja (en el 0 se arma)
-    puesto_cierre: int           # puesto de C3 donde está la cerradora
+    puesto_carga: int            # puesto de C3 donde el SCARA llena la caja (en el 0 se arma); de ahí pasa a C4
     t_cierre: float              # s
     capas_palet: int
-    cajas_cerradas: int          # cuerpos de caja cerrada (C3 y un palet entero)
+    cajas_cerradas: int          # cuerpos de caja cerrada (C4 y un palet entero)
     kits_iniciales: bool         # C2 arranca con kits en las bandejas que ya pasaron por el delta
     planchas: int                # planchas de cartón en el cargador al arrancar
     palets_vacios: int           # palets en la pila al arrancar, además del de la estación
@@ -359,7 +358,7 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     encajonado = None
     if "encajonado" in cfg:
         e = cfg["encajonado"]
-        encajonado = Encajonado(int(e.get("kits_por_caja", 0)), int(e["puesto_carga"]), int(e["puesto_cierre"]), float(e["t_cierre_s"]),
+        encajonado = Encajonado(int(e.get("kits_por_caja", 0)), int(e["puesto_carga"]), float(e["t_cierre_s"]),
                                 int(e["capas_palet"]), int(e["cajas_cerradas"]), bool(e.get("kits_iniciales", False)),
                                 int(e["planchas"]), int(e["palets_vacios"]),
                                 e["paso_kit_mm"] / 1000 if "paso_kit_mm" in e else None)

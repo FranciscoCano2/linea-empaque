@@ -652,6 +652,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
         return g
 
     rapidos = set(disp.config.get("controladora", []))
+    en_zonas = {n for a in disp.acumuladoras.values() for n in a.zonas}      # las patas van a lo largo de la recta entera
     z_comun = zc
     for t in disp.cintas.values():
         zc = z_comun if t.z is None else t.z
@@ -684,7 +685,7 @@ def armar(spec: mujoco.MjSpec, disp: Disposicion) -> dict[str, int | str]:
                   t.angulo, rgba=GRIS_MOTOR, choca=False)
         caja_fija(f"bastidor_{t.nombre}", [*plano, zc - esp - 0.02], [(t.largo - c0 - c1) / 2, t.ancho / 2 + 0.012, 0.02],
                   t.angulo, choca=False)
-        for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS else ()):
+        for k, s in enumerate((0.04, t.largo - 0.04) if t.largo >= LARGO_CON_PATAS and t.nombre not in en_zonas else ()):
             pie = t.desde + t.direccion * s
             if t.nombre in disp.config.get("patas_abiertas", ()):
                 # dos parantes a los costados: por debajo pasa otra cinta

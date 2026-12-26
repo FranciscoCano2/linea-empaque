@@ -24,6 +24,7 @@ import numpy as np
 
 from ..cinematica.brazos import BIELA_1, BIELA_2, Paletizador, Scara
 from ..plc import estaciones as est
+from ..plc.c4 import C4
 from ..plc.senales import VENTOSAS_SCARA
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE, Encajonador, Final, Lugar, Paletizado, lugares_en_grilla
 from . import abastecimiento as ab
@@ -213,12 +214,12 @@ def agregar(spec: mujoco.MjSpec, u, disp, nombres: dict[str, list[str]], lugares
     w.add_geom(name="paletizador_columna", type=cil, pos=[p.base[0], p.base[1], alto / 2], size=[0.13, alto / 2, 0],
                rgba=dm.GRIS_ESTRUCTURA, **fijo)
 
-    # cerradora: túnel sobre C3, en el puesto de cierre
+    # cerradora: túnel sobre la primera zona de C4, donde C3 deja la caja al avanzar
     c3 = disp.cintas["c3"]
     ancho = c3.ancho / 2 + 0.03
     ix = u.cintas["c3"].indexado
     sop = u.soportes["caja_envio"]
-    x = c3.desde + c3.direccion * (sop.medidas[0] / 2 + 0.01 + u.encajonado.puesto_cierre * ix.paso)
+    x = c3.desde + c3.direccion * (sop.medidas[0] / 2 + 0.01 + (u.encajonado.puesto_carga + 1) * ix.paso)
     z0, z1 = disp.z_cinta + sop.medidas[2] + 0.04, disp.z_cinta + sop.medidas[2] + disp.cerradora[1]
     medio = disp.cerradora[0] / 2
     w.add_geom(name="cerradora_techo", type=caja, pos=[x[0], x[1], (z0 + z1) / 2],
@@ -317,6 +318,7 @@ class ResultadoFinal:
     paletizadas: list[tuple[float, int]]         # t, cuántas van en el palet
     palets: list[float]                          # cuándo salió cada palet completo
     contadores: dict[str, float]
+    zonas_c4: list                               # con las órdenes a su motor
     # con torre de bandejas: la marcha de sus cintas (t de máquina, m/s, m/s²), cuántas quedan en la torre (t, n) y con
     # cuántas da la alerta
     tramos_cintas: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)
@@ -335,12 +337,15 @@ class FinalDeLinea:
         lugares = self.lugares_kit = {f: lugares[f] for f in self.grupos}
         self.por_puestos = disp.bandejas is not None
         cfg = u.encajonado
+        self.envio_largo = u.soportes["caja_envio"].medidas[0]
         if not perfil_c3.ix.a_demanda:
             raise ValueError("con el encajonado, C3 indexa a demanda")
-        if not 0 < cfg.puesto_carga < cfg.puesto_cierre < ind_c3["puestos"] - 1:
-            raise ValueError("en C3 van, en orden, la formadora, el puesto de carga, la cerradora y el de descarga")
-        self.reg = Final(ind_c2["puestos"], ind_c2["puesto_delta"], ind_c3["puestos"], cfg.puesto_carga, cfg.puesto_cierre,
-                         cfg.t_cierre)
+        if not 0 < cfg.puesto_carga == ind_c3["puestos"] - 1:
+            raise ValueError("C3 va de la formadora al puesto de carga, que es el último")
+        self.reg = Final(ind_c2["puestos"], ind_c2["puesto_delta"], ind_c3["puestos"], cfg.puesto_carga)
+        self.c4 = self._armar_c4()
+        self.en_c4: list = []                                # las cajas de envío que están en C4, de adelante para atrás
+        self.errores_c4: list[float] = []                    # m que se aparta de su lugar la que se cierra y la que toma el robot
 
         def polar(base, p, cerca=None):
             dx, dy = p[0] - base[0], p[1] - base[1]
@@ -384,7 +389,7 @@ class FinalDeLinea:
 
         # paletizador
         p, h_palet = disp.paletizador, disp.transportador.alto + disp.alto_palet
-        r, phi = polar(p.base, puesto(ind_c3, ind_c3["puestos"] - 1))
+        r, phi = polar(p.base, self._en_descarga())
         alto = envio.medidas[2]
         toma_p = Lugar(r, phi % (2 * math.pi), zc + alto + 0.0005, 0.0)
         capa = lugares_en_grilla(disp.palet[:2], disp.palet[2:], envio.medidas[0], envio.medidas[1], LUZ_PALET)
@@ -395,8 +400,8 @@ class FinalDeLinea:
                 dejar_p.append(Lugar(rk, pk, h_palet + (n + 1) * alto + SUELTA_SOBRE, 0.0))
         z_p = max(zc, h_palet + cfg.capas_palet * alto) + alto + 0.10
         self.pale = Paletizado(p, toma_p, dejar_p, z_p, disp.transportador.t_paso)
-        if cfg.cajas_cerradas < len(dejar_p) + ind_c3["puestos"]:
-            raise ValueError("faltan cuerpos de caja cerrada para un palet entero y C3")
+        if cfg.cajas_cerradas < len(dejar_p) + len(self.c4.zonas):
+            raise ValueError("faltan cuerpos de caja cerrada para un palet entero y C4")
         # que alcancen todos los puntos, antes de simular
         for rob, b in ((self.scara, s), (self.pale, p)):
             for l in (rob.toma, *rob.lugares):
@@ -417,7 +422,7 @@ class FinalDeLinea:
                                  {c.body: np.array([v / 2 for v in envio.medidas]) for c in mod.cuerpos[CERRADA]},
                                  prefijo="paletizador", punta=np.zeros(3))
         self.eventos: list[list] = [[], []]
-        self.en_palet: list = []                             # cajas cerradas fuera de C3
+        self.en_palet: list = []                             # cajas cerradas que ya tomó el paletizador
         self.dejados: list[Pieza] = []                       # las de los palets que ya salieron
         # lo que abastece: bandejas, cajas de envío y palets
         self.circuito = puestos.CircuitoPuestos(u, disp, m, ind_c2, perfil_c2, self._alta) if self.por_puestos else \
@@ -430,6 +435,29 @@ class FinalDeLinea:
         self.palets: list[float] = []
         self.incompletas = 0
         self.inclinacion_max = 0.0
+
+    def _armar_c4(self) -> C4:
+        """C4 recibe la caja copiando el avance de C3, así que comparten velocidad y rampa."""
+        disp, ix, largo = self.disp, self.perfil_c3.ix, self.envio_largo
+        acu = disp.acumuladoras.get("c4")
+        if acu is None or not np.allclose(acu.recta.desde, self.ind_c3["tramo"].hasta):
+            raise ValueError("el encajonado necesita C4, partida en zonas, a continuación de C3")
+        v = self.u.cintas[acu.zonas[0]].velocidad
+        if not (math.isclose(v, ix.velocidad) and math.isclose(v, self.perfil_c3.v_pico) and math.isclose(acu.rampa, ix.aceleracion)):
+            raise ValueError("C4 lleva la misma velocidad y la misma rampa que el avance de C3")
+        zona, pase = disp.cintas[acu.zonas[0]].largo, 2 * disp.pase[0] + disp.pase[1]
+        haz = acu.pos_sensores[0]
+        # dónde queda el frente: en la cerradora, por el avance de C3; en las demás, frenando desde el haz
+        entra = self.ind_c3["s0"] + self.ind_c3["puestos"] * ix.paso - self.ind_c3["tramo"].largo + largo / 2
+        frena = haz + v * v / (2 * acu.rampa)
+        if haz - largo < pase / 2 or not haz + 0.005 < entra < zona - pase / 2 or not frena < zona - pase / 2 - 0.002 or entra - largo < pase / 2:
+            raise ValueError("la caja de envío no para entera en cada zona de C4: revisar el largo de las zonas y dónde está el haz")
+        return C4(len(acu.zonas), zona, haz, pase, v, acu.rampa, self.perfil_c3.duracion, self.u.encajonado.t_cierre)
+
+    def _en_descarga(self) -> np.ndarray:
+        """Dónde queda el centro de la caja en la última zona de C4."""
+        z, recta = self.c4.descarga, self.disp.acumuladoras["c4"].recta
+        return recta.hasta + recta.direccion * (z.haz_en - z.largo + z.frenado - self.envio_largo / 2)
 
     @staticmethod
     def _controlar_recorrido(rob, brazo, nombre: str) -> None:
@@ -461,8 +489,9 @@ class FinalDeLinea:
             **de_bandejas,
             "scara": est.secuencia(self.scara, est.PASOS_SCARA),
             "formadora": est.secuencia(self.formadora.plc, est.PASOS_FORMADORA),
-            "c3": est.c3(self.reg, self.perfil_c3, self.scara),
-            "cerradora": est.cerradora(self.reg),
+            "c3": est.c3(self.reg, self.perfil_c3, self.scara, self.c4.cierre),
+            "cerradora": est.secuencia(self.c4.cierre, est.PASOS_CERRADORA),
+            "c4": est.c4(self.c4),
             "paletizador": est.secuencia(self.pale, est.PASOS_PALETIZADOR),
             "palets": est.palets(self.transportador, self.pale),
         }
@@ -471,12 +500,13 @@ class FinalDeLinea:
         """Las señales de la tabla de E/S del final de la línea, y la función que las lee."""
         sc, pa, fo, reg, tr = self.scara, self.pale, self.formadora, self.reg, self.transportador
         n_bandejas, leer_bandejas = self.circuito.senales()
-        vp, vc = self.ventosa_p, fo.ventosa
+        vp, vc, zonas = self.ventosa_p, fo.ventosa, self.c4.zonas
         nombres = [*n_bandejas,
                    "kit_en_descarga", "scara_vacio", "scara_tomada", "scara_sobre_c2", "scara_bajar",
                    *(f"scara_apoyo_{k + 1}" for k in range(sc.ventosas)),
                    "plancha_vacio", "plancha_tomada", "carro_al_tunel", "caja_armada", "caja_llena",
-                   "cerradora_marcha", "caja_en_descarga", "paletizador_vacio", "paletizador_tomada", "palet_completo",
+                   "cerradora_marcha", "c4_libre", *(f"c4_zona_{k + 1}" for k in range(len(zonas))),
+                   *(f"c4_motor_{k + 1}" for k in range(len(zonas))), "caja_en_descarga", "paletizador_vacio", "paletizador_tomada", "palet_completo",
                    "palets_avanzar", "salida_libre", "quedan_palets"]
         n_palet = len(pa.lugares)
 
@@ -485,7 +515,7 @@ class FinalDeLinea:
             return [*leer_bandejas(),
                     sc.e.kit, sc.vacio, sc.e.tomadas == sc.ventosas, sc.sobre_c2, sc.bajar, *sc.e.apoyadas,
                     fo.plc.vacio, vc.vacio, bool(carro) and carro[-1][1] == 1, reg.c3[0] == "abierta", self._llena,
-                    reg.cierre_desde is not None, pa.e.caja, pa.vacio, vp.vacio, pa.en_palet == n_palet,
+                    zonas[0].estado == "cerrando", zonas[0].libre, *(z.haz for z in zonas), *(z.marcha for z in zonas), pa.e.caja, pa.vacio, vp.vacio, pa.en_palet == n_palet,
                     tr.en_marcha, tr.salida_libre, tr.quedan > 0]
         return nombres, leer
 
@@ -511,17 +541,18 @@ class FinalDeLinea:
     def sueltas(self) -> list:
         """Lo que hay que muestrear y no está en C2, en C3 ni entre las cajas de producto."""
         pl = self.formadora.plancha
-        return [*self.en_palet, *self.circuito.bandejas, *([pl] if pl is not None else ())]
+        return [*self.en_c4, *self.en_palet, *self.circuito.bandejas, *([pl] if pl is not None else ())]
 
     # --- un paso ----------------------------------------------------------------------------
 
-    def mover(self, k: int, t: float, tm: float, ritmo: float, d: mujoco.MjData, activas: list, muestrear: bool) -> None:
+    def mover(self, k: int, t: float, tm: float, ritmo: float, d: mujoco.MjData, activas: list, muestrear: bool,
+              haces_c4: list[bool]) -> None:
         """PLC de las estaciones y las poses de las herramientas y los mecanismos. `tm` es el
         tiempo de máquina y `ritmo`, lo que avanza por segundo real."""
         c3_quieta = self.perfil_c3.lista(tm) and not self.ind_c3["entra"] and self.ind_c3["k"] == len(self.perfil_c3.inicios)
         sc, pa, reg = self.scara, self.pale, self.reg
         # con el kit ya soldado y el robot arriba, la bandeja quedó vacía
-        arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c3
+        arriba_antes, sobre_antes = sc.sobre_c2, pa.sobre_c4
         kit = self.circuito.plc.puestos[self.ind_c2["puesto_scara"]] == puestos.KIT if self.por_puestos else reg.c2[-1]
         sc.e.kit = kit and self.perfil_c2.lista(tm) and self.ind_c2["k"] == len(self.perfil_c2.inicios)
         sc.e.caja = c3_quieta and reg.c3[reg.puesto_carga] == "abierta"
@@ -535,12 +566,12 @@ class FinalDeLinea:
                 reg.c2[-1] = False
         if self.por_puestos:
             self.circuito.scan(k, tm, d, not sc.sobre_c2)
-        pa.e.caja = reg.c3[-1] == "cerrada" and c3_quieta
+        pa.e.caja = self.c4.descarga.lista
         pa.e.tomada = self.ventosa_p.vacio
         pa.e.salida_libre, pa.e.quedan_palets = self.transportador.salida_libre, self.transportador.quedan > 0
         pa.scan(tm)
-        if sobre_antes and not pa.sobre_c3:
-            reg.c3[-1] = ""
+        if sobre_antes and not pa.sobre_c4:
+            self.c4.descarga.llevada = True
         if pa.avanzar:
             pa.avanzar = False
             self.transportador.avanzar(t, tm)
@@ -556,15 +587,17 @@ class FinalDeLinea:
                 self.dejados.append(a.pieza)
                 self.grupo.baja(d, a.cuerpo)
             self.en_palet = []
-        if reg.cerrar(tm, c3_quieta):
-            self._cerrar(t, d, activas)
         self._llena = sc.llena               # antes de que C3 se la lleve: si nada la frena, dura un scan
-        if c3_quieta and reg.c3_puede(sc.llena) and self.perfil_c3.arrancar(tm):
-            c3_quieta = False                # arranca en este mismo paso
-            reg.c3_indexa()
+        if c3_quieta and reg.c3_puede(sc.llena, self.c4.cierre.libre) and self.perfil_c3.arrancar(tm):
+            c3_quieta = False                # arranca en este mismo paso, y C4 con ella
+            if pasa := reg.c3_indexa():
+                self.c4.cierre.recibir(pasa)
             self.por_cerrar.append(self.en_caja)
             self.en_caja = 0
             sc.c3_indexo()
+        self.c4.scan(tm, haces_c4)
+        if self.c4.cierre.recien_cerrada:
+            self._cerrar(t, d, activas)
 
         for h in self.herr:
             h.mover(k, tm, ritmo, d)
@@ -613,10 +646,12 @@ class FinalDeLinea:
 
     def _cerrar(self, t: float, d: mujoco.MjData, activas: list) -> None:
         """La caja abierta y las que lleva pasan a ser un cuerpo rígido con la misma pose."""
-        ab = next(v for v in self.ind_c3["vivos"] if v[1] == self.reg.puesto_cierre)
-        a = ab[0]
+        k = next(k for k, x in enumerate(self.en_c4) if x.pieza.forma != CERRADA)
+        a = self.en_c4[k]
         b = a.cuerpo.body
         R, c = d.xmat[b].reshape(3, 3), d.xpos[b].copy()
+        i = self.ind_c3
+        self.errores_c4.append(float(i["tramo"].avance(c)) - i["s0"] - i["puestos"] * i["paso"])
         hx, hy, hz = (v / 2 for v in self.envio.medidas)
         peso = self.envio.peso
         n = 0
@@ -646,7 +681,7 @@ class FinalDeLinea:
         p = Pieza(caja, CERRADA, t)
         p.muestrear(t, d, cu.body)
         self.soportes.append(p)
-        ab[0] = self.nueva_activa(p, cu, t)
+        self.en_c4[k] = self.nueva_activa(p, cu, t)
         self.cierres.append((t, a.pieza.caja.id, caja.id))
 
     def ventosas(self, t: float, d: mujoco.MjData, activas: list) -> None:
@@ -666,11 +701,12 @@ class FinalDeLinea:
                     continue
                 self._evento(0, v.scan(t, d, pide, hab), "scara", t, d, activas)
         if self.pale.vacio != self.ventosa_p.vacio:
-            propias = [v[0] for v in self.ind_c3["vivos"] if v[0].pieza.forma == CERRADA]
+            propias = [a for a in self.en_c4 if a.pieza.forma == CERRADA]
             ev = self.ventosa_p.scan(t, d, self.pale.vacio, [a.cuerpo.body for a in propias])
             if ev is not None and ev[0] == "toma":
                 a = next(x for x in propias if x.cuerpo.body == ev[1])
-                self.ind_c3["vivos"] = [v for v in self.ind_c3["vivos"] if v[0] is not a]
+                self.en_c4.remove(a)
+                self.errores_c4.append(float(np.dot(d.xpos[a.cuerpo.body][:2] - self._en_descarga(), self.ind_c3["tramo"].direccion)))
                 self.en_palet.append(a)
             self._evento(1, ev, "paletizador", t, d, self.en_palet)
 
@@ -691,7 +727,7 @@ class FinalDeLinea:
         robots[0].ventosas = [(f"ventosa_{k}", (x, 0.0, dz), c.movimientos)
                               for k, ((x, dz), c) in enumerate(zip(self.puntas.values(), self.scara.cilindros))]
         cont = {"kits": self.scara.kits, "tomas_fallidas": self.scara.tomas_fallidas, "sin_apoyo": self.scara.sin_apoyo,
-                "cajas_cerradas": len(self.cierres),
+                "cajas_cerradas": len(self.cierres), "c4_error_mm": round(1000 * max(map(abs, self.errores_c4), default=0.0), 3),
                 "cajas_incompletas": self.incompletas, "paletizadas": self.pale.cajas,
                 "paletizador_fallidas": self.pale.tomas_fallidas, "palets": len(self.palets),
                 "inclinacion_max_grados": round(math.degrees(self.inclinacion_max), 3),
@@ -704,7 +740,7 @@ class FinalDeLinea:
                  (dos(n, (0.0, 0.0, 1.0), ci.bajada, ci.plc.t_mov, ci.plc.movimientos, 1) for n in ("elevador_baja", "elevador_sube"))),
                dos("carro", (0.0, math.copysign(1.0, fo.recorrido), 0.0), abs(fo.recorrido), fo.plc.t_carro, fo.plc.carro)]
         dejadas, paletizadas = ([(real(t), n) for t, n in x.dejadas] for x in (self.scara, self.pale))
-        r = ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas, self.palets, cont)
+        r = ResultadoFinal(robots, mec, dejadas, self.cierres, paletizadas, self.palets, cont, self.c4.zonas)
         if self.por_puestos:
             r.tramos_cintas = ci.tramos_cintas(ci.plc.t)
             r.en_torre, r.aviso_torre = [(real(t), n) for t, n in ci.plc.en_torre], ci.t.aviso

@@ -1,4 +1,4 @@
-"""PLC del final de la línea: SCARA que encajona, cerradora, C3 y paletizador.
+"""PLC del final de la línea: SCARA que encajona, C3 y paletizador. C4 y la cerradora están en `c4.py`.
 
 Cada robot es una secuencia escrita como corrutina: cada `yield` es un paso del PLC, y entre
 un movimiento y el siguiente se consultan las señales. Los movimientos son de quieto a quieto
@@ -10,9 +10,9 @@ un movimiento y el siguiente se consultan las señales. Los movimientos son de q
   todas apoyadas se corta el vacío. Los kits van de a dos por capa; las capas impares van
   giradas 180°, así la caja más alta queda sobre la más baja y cada par de capas, parejo.
 - **C2** no indexa mientras haya un kit sin tomar en la última bandeja o el SCARA esté abajo.
-- **C3** indexa cuando la caja de envío está llena, la siguiente ya está armada, la cerradora
-  terminó y el último puesto está libre.
-- **Paletizador:** toma la caja cerrada del final de C3 y arma columnas sin trabar. Con el
+- **C3** indexa cuando la caja de envío está llena, la siguiente ya está armada y la primera zona de
+  C4 está libre: la caja llena pasa de una cinta a la otra en ese mismo avance.
+- **Paletizador:** toma la caja cerrada del final de C4 y arma columnas sin trabar. Con el
   palet completo pide que avance el transportador: espera si la salida está ocupada o no
   quedan palets vacíos.
 
@@ -204,7 +204,7 @@ class Encajonador(_Robot):
 
 @dataclass
 class SenalesPaletizador:
-    caja: bool = False           # hay una caja cerrada en el último puesto y C3 está quieta
+    caja: bool = False           # hay una caja cerrada al final de C4, quieta
     tomada: bool = False
     salida_libre: bool = True    # no hay un palet lleno esperando que lo retiren
     quedan_palets: bool = True   # hay un palet vacío en la pila
@@ -217,7 +217,7 @@ class Paletizado(_Robot):
         self.t_palet = t_palet
         self.e = SenalesPaletizador()
         self.en_palet = 0
-        self.sobre_c3 = False
+        self.sobre_c4 = False
         self.palets = 0
         self.cajas = 0
         self.tomas_fallidas = 0
@@ -231,7 +231,7 @@ class Paletizado(_Robot):
             while not self.e.caja:
                 yield
             self._pasar("tomando")
-            self.sobre_c3 = True
+            self.sobre_c4 = True
             yield from self._mover(z=self.toma.z)
             self.vacio = True
             yield from self._esperar(T_VACIO)
@@ -239,7 +239,7 @@ class Paletizado(_Robot):
                 self.tomas_fallidas += 1
                 yield from self._fallar("la ventosa no tomó la caja")
             yield from self._mover(z=self.z_alto)
-            self.sobre_c3 = False
+            self.sobre_c4 = False
             self._pasar("paletizando")
             p = self.lugares[self.en_palet]
             yield from self._mover(p.r, p.phi, None, p.giro)
@@ -272,11 +272,8 @@ class Final:
     puesto_delta: int
     puestos_c3: int
     puesto_carga: int
-    puesto_cierre: int
-    t_cierre: float
     c2: list[bool] = field(init=False)                       # kit en cada puesto
-    c3: list[str] = field(init=False)                        # "" · abierta · cerrada
-    cierre_desde: float | None = None
+    c3: list[str] = field(init=False)                        # "" · abierta
 
     def __post_init__(self):
         self.c2 = [False] * self.puestos_c2
@@ -289,23 +286,14 @@ class Final:
             raise RuntimeError("C2 indexa con un kit sin tomar en la última bandeja")
         self.c2 = [False] + self.c2[:-1]
 
-    def c3_puede(self, llena: bool) -> bool:
-        return ((llena or self.c3[self.puesto_carga] == "") and self.c3[0] == "abierta" and self.c3[-1] == ""
-                and self.c3[self.puesto_cierre] != "abierta")
+    def c3_puede(self, llena: bool, c4_libre: bool) -> bool:
+        return (llena or self.c3[self.puesto_carga] == "") and self.c3[0] == "abierta" and c4_libre
 
-    def c3_indexa(self) -> None:
+    def c3_indexa(self) -> str:
+        """Devuelve la caja que pasa a C4, si hay."""
+        pasa = self.c3[-1]
         self.c3 = [""] + self.c3[:-1]
-
-    def cerrar(self, t: float, c3_quieta: bool) -> bool:
-        """True en el paso en que la cerradora termina."""
-        if self.c3[self.puesto_cierre] != "abierta" or not c3_quieta:
-            return False
-        if self.cierre_desde is None:
-            self.cierre_desde = t
-        if t < self.cierre_desde + self.t_cierre:
-            return False
-        self.c3[self.puesto_cierre], self.cierre_desde = "cerrada", None
-        return True
+        return pasa
 
 
 def lugares_en_grilla(x: tuple[float, float], y: tuple[float, float], largo: float, ancho: float,

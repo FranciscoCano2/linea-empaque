@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 ZONAS_C1 = 12
 VENTOSAS_SCARA = 3
+ZONAS_C4 = 4                 # la de la cerradora, dos de espera y la de descarga
 PUESTOS = 4                  # de armado, en las líneas con torre de bandejas
 GRABADAS = ("DI", "DO", "M")
 
@@ -44,6 +45,7 @@ ESTACIONES: dict[str, str] = {
     "formadora": "Formadora",
     "c3": "C3",
     "cerradora": "Cerradora",
+    "c4": "C4",
     "paletizador": "Paletizador",
     "palets": "Cambio de palet",
 }
@@ -157,8 +159,12 @@ SENALES: tuple[Senal, ...] = tuple([
         ("c3_indexar", "DO", "C3 avanza un puesto")),
     *_s("cerradora",
         ("cerradora_marcha", "DO", "Ciclo de cierre en curso")),
+    *_s("c4",
+        ("c4_libre", "M", "La primera zona de C4, la de la cerradora, está vacía: C3 puede avanzar"),
+        *((f"c4_zona_{k + 1}", "DI", f"Haz al final de la zona {k + 1} de C4") for k in range(ZONAS_C4)),
+        *((f"c4_motor_{k + 1}", "DO", f"Motor de la zona {k + 1} de C4") for k in range(ZONAS_C4))),
     *_s("paletizador",
-        ("caja_en_descarga", "M", "Hay una caja cerrada en el último puesto y C3 está quieta"),
+        ("caja_en_descarga", "M", "Hay una caja cerrada al final de C4, quieta"),
         ("paletizador_vacio", "DO", "Vacío de la herramienta del paletizador"),
         ("paletizador_tomada", "DI", "Vacuostato del paletizador: tiene una caja"),
         ("palet_completo", "M", "El palet tiene todas sus cajas")),
