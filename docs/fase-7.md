@@ -14,7 +14,7 @@ Criterio del anteproyecto: el catálogo anda desde la URL pública y cada univer
    - Una corrida de 10 minutos tarda unos 20 en calcularse. Se busca con corridas cortas y se confirman en largo solo los mejores.
 2. **Qué parámetros se mueven.** Velocidades de cinta, separación de la entrada y mezcla de formatos. La geometría queda fija.
 3. **Dónde se publica.** El anteproyecto dice arya, en `/linea`, y deja abierta la opción de un nombre propio.
-4. **Qué universos van en el catálogo.** Los seis de hoy. Después se sumaron `linea-torre` y los tres de rompecabezas; el catálogo final está por definirse.
+4. **Qué universos van en el catálogo.** Los seis de entonces. El 25/12/2026 el autor confirmó los siete finales: ver "El catálogo final".
 
 Publicar, tocar `arya-web` y hacer público el repo se consultan aparte, en el momento.
 
@@ -32,7 +32,7 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Búsqueda de parámetros con Optuna sobre varias semillas (agente: opus)
 - [x] Corridas largas de los ganadores y comparación con la configuración actual (agente: sonnet)
 - [x] Universos rompecabezas: algoritmo, placa del SCARA, criterio y panel de bandejas (agente: opus)
-- [ ] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
+- [x] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
 - [ ] Catálogo final y textos (agente: sonnet)
 - [ ] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)
@@ -91,7 +91,64 @@ Las seis corridas nuevas cumplen el criterio completo (`scripts/criterio_torre.p
 
 **Planchas:** a este ritmo quedan 2 o 3 de las 40 a los 10 minutos. Un universo más largo o más rápido necesita más.
 
-**Queda por hacer:** los universos con la planta anterior (`f2-suelto`, `linea-suelto`, `linea-canto` y los cortos) no pasaron por la búsqueda.
+**Sin búsqueda:** los universos con la planta anterior (`f2-suelto`, `linea-suelto` y los cortos) quedan solo para los tests.
+
+## El catálogo final (25/12/2026)
+
+Confirmado por el autor. Son siete universos:
+
+| Universo | Título | Qué se hizo |
+| --- | --- | --- |
+| `linea-rompecabezas` | Línea completa | Queda como estaba |
+| `linea-rachas` | Cajas en rachas | Queda como estaba |
+| `linea-sin-planificar` | Sin planificar | Queda como estaba |
+| `linea-torre` | Kits de tres | Queda como estaba |
+| `linea-canto` | Cajas de canto | Se rehizo con la torre única |
+| `linea-pack` | Modo pack | Queda como estaba: recalculado, se mueve igual que en F6 |
+| `linea-emergencia` | Parada de emergencia | Se rehizo: es la línea completa nueva con una parada |
+
+Salen `f2-suelto` y `f1-suelto`, que mostraban una parte de la línea. Sus archivos siguen en el repo, para los tests y los criterios. `sim/tests/test_f7_catalogo.py` comprueba el catálogo.
+
+### Parada de emergencia
+
+Son las mismas cajas y la misma planta que en Línea completa. La parada es a los 45,6 s, con el delta y el SCARA cargados. En los 3 minutos salen 18 bandejas, todas llenas. Cumple todo lo que llega a medir: la corrida no completa un palet y la parada no agarra a ninguna caja en la balanza.
+
+### Cajas de canto
+
+La bandeja de la torre es más corta que la anterior (270 mm contra 320), así que hubo que achicar el kit:
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| F2 y F3, avance | 80 y 90 mm | 72 y 84 mm |
+| Distancia entre las cajas del kit | 120 mm | 116 mm |
+| Luz entre cajas de kits vecinos | 8 mm | 6,7 mm |
+| Alto de la caja de envío | 97 mm | 91 mm |
+| Kits por caja de envío, de canto y acostadas | 6 y 4 | 6 y 4 |
+
+| Medido con `scripts/criterio_torre.py` | Corrida 1, 10 min | Corrida 2, 10 min | Cinco paradas, 200 s |
+| --- | --- | --- | --- |
+| Kits (por minuto) | 105 (10,5) | 102 (10,2) | 30 (9,0) |
+| Cajas de envío cerradas / en el palet | 17 / 14 | 16 / 13 | 4 / 1 |
+| Kits por puesto | 4 / 21 / 44 / 36 | 7 / 21 / 42 / 32 | 0 / 7 / 12 / 11 |
+| Caja más corrida de su lugar en el kit | 1,40 mm | 1,50 mm | 1,34 mm |
+| La misma, ya en la caja de envío | 2,11 mm | 2,14 mm | 1,42 mm |
+| Cajas volcadas, choques y fallas | 0 | 0 | 0 |
+
+Las dos de 10 minutos cumplen el criterio completo. La de las paradas no llega en dos puntos: los 10 kits por minuto, porque está detenida 20 de los 200 segundos, y el uso de los cuatro puestos. El puesto 1 es el más lejano y el delta lo usa solo cuando los otros no alcanzan.
+
+### Un error del volteador, desde F5
+
+En la primera corrida con paradas, una caja a medio girar rebotaba a 112 mm/s con la línea detenida. El tope de la bisagra de la L estaba escrito en radianes y MuJoCo lo lee en grados: quedaba en 1,57° en vez de 90°. En todo el giro el tope empujaba a la L, que cedía ante la caja.
+
+Ahora la bisagra no tiene tope, porque el recorrido lo pone el PLC, y lleva la inercia de un motor. En el banco (`sim/experimentos/f7_volteador_parada.py`), con los tres formatos y la parada en distintos momentos del giro:
+
+| | Antes (27 paradas) | Ahora (51 paradas) |
+| --- | --- | --- |
+| Caja más rápida con la línea detenida | 117 mm/s | 0,01 mm/s |
+| Lo que se hunde la caja en la L | 4,1 mm | 0,01 mm |
+| Terminan de canto | todas | todas |
+
+La medición de F5 sobre el tiempo de giro tenía el mismo error. Repetida, con 0,6 s la caja más alta se balancea 0,2° como máximo, con fricción de 0,4 a 0,9. El giro baja de 0,8 a 0,6 s y la entrada libera una caja cada 1,7 s en vez de 1,9: por eso la línea pasa de 8,8 kits por minuto a más de 10.
 
 ## Fuera de alcance
 

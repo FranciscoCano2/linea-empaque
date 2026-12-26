@@ -186,8 +186,7 @@ def main() -> int:
     cajas = sum(len(k["cajas"]) for k in r.kits) / minutos
     filas = [
         *(("Puestos", *x) for x in filas_puestos(u, disp, delta, subida, r)),
-        # con volteador el techo es el de su ciclo: los 10 de F4 se piden donde las cajas van acostadas
-        ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), NO_VA if disp.volteador is not None else ritmo >= RITMO_MIN) if u.rompecabezas is None else
+        ("Puestos", "Al menos 10 kits por minuto", coma(ritmo, 1), ritmo >= RITMO_MIN) if u.rompecabezas is None else
         ("Puestos", "Al menos 30 cajas por minuto", f"{coma(cajas, 1)}, en {coma(ritmo, 1)} bandejas", cajas >= CAJAS_MIN),
         ("Estados", "Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {coma(v[0], 3)} s)" for n, v in mal.items())
          or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),
