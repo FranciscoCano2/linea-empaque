@@ -1,0 +1,29 @@
+# Publicar la demo
+
+La demo es un sitio estático: el reproductor y los guiones del catálogo. Se arma en la PC y se sirve en arya, en `/linea`.
+
+## Armarlo
+
+```
+sim/.venv/Scripts/python scripts/publicar.py
+```
+
+Deja el sitio en `salidas/publicar/linea` y el paquete en `salidas/publicar/linea.tar.gz` (unos 6 MB). No arma nada si falta un guion del catálogo o si un universo cambió después de calcularlo.
+
+- Van solo los guiones del catálogo, no todo `salidas/guiones/`.
+- `version.txt` lleva el commit del que salió. Si había cambios sin commit, termina en `-modificado` y no se deja subir.
+
+## Probarlo
+
+```
+sim/.venv/Scripts/python scripts/publicar.py --probar
+```
+
+Lo sirve en `http://localhost:8090/linea/`, en la misma ruta y con la misma política de seguridad (CSP) que arya. Lo que la política bloquea se ve en la consola del navegador.
+
+## Subirlo
+
+1. `sim/.venv/Scripts/python scripts/publicar.py --subir` copia el paquete a arya por SSH y muestra su sha256.
+2. En arya, `publicar-linea.sh` (del repo `arya-web`) comprueba el sha256 y cambia la versión publicada. Pide la clave de administración, así que lo corre una persona. El comando exacto y cómo volver a la versión anterior están en el README de `arya-web`.
+
+La primera vez, además, hay que desplegar `arya-web` con la ruta `/linea` del Caddyfile.
