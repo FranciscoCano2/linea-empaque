@@ -40,7 +40,7 @@ const PASOS: Paso[] = [
     texto:
       '<p>El delta llena cuatro bandejas a la vez, en el orden que le convenga. Cuando una se completa, un empujador la pasa a la cinta y una horquilla sube la de repuesto.</p>' +
       '<p>Todas las bandejas salen de una sola torre, de a una, por la cinta de abajo. Las que vacía el SCARA se apilan en la otra punta y vuelven a la torre cuando quedan pocas.</p>',
-    probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra son los avisos de pocas bandejas; saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
+    probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra avisan cuando quedan pocas; saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
   },
   {
     titulo: 'Las bandejas en armado',
@@ -55,7 +55,7 @@ const PASOS: Paso[] = [
     titulo: 'Elegir qué ver',
     donde: '.universo',
     requiere: '.universo ul li',
-    texto: '<p>Cada opción de la lista es una corrida distinta: la línea completa, el modo pack, una parte sola o una parada de emergencia.</p>',
+    texto: '<p>Cada opción de la lista es una corrida distinta: la línea completa, otras formas de llegar o de acomodar las cajas, el modo pack o una parada de emergencia.</p>',
     probar: 'Tocá “Cambiar” para ver la lista. Al elegir otra corrida, esta ayuda se cierra.',
   },
   {
@@ -69,7 +69,7 @@ const PASOS: Paso[] = [
     donde: '.mando',
     texto:
       '<p>Pausá, cambiá la velocidad o arrastrá la barra para ir a cualquier momento. La barra espaciadora también pausa.</p>' +
-      '<p>Las marcas de la barra son sucesos: magenta, caja o pack rechazado; gris, caja de envío cerrada o palet completo; círculo rojo, parada de emergencia.</p>',
+      '<p>Las marcas de la barra son sucesos: magenta, caja o pack rechazado; gris, caja de envío cerrada o palet completo; rombo ámbar, quedan pocas bandejas en la torre; círculo rojo, parada de emergencia.</p>',
     probar: 'Saltá de un suceso a otro con los dos botones de al lado.',
   },
   {
@@ -106,7 +106,7 @@ const PASOS: Paso[] = [
     donde: '.acomodo',
     panel: 'acomodo',
     texto:
-      '<p>Antes de simular, un programa prueba las cajas (o los packs) en tres posiciones, acostadas, de canto y paradas, y calcula cuántos kits entran en la caja de envío en cada caso.</p>' +
+      '<p>Antes de simular, un programa prueba las cajas (o los packs) en tres posiciones, acostadas, de canto y paradas, y calcula cuántos kits entran en la caja de envío en cada caso. Un kit es lo que el delta arma en una bandeja.</p>' +
       '<p>La línea se arma para la que elige. Si van de canto, un volteador las gira 90° después de la balanza.</p>',
   },
   {

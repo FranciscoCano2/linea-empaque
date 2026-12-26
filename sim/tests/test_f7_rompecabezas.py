@@ -288,3 +288,24 @@ def test_una_caja_girada_es_de_c1_recien_cuando_suelta_s3(u):
         atras = x * math.cos(g) + y * abs(math.sin(g))
         de = lambda paso: mov._de_caja(caja, (mov.s3 + atras + paso, 0.0, mov.disp.z_cinta), R)
         assert de(-0.0002) == "entrada" and de(0.0002) == "c1"
+
+
+def test_los_carteles_no_hablan_de_kits():
+    """En un rompecabezas cada bandeja lleva lo que le tocó: ningún cartel del PLC puede decir «kit»."""
+    import ast
+    import re
+
+    from linea.guion.formato import en_bandejas
+    from linea.plc import estaciones
+    from linea.plc.senales import POR_NOMBRE
+
+    arbol = ast.parse(Path(estaciones.__file__).read_text(encoding="utf-8"))
+    docs = {ast.get_docstring(n, clean=False) for n in ast.walk(arbol)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))}
+    motivos = {n.value for n in ast.walk(arbol) if isinstance(n, ast.Constant) and isinstance(n.value, str)} - docs - {"kit"}
+    textos = motivos | {s.descripcion for s in POR_NOMBRE.values()} | {"lleva R1 al kit", "lleva R1 del pulmón al kit"}
+    con_kit = {t for t in textos if re.search(r"\bkits?\b", t)}
+    assert len(con_kit) > 12
+    assert not {t for t in con_kit if re.search(r"\bkits?\b", en_bandejas(t))}
+    assert en_bandejas("lleva R1 al kit") == "lleva R1 a la bandeja"
+    assert en_bandejas("El kit del puesto 3 está completo y espera pasar a C2") == "La bandeja del puesto 3 está completa y espera pasar a C2"

@@ -36,6 +36,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -605,7 +606,7 @@ def armar_linea(r) -> Guion:
 
     res = {"t_s": u.paso, "pos_m": RES_POS, "eje": RES_EJE}
     if r.senales is not None:
-        extra["plc"] = _plc_js(r)
+        extra["plc"] = _plc_js(r) if rc is None else carteles_en_bandejas(_plc_js(r))
     enc = {
         **extra,
         "version": VERSION_LINEA,
@@ -641,6 +642,36 @@ def _rompecabezas_js(r, rc) -> dict:
     if rc.regla == Planificado.nombre:
         out["armados"] = len(armados(rc.tablero))
     return out
+
+
+# En los rompecabezas no hay kits: cada bandeja lleva lo que le tocó. Los carteles del PLC lo dicen así
+EN_BANDEJAS = {
+    "falta un kit": "falta una bandeja llena",
+    "faltan kits": "faltan bandejas llenas",
+    "el kit no está completo": "la bandeja no está completa",
+    "los kits no están completos": "las bandejas no están completas",
+    "el kit está listo y C2 no puede avanzar": "la bandeja está lista y C2 no puede avanzar",
+    "pasa un kit a C2": "pasa una bandeja a C2",
+    "queda un kit sin tomar al final": "queda una bandeja sin vaciar al final",
+    "toma el kit": "toma las cajas de la bandeja",
+    "lleva el kit a la caja": "lleva las cajas a la caja de envío",
+    "vuelve a buscar otro kit": "vuelve a buscar más cajas",
+    "Hay un kit en la última bandeja y C2 está quieta": "Hay una bandeja llena al final de C2, que está quieta",
+    "La caja del puesto de carga tiene todos sus kits": "La caja del puesto de carga está llena",
+}
+
+
+def en_bandejas(texto: str) -> str:
+    texto = EN_BANDEJAS.get(texto, texto)
+    texto = re.sub(r"^(lleva .+) al kit$", r"\1 a la bandeja", texto)
+    return re.sub(r"^El kit del puesto (\d+) está completo", r"La bandeja del puesto \1 está completa", texto)
+
+
+def carteles_en_bandejas(plc: dict) -> dict:
+    """La sección `plc` de un rompecabezas, con los mismos tiempos y los carteles sin kits."""
+    return {**plc,
+            "estaciones": [{**e, "cambios": [[t, est, en_bandejas(m)] for t, est, m in e["cambios"]]} for e in plc["estaciones"]],
+            "senales": [{**s, "descripcion": en_bandejas(s["descripcion"])} for s in plc["senales"]]}
 
 
 def _plc_js(r) -> dict:

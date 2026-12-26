@@ -33,7 +33,7 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Corridas largas de los ganadores y comparación con la configuración actual (agente: sonnet)
 - [x] Universos rompecabezas: algoritmo, placa del SCARA, criterio y panel de bandejas (agente: opus)
 - [x] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
-- [ ] Catálogo final y textos (agente: sonnet)
+- [x] Catálogo final y textos (agente: sonnet)
 - [ ] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)
 
@@ -149,6 +149,16 @@ Ahora la bisagra no tiene tope, porque el recorrido lo pone el PLC, y lleva la i
 | Terminan de canto | todas | todas |
 
 La medición de F5 sobre el tiempo de giro tenía el mismo error. Repetida, con 0,6 s la caja más alta se balancea 0,2° como máximo, con fricción de 0,4 a 0,9. El giro baja de 0,8 a 0,6 s y la entrada libera una caja cada 1,7 s en vez de 1,9: por eso la línea pasa de 8,8 kits por minuto a más de 10.
+
+### Los textos (26/12/2026)
+
+En los cuatro universos de rompecabezas, los carteles de las estaciones ya no dicen «kit»: cada bandeja lleva lo que le tocó, y así lo dicen («lleva R5 a la bandeja», «faltan bandejas llenas»). El cambio está en el exportador del guion (`carteles_en_bandejas`), que no toca los movimientos.
+
+Los guiones ya calculados se reescribieron con esa misma función, sin volver a simular. El control es Parada de emergencia, recalculada entera. La ayuda explica qué es un kit y qué marca el rombo ámbar.
+
+## Publicación
+
+El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
 
 ## Fuera de alcance
 
