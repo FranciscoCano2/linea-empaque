@@ -30,6 +30,7 @@ from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
 
 GUIONES = RAIZ / "salidas" / "guiones"
 DESTINO = RAIZ / "salidas" / "publicar"
+VIDEO = RAIZ / "docs" / "media" / "linea.mp4"  # el del README: GitHub no lo reproduce, la demo sí
 SERVIDOR = "arya"
 PUERTO = 8090
 # la misma política que manda Caddy en arya: lo que acá se bloquea, allá también
@@ -83,6 +84,7 @@ def armar() -> Path:
     shutil.copytree(RAIZ / "web" / "dist", sitio, dirs_exist_ok=True)
     for c in cat:
         shutil.copyfile(GUIONES / f"{c['nombre']}.guion", sitio / f"{c['nombre']}.guion")
+    shutil.copyfile(VIDEO, sitio / VIDEO.name)
     (sitio / "catalogo.json").write_text(json.dumps(cat, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     (sitio / "version.txt").write_text(version() + "\n", encoding="utf-8", newline="\n")
     total = sum(p.stat().st_size for p in sitio.rglob("*") if p.is_file())
