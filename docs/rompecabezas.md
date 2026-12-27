@@ -75,7 +75,7 @@ En las dos primeras columnas la bandeja sale solo cuando está completa. En la �
 
 ## Resultados (25/12/2026)
 
-Corridas de 13 minutos con física, medidas con `scripts/criterio_torre.py`:
+Corridas de 13 minutos con física, medidas con `scripts/criterio_torre.py`. Son anteriores a C4; los valores de los guiones publicados están en `docs/fase-7.md`:
 
 | | Rompecabezas, 3 corridas | Rachas, 2 corridas | Sin planificar, 1 corrida |
 | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Corridas de 13 minutos con física, medidas con `scripts/criterio_torre.py`:
 Esos efectos salen de los huecos y no del robot, así que el criterio los informa aparte:
 
 - Las cajas de la capa de arriba no cuentan para el lugar, la caída ni la inclinación.
-- Las de abajo se miden como las dejó el SCARA, 0,3 s después de soltarlas, y se dice cuánto las corren las que caen después: hasta 2,93 mm.
+- Las de abajo se miden como las dejó el SCARA, 0,3 s después de soltarlas, y se dice cuánto las corren las que caen después: hasta 3,35 mm en el guion publicado.
 - Los roces de una caja que se vuelca con la placa se cuentan en la misma fila, pero no como choque. Cualquier otro contacto del SCARA sigue siendo un choque.
 
 En los universos planificados no cambia nada: se miden todas las cajas y cualquier contacto es un choque.

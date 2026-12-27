@@ -1,4 +1,5 @@
 // Criterio de cierre de F3: en 200 instantes repartidos, lo que muestra la HMI coincide con el guion.
+// Desde F7 mira también la torre de bandejas y el panel de las bandejas en armado.
 // Con el servidor de desarrollo abierto, en la consola del reproductor:
 //   (await import('/pruebas/hmi.js')).comparar()
 // Lo esperado se calcula acá recorriendo el encabezado, sin usar el código del reproductor. Los
@@ -40,8 +41,32 @@ export function comparar(cuantos = 200) {
       const cajas = [...escena.cajasPack.values()].reduce((s, im) => s + im.count, 0);
       igual(t, 'packs dibujados', [cajas, escena.film.count], [enteros.reduce((s, p) => s + p.cajas.length, 0), enteros.length + rotas.length]);
     }
-    if (enc.delta) cuentas.push(hasta(enc.kits, t, (k) => k[0]), enc.kits.filter((k) => k[0] <= t && k[0] > t - 60).length);
+    if (enc.rompecabezas) {
+      // cada bandeja que salió, con las cajas que entraron en su puesto desde la salida anterior
+      const { cajas, salidas, modulos, puestos } = enc.rompecabezas;
+      const anterior = (k, s) => Math.max(-1, ...salidas.filter((o) => o[1] === k && o[0] < s).map((o) => o[0]));
+      const salieron = salidas.filter((s) => s[0] <= t);
+      const armadas = salieron.map(([s, k]) => cajas.filter((c) => c[1] === k && c[0] <= s && c[0] > anterior(k, s)));
+      cuentas.push(salieron.length, new Set(armadas.map((a) => a.map((c) => c.slice(2, 6).join()).sort().join(' '))).size);
+      const llena = (a) => a.reduce((s, c) => s + c[5] * c[6], 0) === modulos[0] * modulos[1];
+      const n = salieron.length;
+      const llenas = armadas.filter(llena).length;
+      const dice = document.querySelector('.en-armado p').textContent;
+      igual(t, 'llenas', n === 0 ? /ninguna/.test(dice) : llenas === n ? /llenas?\.$/.test(dice) && !/ocupan/.test(dice) : dice.startsWith(`Salieron ${n} y ${llenas === 1 ? 'una' : llenas || 'ninguna'} `), true);
+      // lo dibujado en cada puesto; la que sale queda a la vista 1,1 s
+      const enPuesto = Array.from({ length: puestos }, (_, k) => {
+        const reciente = salieron.find((s) => s[1] === k && t < s[0] + 1.1);
+        const desde = reciente ? anterior(k, reciente[0]) : anterior(k, t + 1e-9);
+        return cajas.filter((c) => c[1] === k && c[0] > desde && c[0] <= t).map((c) => c[2]).sort().join();
+      });
+      igual(t, 'bandejas en armado', [...document.querySelectorAll('.en-armado svg')].map((s) => [...s.querySelectorAll('text')].map((x) => x.textContent).sort().join()), enPuesto);
+    } else if (enc.delta) cuentas.push(hasta(enc.kits, t, (k) => k[0]), enc.kits.filter((k) => k[0] <= t && k[0] > t - 60).length);
     if (enc.final) cuentas.push(hasta(enc.final.cierres_s, t), hasta(enc.final.palets_s, t));
+    if (enc.torre) {
+      const quedan = enc.torre.bandejas.filter((b) => b[0] <= t).at(-1)[1];
+      cuentas.push(quedan);
+      igual(t, 'alerta de la torre', document.querySelector('.cuentas .alerta') !== null, quedan <= enc.torre.aviso);
+    }
     igual(t, 'contadores', texto('.cuentas dd'), cuentas.map(String));
     const est = enc.plc.estaciones.map((e) => e.cambios.filter((c) => c[0] <= t).at(-1));
     igual(t, 'estados', texto('button.fila .estado'), est.map((c) => NOMBRE[c[1]]));
