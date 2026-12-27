@@ -36,7 +36,7 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Catálogo final y textos (agente: sonnet)
 - [x] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [x] README con GIF y video corto (se hizo en la sesión principal)
-- [ ] Tarjeta en el portfolio (agente: haiku)
+- [x] Tarjeta en el portfolio (se hizo en la sesión principal)
 
 ## La secuencia de cajas (24/12/2026)
 
@@ -215,9 +215,9 @@ Con el arreglo se recalcularon y midieron otra vez los siete universos. **Los si
 
 ## Publicación
 
-**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `1eb9511b3d`, con C4). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
+**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `943b408a95`, con C4 y el video). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
 
-Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Falta el enlace desde el portfolio y medir los fps en un celular.
+Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Desde el 26/12/2026 el inicio del portfolio tiene una tarjeta que lleva a la demo, en español y en inglés, y Arya sabe explicarla. Falta medir los fps en un celular.
 
 ## Fuera de alcance
 
