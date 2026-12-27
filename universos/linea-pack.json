@@ -65,6 +65,10 @@
         "velocidad_m_s": 0.5,
         "aceleracion_m_s2": 1.5
       }
+    },
+    "c4": {
+      "acumulacion": true,
+      "velocidad_m_s": 0.5
     }
   },
   "formatos": {
@@ -197,7 +201,6 @@
   "encajonado": {
     "kits_por_caja": 2,
     "puesto_carga": 1,
-    "puesto_cierre": 2,
     "t_cierre_s": 2.0,
     "capas_palet": 1,
     "cajas_cerradas": 24,

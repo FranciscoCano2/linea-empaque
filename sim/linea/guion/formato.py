@@ -429,6 +429,9 @@ def armar_linea(r) -> Guion:
         for k, nz in enumerate(disp.acumuladoras["c1"].zonas):
             motores[nz] = {"rampa_m_s2": r.acumulacion.rampa, "inicial": 1,
                            "movimientos": [[_r(t), anda] for t, z, anda in r.acumulacion.movimientos if z == k]}
+    if r.final is not None:
+        for nz, z in zip(disp.acumuladoras["c4"].zonas, r.final.zonas_c4):
+            motores[nz] = {"rampa_m_s2": z.rampa, "inicial": 0, "movimientos": [[_r(t), anda] for t, anda in z.motor]}
     if r.retorno is not None:
         motores[disp.retorno.cinta] = {"rampa_m_s2": r.retorno.rampa, "inicial": 0,
                                        "movimientos": [[_r(t), anda] for t, anda in r.retorno.movimientos]}

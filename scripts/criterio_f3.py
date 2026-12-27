@@ -158,7 +158,16 @@ class Movimiento:
             return "formadora"
         c3 = self.disp.cintas["c3"]
         en_c3 = 0 <= c3.avance(p) <= c3.largo and abs(p[1] - c3.desde[1]) < c3.ancho / 2 and p[2] < self.disp.z_cinta + 0.06
-        return "c3" if en_c3 and a.estado == "linea" else None
+        if a.estado != "linea":
+            return None
+        if en_c3:
+            return "c3"
+        # C4: su primera zona es de la cerradora, que recibe la caja en el avance de C3
+        for k, n in enumerate(self.disp.acumuladoras["c4"].zonas):
+            z = self.disp.cintas[n]
+            if 0 <= z.avance(p) <= z.largo and abs(p[1] - z.desde[1]) < z.ancho / 2 and p[2] < self.disp.z_cinta + 0.06:
+                return "c4" if k else ("cerradora", "c3")
+        return None
 
     def __call__(self, t, m, d, activas, soportes=()) -> None:
         self.k += 1

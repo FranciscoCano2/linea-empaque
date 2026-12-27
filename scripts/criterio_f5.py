@@ -50,7 +50,7 @@ class MiradaPalet(Mirada):
     su palet, también mientras el palet lleno sale, y cuánto se inclinan las cajas de producto."""
 
     ROBOT = "paletizador"
-    DESTINOS = ("c3", "palet_")
+    DESTINOS = ("c4_", "rodillo_c4_", "palet_")      # C4 con sus rodillos de punta: la caja para a 16 mm del último
     CADA_INCLINACION = 5
     ASIENTO = 1.0                    # s después de soltarla: recién ahí se mide dónde quedó
 

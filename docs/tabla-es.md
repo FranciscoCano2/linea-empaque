@@ -213,11 +213,25 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | --- | --- | --- |
 | `cerradora_marcha` | DO | Ciclo de cierre en curso |
 
+## C4
+
+| Señal | Clase | Descripción |
+| --- | --- | --- |
+| `c4_libre` | M | La primera zona de C4, la de la cerradora, está vacía: C3 puede avanzar |
+| `c4_zona_1` | DI | Haz al final de la zona 1 de C4 |
+| `c4_zona_2` | DI | Haz al final de la zona 2 de C4 |
+| `c4_zona_3` | DI | Haz al final de la zona 3 de C4 |
+| `c4_zona_4` | DI | Haz al final de la zona 4 de C4 |
+| `c4_motor_1` | DO | Motor de la zona 1 de C4 |
+| `c4_motor_2` | DO | Motor de la zona 2 de C4 |
+| `c4_motor_3` | DO | Motor de la zona 3 de C4 |
+| `c4_motor_4` | DO | Motor de la zona 4 de C4 |
+
 ## Paletizador
 
 | Señal | Clase | Descripción |
 | --- | --- | --- |
-| `caja_en_descarga` | M | Hay una caja cerrada en el último puesto y C3 está quieta |
+| `caja_en_descarga` | M | Hay una caja cerrada al final de C4, quieta |
 | `paletizador_vacio` | DO | Vacío de la herramienta del paletizador |
 | `paletizador_tomada` | DI | Vacuostato del paletizador: tiene una caja |
 | `palet_completo` | M | El palet tiene todas sus cajas |

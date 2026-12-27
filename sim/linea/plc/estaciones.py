@@ -369,27 +369,40 @@ PASOS_PALETIZADOR = {
 }
 
 
-def c3(final, perfil, scara):
+def c3(final, perfil, scara, cierre):
     def mirar(t: float) -> tuple[str, str]:
         if perfil.en_movimiento(t):
             return TRABAJANDO, "avanza un puesto"
         if not scara.llena and final.c3[final.puesto_carga]:
             return ESPERA, "la caja no está llena"
-        if final.c3[-1]:
-            return BLOQUEADA, "hay una caja sin paletizar al final"
-        if final.c3[final.puesto_cierre] == "abierta":
-            return ESPERA, "la cerradora no terminó"
+        if not cierre.libre:
+            return BLOQUEADA, "la cerradora está ocupada"
         return ESPERA, "falta una caja armada"
     return mirar
 
 
-def cerradora(final):
+PASOS_CERRADORA = {
+    "libre": (ESPERA, "falta una caja llena"),
+    "recibiendo": (TRABAJANDO, "entra una caja"),
+    "cerrando": (TRABAJANDO, "cierra una caja"),
+    "espera_lugar": (BLOQUEADA, "C4 no tiene lugar"),
+    "entregando": (TRABAJANDO, "sale la caja cerrada"),
+}
+
+
+def c4(cinta):
+    """Las zonas que siguen a la cerradora."""
+    zonas = cinta.zonas[1:]
+
     def mirar(t: float) -> tuple[str, str]:
-        if final.cierre_desde is not None:
-            return TRABAJANDO, "cierra una caja"
-        if final.c3[final.puesto_cierre] == "cerrada":
-            return BLOQUEADA, "la caja cerrada espera que C3 avance"
-        return ESPERA, "falta una caja llena"
+        for z in zonas:
+            if z.motivo_falla:
+                return FALLA, z.motivo_falla
+        if any(z.vel > 0.0 for z in zonas):
+            return TRABAJANDO, "lleva una caja al paletizador"
+        if any(z.carga for z in zonas):
+            return BLOQUEADA, "espera al paletizador"
+        return ESPERA, "falta una caja cerrada"
     return mirar
 
 

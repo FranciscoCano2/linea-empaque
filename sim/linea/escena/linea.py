@@ -759,7 +759,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
                     real = tr.avance(d.xpos[a.cuerpo.body])
                     if a.pieza.aparece < t - 1e-9 and ind["k"] > 0 and puesto > 0:
                         errores_indexado.append((nombre_c, real - (ind["s0"] + puesto * ind["paso"])))
-                    if puesto == ind["puestos"] - 1 and encaj is not None:
+                    if puesto == ind["puestos"] - 1 and encaj is not None and nombre_c == "c3":
+                        encaj.en_c4.append(a)            # la caja llena pasa a C4 en este avance
+                    elif puesto == ind["puestos"] - 1 and encaj is not None:
                         # la bandeja vacía sigue al elevador y entra la que esperaba en el otro
                         resto = len(_sobre(d, a, [x for x in activas if x.estado == "suelta"], ind["sop"]))
                         siguen_s.append([encaj.circuito.cambiar_en_c2(a, resto), 0])
@@ -790,7 +792,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             if k == 0 and u.encajonado.kits_iniciales:
                 kits_iniciales(t)
             # 1c. encajonado y paletizado: PLC y poses de las herramientas
-            encaj.mover(k, t, tm, ritmo, d, activas, k % cada == 0)
+            encaj.mover(k, t, tm, ritmo, d, activas, k % cada == 0, [haces[n].estado for n in disp.acumuladoras["c4"].sensores])
             if any(a.estado == "encajada" for a in activas):
                 activas = [a for a in activas if a.estado != "encajada"]
 
@@ -1055,6 +1057,9 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             for nombre_c, sec in ((disp.agrupadora.carril, agrup.carril), (disp.agrupadora.grupo, agrup), (disp.agrupadora.tunel, tunel),
                                   (disp.agrupadora.revision, rev)):
                 por_nombre[nombre_c].velocidad = sec.avanzar(dtm) * ritmo
+        if encaj is not None:
+            for n_c, z in zip(disp.acumuladoras["c4"].zonas, encaj.c4.zonas):
+                por_nombre[n_c].velocidad = z.avanzar(dtm) * ritmo
         if por_puestos:
             for n_c, v_c in encaj.circuito.velocidades(tm + 0.5 * dtm).items():
                 por_nombre[n_c].velocidad = v_c * ritmo

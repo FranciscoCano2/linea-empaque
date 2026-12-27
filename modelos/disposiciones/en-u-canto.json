@@ -59,6 +59,11 @@
       "zonas": {
         "rampa_m_s2": 1.5
       }
+    },
+    "c4": {
+      "zonas": {
+        "sensor_antes_del_fin_mm": 100
+      }
     }
   },
   "camara1_mm": [

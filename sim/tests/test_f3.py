@@ -214,25 +214,23 @@ def test_estados_del_delta():
 
 
 def _final(c3: list[str]) -> Final:
-    f = Final(5, 2, 4, 1, 2, 2.0)
+    f = Final(5, 2, 2, 1)
     f.c3 = c3
     return f
 
 
-def test_estados_de_c3_y_la_cerradora():
-    perfil, scara = NS(en_movimiento=lambda t: False), NS(llena=False)
-    f = _final(["abierta", "abierta", "", ""])
-    c3, ce = est.c3(f, perfil, scara), est.cerradora(f)
-    assert c3(0) == (ESPERA, "la caja no está llena") and ce(0) == (ESPERA, "falta una caja llena")
+def test_estados_de_c3():
+    perfil, scara, cierre = NS(en_movimiento=lambda t: False), NS(llena=False), NS(libre=False)
+    f = _final(["abierta", "abierta"])
+    c3 = est.c3(f, perfil, scara, cierre)
+    assert c3(0) == (ESPERA, "la caja no está llena") and not f.c3_puede(False, True)
     scara.llena = True
-    f.c3 = ["abierta", "abierta", "", "cerrada"]
-    assert c3(0)[0] == BLOQUEADA
-    f.c3 = ["abierta", "abierta", "abierta", ""]
-    assert c3(0) == (ESPERA, "la cerradora no terminó") and not f.c3_puede(True)
-    assert not f.cerrar(1.0, True) and ce(1.0)[0] == TRABAJANDO
-    assert f.cerrar(3.0, True) and ce(3.0)[0] == BLOQUEADA and f.c3_puede(True)
-    f.c3 = ["", "abierta", "", ""]
-    assert c3(0) == (ESPERA, "falta una caja armada") and not f.c3_puede(True)
+    assert c3(0) == (BLOQUEADA, "la cerradora está ocupada") and not f.c3_puede(True, False)
+    cierre.libre = True
+    f.c3 = ["", "abierta"]
+    assert c3(0) == (ESPERA, "falta una caja armada") and not f.c3_puede(True, True)
+    f.c3 = ["abierta", "abierta"]
+    assert f.c3_puede(True, True) and f.c3_indexa() == "abierta" and f.c3 == ["", "abierta"]
     perfil.en_movimiento = lambda t: True
     assert c3(0)[0] == TRABAJANDO
 

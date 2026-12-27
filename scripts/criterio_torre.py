@@ -38,6 +38,7 @@ from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador.parametros import aplicar  # noqa: E402
 from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
+from linea.plc.estaciones import BLOQUEADA  # noqa: E402
 
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
 CAJAS_MIN = 30.0                     # cajas por minuto con el rompecabezas: las de esos 10 kits de tres
@@ -151,6 +152,22 @@ def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[
     ]
 
 
+def filas_c4(u, r) -> list[tuple]:
+    """Lo que tarda una caja de envío desde que C3 la suelta hasta que la toma el paletizador."""
+    salidas = [r.reloj.real(t) for t in r.inicios_indexado["c3"]]
+    tomas = {i: t for t, tipo, i in r.final.robots[1].eventos if tipo == "toma"}
+    demoras = sorted(tomas[cerrada] - max(s for s in salidas if s < t) for t, _, cerrada in r.final.cierres if cerrada in tomas)
+    c3 = next(e for e in r.estaciones if e.nombre == "c3").cambios
+    frenada = sum(b - a for (a, estado, _), b in zip(c3, [*(c[0] for c in c3[1:]), u.duracion]) if estado == BLOQUEADA)
+    medio, error = demoras[len(demoras) // 2] if demoras else math.nan, r.contadores["final_c4_error_mm"]
+    return [
+        ("Una caja llena llega al robot en menos de 10 s", f"{coma(medio, 1)} s la del medio, {coma(demoras[-1] if demoras else math.nan, 1)} s la que más; {len(demoras)} cajas",
+         medio < 10 if demoras else None),
+        ("Nada de C4 en adelante frena a C3", f"{coma(frenada, 1)} s frenada", frenada == 0 if demoras else None),
+        ("Cada caja de envío para en su lugar en C4 (< 1,5 mm)", f"{coma(error)} mm", error < C2_MAX if demoras else None),
+    ]
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -191,6 +208,7 @@ def main() -> int:
         ("Estados", "Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {coma(v[0], 3)} s)" for n, v in mal.items())
          or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),
         *(("SCARA", *x) for x in filas_scara(u, disp, scara, r)),
+        *(("C4", *x) for x in filas_c4(u, r)),
         *(("Palet", *x) for x in filas_paletizador(u, palet, r, frozenset(i for i, c in scara.cajas.items() if c.get("arriba")))),
         *(("Parada", a.removeprefix("Parada: ").capitalize(), b, c) for a, b, c in (filas_parada(u, quietud, r) if u.paradas else ())),
         ("Guion", "Menos de 0,5 MB por minuto", f"{coma(mb, 3)} MB", mb < 0.5),
