@@ -35,7 +35,8 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Decidir qué universos de la planta anterior quedan y rehacer los que queden (agente: opus)
 - [x] Catálogo final y textos (agente: sonnet)
 - [x] Script de build y despliegue de archivos estáticos (agente: sonnet)
-- [ ] README con GIF, video corto y tarjeta en el portfolio (agente: haiku)
+- [x] README con GIF y video corto (se hizo en la sesión principal)
+- [ ] Tarjeta en el portfolio (agente: haiku)
 
 ## La secuencia de cajas (24/12/2026)
 
