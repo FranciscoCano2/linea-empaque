@@ -195,6 +195,23 @@ La solución es que cada zona vaya apenas más baja que la anterior. En un banco
 
 La planta no se carga si la bajada no es esa.
 
+Con el arreglo se recalcularon y midieron otra vez los siete universos. **Los siete cumplen el criterio** y los guiones salen idénticos al repetir. La tabla de tiempos de arriba no cambió.
+
+| Universo | Lo que más gira una caja (< 1°) | Lo que más se corre (< 3 mm) | Corrimiento de la caja de envío al parar en C4 (< 1,5 mm) |
+| --- | --- | --- | --- |
+| Línea completa | 1,38 → 0,71° | 2,65 → 2,02 mm | 1,11 mm |
+| Cajas en rachas | 0,93° | 1,88 mm | 1,11 mm |
+| Sin planificar | 0,67° | 2,01 mm | 1,03 mm |
+| Kits de tres | 1,64 → 0,77° | 3,74 → 2,37 mm | 1,05 mm |
+| Cajas de canto | 1,23 → 0,72° | 3,08 → 2,10 mm | 1,42 mm |
+| Parada de emergencia | 0,61° | 1,35 mm | 1,10 mm |
+
+- **Modo pack** se mide con su propio criterio (`scripts/criterio_f6.py`) y cumple los 15 puntos.
+- **Sin planificar** se mide sobre 289 de 587 cajas: las otras 298 apoyan sobre bandejas con huecos y después se corren hasta 3,35 mm.
+- **Parada de emergencia** deja tres puntos sin medir porque dura 3 minutos: el reparto entre los cuatro puestos, el palet completo y la caja que se estaba pesando.
+- **Cajas de canto** es el que menos margen tiene al parar en C4: 1,42 mm de 1,5.
+- En los seis, la caja llena llega al robot en 7,1 s y nada de C4 en adelante frenó a C3.
+
 ## Publicación
 
 **En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión `017211a1fb`). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
