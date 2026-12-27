@@ -4,7 +4,7 @@ Una línea de fin de empaque farmacéutico completa, simulada con física: pesa 
 
 [![La línea trabajando: el delta arma bandejas, el SCARA las encajona y el paletizador apila las cajas](docs/media/linea.gif)](https://arya.tail6c6463.ts.net/linea/)
 
-**[Abrir la demo](https://arya.tail6c6463.ts.net/linea/)** · [Video de 45 segundos](docs/media/linea.mp4)
+**[Abrir la demo](https://arya.tail6c6463.ts.net/linea/)** · [Video de 45 segundos](https://arya.tail6c6463.ts.net/linea/linea.mp4)
 
 La demo anda en el navegador, también en el celular. Se puede mover la cámara, adelantar el tiempo y ver qué hace cada estación y por qué espera.
 
@@ -44,7 +44,7 @@ Hay 1.683 formas de llenar una bandeja. El algoritmo elige la caja, la bandeja, 
 | Guion | Formato propio | Lo que pasó en la corrida, en menos de 0,1 MB por minuto. La misma configuración da siempre el mismo archivo, byte a byte |
 | `web/` | TypeScript y three.js | Lee el guion, interpola, calcula la cinemática directa y dibuja la línea y la mesa de control |
 
-**Qué está simplificado.** Los robots son genéricos y siguen su trayectoria sin simular los motores. El plegado del cartón y el film termocontraído no se ven. La cámara que revisa los packs está emulada: la visión con IA es la próxima etapa.
+**Qué está simplificado.** Los robots son genéricos y siguen su trayectoria sin simular los motores. El cartón pasa de plancha a caja dentro del túnel, sin plegarse, y el film de los packs no se encoge. La cámara que revisa los packs está emulada: la visión con IA es la próxima etapa.
 
 ## Correrlo
 

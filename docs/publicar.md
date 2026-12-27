@@ -8,9 +8,10 @@ La demo es un sitio estático: el reproductor y los guiones del catálogo. Se ar
 sim/.venv/Scripts/python scripts/publicar.py
 ```
 
-Deja el sitio en `salidas/publicar/linea` y el paquete en `salidas/publicar/linea.tar.gz` (unos 6 MB). No arma nada si falta un guion del catálogo o si un universo cambió después de calcularlo.
+Deja el sitio en `salidas/publicar/linea` y el paquete en `salidas/publicar/linea.tar.gz` (unos 14 MB, más de la mitad del video). No arma nada si falta un guion del catálogo o si un universo cambió después de calcularlo.
 
 - Van solo los guiones del catálogo, no todo `salidas/guiones/`.
+- El video del README (`docs/media/linea.mp4`) va incluido y queda en `/linea/linea.mp4`: GitHub no lo reproduce, solo deja bajarlo.
 - `version.txt` lleva el commit del que salió. Si había cambios sin commit, termina en `-modificado` y no se deja subir.
 
 ## Probarlo
