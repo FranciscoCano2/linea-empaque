@@ -156,6 +156,15 @@ class MiradaPalet(Mirada):
                 self.vaiven[f] = max(self.vaiven.get(f, 0.0), g)
 
 
+def fila_volteador(mira: MiradaPalet, r) -> tuple:
+    """Que ninguna caja llegue a C1 sin girar: esas no cuentan en «ninguna vuelca»."""
+    f, volt, mal = coma, r.volteador, [i for i, g in mira.en_c1.items() if g > VUELCA]
+    if volt is None:
+        return "El volteador pone de canto todas", NO_VA, NO_VA
+    return ("El volteador pone de canto todas", f"{volt.volteadas} cajas, {volt.fallas} fallas; vaivén " + ", ".join(f"{k} {f(v, 1)}°" for k, v in sorted(mira.vaiven.items())),
+            not volt.fallas and not mal and volt.volteadas >= len(mira.en_c1) > 0)
+
+
 def filas_paletizador(u, mira: MiradaPalet, r, caen: frozenset[int] = frozenset()) -> list[tuple]:
     """El criterio del paletizador, el palet y las cajas sobre una corrida: qué se pide, lo medido y si cumple.
     `caen`: las que el SCARA apoya sobre bandejas con huecos, donde es esperable que se inclinen."""
@@ -216,7 +225,7 @@ def main() -> int:
     sha = hashlib.sha256(datos).hexdigest()
     ref = RAIZ / "salidas" / "guiones" / f"{u.nombre}.guion"
     igual = NO_VA if corta else None if not ref.exists() else hashlib.sha256(ref.read_bytes()).hexdigest() == sha
-    f, cont, volt = coma, r.contadores, r.volteador
+    f, cont = coma, r.contadores
 
     volcadas = {i: x for i, x in mira.inclina.items() if x[0] > VUELCA}
     mal = [i for i, g in mira.en_c1.items() if g > VUELCA]            # en C1, volcadas o sin girar
@@ -232,8 +241,7 @@ def main() -> int:
         ("La línea lo respeta", f"{u.encajonado.kits_por_caja} kits por caja de envío; {len(mira.en_c1) - len(mal)} de {len(mira.en_c1)} cajas llegan bien puestas a C1",
          u.encajonado.kits_por_caja == kits[elegida] and not mal if mira.en_c1 else None),
         *filas_paletizador(u, mira, r),
-        ("El volteador pone de canto todas", NO_VA if volt is None else f"{volt.volteadas} cajas, {volt.fallas} fallas; vaivén "
-         + ", ".join(f"{k} {f(v, 1)}°" for k, v in sorted(mira.vaiven.items())), NO_VA if volt is None else not volt.fallas and not mal and volt.volteadas >= len(mira.en_c1) > 0),
+        fila_volteador(mira, r),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
         ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
         ("Guion idéntico al repetir", sha[:16], igual),

@@ -1,7 +1,7 @@
 """Referencia de movimientos: que un cambio no altere cómo se mueve la línea sin querer.
 
-La vigente se fijó al cerrar F6: suma `linea-pack` y lo demás se mueve igual que en F5. Los `linea-*` tienen
-la de los cilindros del SCARA.
+La vigente se fijó al cerrar F7: los de F1 se mueven igual que en F6; los demás cambiaron por la secuencia de cajas
+que no depende de los rechazos, la torre única y C4.
 
 La huella de un guion es el sha256 de todo lo que se mueve o se mide: claves de cajas y robots,
 piezas, cintas, mecanismos, flancos, pesajes, kits y final de línea. Quedan afuera la sección
@@ -25,7 +25,7 @@ sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.guion.formato import VERSION_LINEA, Guion  # noqa: E402
 
-REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f6.json"
+REFERENCIA = RAIZ / "sim" / "tests" / "datos" / "movimientos-f7.json"
 FUERA = ("plc", "metricas", "acomodo")
 
 
@@ -54,7 +54,7 @@ def main() -> int:
         print(f"referencia de {len(huellas)} universos en {args.referencia}")
         return 0
     ref = json.loads(args.referencia.read_text(encoding="utf-8"))
-    ultimo = max((p for c in ("sim/linea", "modelos", "universos") for p in (RAIZ / c).rglob("*") if p.suffix in (".py", ".json", ".xml")),
+    ultimo = max((p for c in ("sim/linea", "modelos", "universos") for p in (RAIZ / c).rglob("*") if p.suffix in (".py", ".json", ".xml") and p.name != "parametros.py"),      # la búsqueda no cambia lo que hace la línea
                  key=lambda p: p.stat().st_mtime)
     distintos = viejos = 0
     for n, h in huellas.items():

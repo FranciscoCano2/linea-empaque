@@ -34,12 +34,13 @@ from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.encajonado import EJES_SCARA  # noqa: E402
-from linea.plc.estaciones import FALLA  # noqa: E402
+from linea.plc.estaciones import BLOQUEADA, FALLA  # noqa: E402
 
 CAIDA_MAX, V_MAX = 1e-3, 0.15        # m y m/s, al dejar una caja
 LUGAR_MAX, GIRO_MAX = 3e-3, 1.0      # m y grados, dentro de la caja de envío
 ASENTADA = 0.3                       # s después de soltarla en que se mira cómo la dejó el SCARA
 LUZ_MIN = 0.010                      # m entre el SCARA y lo que no toca
+C2_MAX = 1.5                         # mm, una bandeja o caja de envío respecto de su lugar en C2, C3 y C4
 RITMO_MIN = 10.0                     # kits por minuto
 RITMO_DE = "linea-suelto"            # la consigna de F4 lo pide ahí; los demás tienen otra entrada de cajas
 EJES = ("θ1", "θ2", "h", "θ4")
@@ -295,6 +296,22 @@ def filas_scara(u, disp, mira: Mirada, r) -> list[tuple]:
          mira.luz["scara"][0] >= LUZ_MIN if mira.mide["scara"] else None),
         ("El kit que lleva, también", luces["carga"], mira.luz["carga"][0] >= LUZ_MIN if mira.mide["carga"] else None),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
+    ]
+
+
+def filas_c4(u, r) -> list[tuple]:
+    """Lo que tarda una caja de envío desde que C3 la suelta hasta que la toma el paletizador."""
+    salidas = [r.reloj.real(t) for t in r.inicios_indexado["c3"]]
+    tomas = {i: t for t, tipo, i in r.final.robots[1].eventos if tipo == "toma"}
+    demoras = sorted(tomas[cerrada] - max(s for s in salidas if s < t) for t, _, cerrada in r.final.cierres if cerrada in tomas)
+    c3 = next(e for e in r.estaciones if e.nombre == "c3").cambios
+    frenada = sum(b - a for (a, estado, _), b in zip(c3, [*(c[0] for c in c3[1:]), u.duracion]) if estado == BLOQUEADA)
+    medio, error = demoras[len(demoras) // 2] if demoras else math.nan, r.contadores["final_c4_error_mm"]
+    return [
+        ("Una caja llena llega al robot en menos de 10 s", f"{coma(medio, 1)} s la del medio, {coma(demoras[-1] if demoras else math.nan, 1)} s la que más; {len(demoras)} cajas",
+         medio < 10 if demoras else None),
+        ("Nada de C4 en adelante frena a C3", f"{coma(frenada, 1)} s frenada", frenada == 0 if demoras else None),
+        ("Cada caja de envío para en su lugar en C4 (< 1,5 mm)", f"{coma(error)} mm", error < C2_MAX if demoras else None),
     ]
 
 

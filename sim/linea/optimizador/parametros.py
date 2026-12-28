@@ -4,8 +4,9 @@ Un candidato es un juego de valores para los `PARAMETROS`; todo lo demás sale d
 semillas, siempre las mismas para todos los candidatos: la caja número k es igual en todos (`generador.Tandas`).
 
 De cada corrida sale:
-  - **ritmo:** kits por minuto después del arranque. Es el menor de dos: lo que arma el delta y lo que encajona el SCARA.
-    Si uno se atrasa respecto del otro, manda el más lento.
+  - **ritmo:** kits por minuto después del arranque; cajas por minuto donde cada bandeja lleva una cantidad distinta (los
+    rompecabezas y los packs). Es el menor de dos: lo que arma el delta y lo que encajona el SCARA. Si uno se atrasa
+    respecto del otro, manda el más lento.
   - **fallas:** lo que hace inaceptable a la configuración, con los mismos límites que `scripts/criterio_torre.py`, salvo la
     inclinación, que es más exigente. Un candidato con una sola falla en cualquier semilla no sirve, por rápido que sea.
   - **uso:** qué parte del tiempo pasa cada estación en cada estado. Dice cuál es la que limita.
@@ -19,7 +20,9 @@ import copy
 import dataclasses
 import math
 
-VERSION = 4                          # de lo que se mide: si cambia, las corridas guardadas no sirven
+from .rompecabezas import Planificado
+
+VERSION = 5                          # de lo que se mide: si cambia, las corridas guardadas no sirven
 ARRANQUE = 60.0                      # s que se descartan: la línea empieza vacía y C2 tarda en llenarse
 KIT_MAX, KIT_GIRO_MAX = 0.002, math.radians(1.0)
 C2_MAX = 0.0015                      # m
@@ -134,15 +137,26 @@ class Inclinacion:
                 self.peor = (g, t, float(x))
 
 
+def mal_armadas(u, kits: list[dict]) -> int:
+    """Cuántas bandejas salieron con algo distinto de lo que pide el universo."""
+    if (rc := u.rompecabezas) is not None:
+        modulos = {n: a * b for n, a, b in rc.tablero.formatos}
+        total, (menos, mas) = rc.tablero.modulos[0] * rc.tablero.modulos[1], rc.tablero.cajas
+        llenas = rc.regla == Planificado.nombre          # sin planificar salen con huecos: solo no pueden llevar de más
+        return sum(len(k["cajas"]) > mas or llenas and (len(k["cajas"]) < menos or sum(modulos[x["formato"]] for x in k["cajas"]) != total) for k in kits)
+    if not u.lugares:                                    # packs: uno de cada formato
+        return sum(sorted(x["formato"] for x in k["cajas"]) != sorted(u.formatos) for k in kits)
+    lugares = [set(l) for l in u.lugares]
+    return sum(len(k["cajas"]) != len(lugares) or not all(sum(x["formato"] in l for x in k["cajas"]) == 1 for l in lugares) for k in kits)
+
+
 def fallas(u, r, inclina: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[str]:
     """Todo lo que no puede pasar, en palabras. `inclina` es lo peor que vio `Inclinacion`."""
     c, out = r.contadores, []
     if inclina[0] >= INCLINA_MAX:
         out.append(f"una caja se inclinó {inclina[0]:.1f}° a los {inclina[1]:.1f} s, en x = {inclina[2]:.2f} m")
     out += [f"{n} = {c[n]}" for n in ANOMALIAS if c.get(n, 0)]
-    lugares = [set(l) for l in u.lugares]
-    malos = sum(len(k["cajas"]) != len(lugares) or not all(sum(x["formato"] in l for x in k["cajas"]) == 1 for l in lugares) for k in r.kits)
-    if malos:
+    if malos := mal_armadas(u, r.kits):
         out.append(f"{malos} kits mal armados")
     cajas = [x for k in r.kits for x in k["cajas"]]
     corrida = max((math.hypot(*x["error"]) for x in cajas), default=0.0)
@@ -166,7 +180,7 @@ def fallas(u, r, inclina: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[
     mal = 0
     for p in r.piezas:
         if p.caja.id in pes:
-            f = u.formatos[p.caja.formato]
+            f = u.formatos_entrada[p.caja.formato]           # se pesan sueltas, también en modo pack
             margen = abs(p.caja.peso - f.peso) - u.tolerancia_sigma * f.sigma
             mal += abs(margen) >= CERCA_LIMITE and pes[p.caja.id]["aceptada"] == (margen > 0)
     if mal:
@@ -205,11 +219,15 @@ def evaluar(cfg: dict, valores: dict[str, float], semilla: int, duracion: float)
     except (ValueError, RuntimeError) as e:          # no es posible (balanza, empujador...) o la línea se atascó
         return {"ritmo": 0.0, "fallas": [f"no corre: {e}"]}
     cajas = [e["t"] for e in r.eventos_delta if e["tipo"] == "suelta"]
-    delta, scara = por_minuto(cajas, ARRANQUE, duracion) / len(u.lugares), por_minuto([t for t, _ in r.final.encajonados], ARRANQUE, duracion)
+    delta, scara = por_minuto(cajas, ARRANQUE, duracion), por_minuto([t for t, _ in r.final.encajonados], ARRANQUE, duracion)
+    if u.lugares:
+        delta /= len(u.lugares)
+    elif r.kits:                                     # todo en cajas: lo que lleva una bandeja, en promedio
+        scara *= sum(len(k["cajas"]) for k in r.kits) / len(r.kits)
     errores = [math.hypot(*x["error"]) for k in r.kits for x in k["cajas"]]
     peor = mira.peor if mira is not None else (0.0, 0.0, 0.0)
     return {"ritmo": round(min(delta, scara), 3), "fallas": fallas(u, r, peor), "inclina": round(peor[0], 1), "delta": round(delta, 3), "scara": round(scara, 3),
-            "kits": len(r.kits), "encajonados": len(r.final.encajonados), "entradas": r.contadores["entradas"],
+            "unidad": "kits" if u.lugares else "cajas", "cajas": sum(len(k["cajas"]) for k in r.kits), "kits": len(r.kits), "encajonados": len(r.final.encajonados), "entradas": r.contadores["entradas"],
             "demora_alta_s": round(r.contadores["demora_alta_s"], 2), "al_retorno": r.contadores["delta_al_retorno"],
             "caja_mm": round(1000 * max(errores, default=0.0), 2), "uso": uso(r, ARRANQUE, duracion),
             "t_encajonados": [round(t, 2) for t, _ in r.final.encajonados], "t_kits": [round(k["t"], 2) for k in r.kits]}

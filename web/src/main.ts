@@ -25,14 +25,22 @@ async function iniciar(): Promise<void> {
   Object.assign(window, { linea: { reloj, mesa, escena, guion } });
 
   let antes = performance.now();
-  const cuadro = (ahora: number) => {
+  let turno = 0;
+  // con la mesa en otra ventana y esta tapada, el navegador deja de dar cuadros acá: los marca la otra
+  const pedir = (): void => {
+    const mio = ++turno;
+    (document.hidden && mesa.ventana ? mesa.ventana : window).requestAnimationFrame(() => mio === turno && cuadro());
+  };
+  const cuadro = (): void => {
+    const ahora = performance.now(); // cada ventana cuenta el tiempo desde que se abrió
     reloj.avanzar((ahora - antes) / 1000);
     antes = ahora;
-    escena.dibujar(reloj.t);
+    if (!document.hidden) escena.dibujar(reloj.t);
     mesa.actualizar(ahora, escena.visibles);
-    requestAnimationFrame(cuadro);
+    pedir();
   };
-  requestAnimationFrame(cuadro);
+  document.addEventListener('visibilitychange', pedir);
+  pedir();
 }
 
 iniciar().catch((e: unknown) => {

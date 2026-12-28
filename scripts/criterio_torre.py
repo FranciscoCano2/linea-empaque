@@ -27,8 +27,8 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f1 import clasificacion  # noqa: E402
 from criterio_f3 import DE_LOS_PUESTOS, Movimiento, Quietud, filas_parada  # noqa: E402
-from criterio_f4 import LUZ_MIN, NO_VA, Mirada, coma, filas_scara  # noqa: E402
-from criterio_f5 import MiradaPalet, filas_paletizador  # noqa: E402
+from criterio_f4 import C2_MAX, LUZ_MIN, NO_VA, Mirada, coma, filas_c4, filas_scara  # noqa: E402
+from criterio_f5 import MiradaPalet, fila_volteador, filas_paletizador  # noqa: E402
 from criterio_f6 import PAUSA_KITS, pausa  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
@@ -38,12 +38,11 @@ from linea.guion.formato import armar_linea  # noqa: E402
 from linea.optimizador.parametros import aplicar  # noqa: E402
 from linea.optimizador.rompecabezas import Planificado  # noqa: E402
 from linea.plc.emergencia import Parada  # noqa: E402
-from linea.plc.estaciones import BLOQUEADA  # noqa: E402
 
 RITMO_MIN = 10.0                     # kits por minuto, el de F4
 CAJAS_MIN = 30.0                     # cajas por minuto con el rompecabezas: las de esos 10 kits de tres
 KIT_MAX, KIT_GIRO_MAX = 2.0, 1.0     # mm y grados
-C2_MAX = 1.5                         # mm, una bandeja respecto de su lugar en C2
+AL_PISO = 0.2                        # m: más abajo que las cintas de la torre, una bandeja se cayó de su circuito
 LUZ_SUBIDA = 0.0005                  # m
 
 
@@ -125,9 +124,8 @@ def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[
     giro = max((abs(math.degrees(c["giro"])) for c in cajas), default=math.nan)
     por_puesto = [sum(k["puesto"] == p for k in r.kits) for p in range(len(disp.bandejas.centros))]
     quieto = pausa([k["t"] for k in r.kits], u.duracion)
-    bandejas = [p for p in r.soportes if p.forma == "bandeja"]
-    total = u.soportes["bandeja"].grupo
-    quedan = [p for p in bandejas if p.desaparece == u.duracion]
+    total, alturas = u.soportes["bandeja"].grupo, list(subida.previa.values())
+    quedan = [z for z in alturas if z > AL_PISO]
     torre = next(e for e in r.estaciones if e.nombre == "torre").cambios
     vacia = sum(b - a for (a, _, m), b in zip(torre, [*(c[0] for c in torre[1:]), u.duracion]) if m == "no quedan bandejas vacías")
     minimo = min(n for _, n in circuito.en_torre)
@@ -140,31 +138,15 @@ def filas_puestos(u, disp, delta: MiradaDelta, subida: MiradaSubida, r) -> list[
         ("Kits en su lugar (< 2 mm, < 1°)", f"{f(err)} mm, {f(giro)}°", err < KIT_MAX and giro < KIT_GIRO_MAX if cajas else None),
         ("Los cuatro puestos trabajan", " / ".join(map(str, por_puesto)) + " kits", min(por_puesto) > 0 if len(r.kits) > 20 else None),
         ("Un kit sin terminar no frena la línea", f"lo más que pasó sin que saliera uno, {f(quieto, 1)} s", quieto < PAUSA_KITS if r.kits else None),
-        ("Ninguna bandeja se pierde", f"{len(quedan)} de {total} al terminar", len(quedan) == len(bandejas) == total),
+        ("Ninguna bandeja se pierde", f"{len(quedan)} de {total} en su circuito al terminar; la más baja, a {f(min(alturas, default=math.nan))} m", len(quedan) == len(alturas) == total),
         ("La torre se repone sola y no se vacía", f"{cont['final_reposiciones']} reposiciones, {cont['final_alertas_bandejas']} alertas; mínimo {minimo} bandejas; {f(vacia, 1)} s vacía",
          vacia == 0 if cont["final_reposiciones"] else None),
         ("Bandejas y cajas de envío en su lugar en C2 y C3 (< 1,5 mm)", f"{f(c2)} mm", c2 < C2_MAX),
         ("Cada bandeja sube a los rieles con 0,5 mm de luz o más", f"{f(1000 * roce[0])} mm contra {roce[1]} ({f(roce[2])} s) en {len(subida.luces) // 3} subidas",
          roce[0] >= LUZ_SUBIDA if subida.luces else None),
-        ("El delta pasa a 10 mm o más de los puestos y la torre", f"{f(1000 * luz[0], 1)} mm ({luz[1]} y {luz[2]}, {f(luz[3])} s)", luz[0] >= LUZ_MIN),
+        ("El delta pasa a 10 mm o más de los puestos y la torre", f"{f(1000 * luz[0], 1)} mm ({luz[1]} y {luz[2]}, {f(luz[3])} s)", luz[0] >= LUZ_MIN if luz[1] else None),
         ("Todas las cajas fuera de peso van a rechazo, y solo ellas", f"{pesos['pesadas']} pesadas, {pesos['fuera_en_tolva']} de {pesos['fuera_de_tolerancia']} fuera de peso en la tolva, "
          f"{pesos['dentro_en_tolva']} buenas rechazadas, {pesos['cerca_del_limite']} en el límite", not pesos["mal_clasificadas"] if pesos["fuera_de_tolerancia"] else None),
-    ]
-
-
-def filas_c4(u, r) -> list[tuple]:
-    """Lo que tarda una caja de envío desde que C3 la suelta hasta que la toma el paletizador."""
-    salidas = [r.reloj.real(t) for t in r.inicios_indexado["c3"]]
-    tomas = {i: t for t, tipo, i in r.final.robots[1].eventos if tipo == "toma"}
-    demoras = sorted(tomas[cerrada] - max(s for s in salidas if s < t) for t, _, cerrada in r.final.cierres if cerrada in tomas)
-    c3 = next(e for e in r.estaciones if e.nombre == "c3").cambios
-    frenada = sum(b - a for (a, estado, _), b in zip(c3, [*(c[0] for c in c3[1:]), u.duracion]) if estado == BLOQUEADA)
-    medio, error = demoras[len(demoras) // 2] if demoras else math.nan, r.contadores["final_c4_error_mm"]
-    return [
-        ("Una caja llena llega al robot en menos de 10 s", f"{coma(medio, 1)} s la del medio, {coma(demoras[-1] if demoras else math.nan, 1)} s la que más; {len(demoras)} cajas",
-         medio < 10 if demoras else None),
-        ("Nada de C4 en adelante frena a C3", f"{coma(frenada, 1)} s frenada", frenada == 0 if demoras else None),
-        ("Cada caja de envío para en su lugar en C4 (< 1,5 mm)", f"{coma(error)} mm", error < C2_MAX if demoras else None),
     ]
 
 
@@ -209,6 +191,7 @@ def main() -> int:
          or f"nada; las cajas se asientan {coma(mov.asentadas * 1000)} mm", not mal),
         *(("SCARA", *x) for x in filas_scara(u, disp, scara, r)),
         *(("C4", *x) for x in filas_c4(u, r)),
+        *((("Volteador", *fila_volteador(palet, r)),) if r.volteador is not None else ()),
         *(("Palet", *x) for x in filas_paletizador(u, palet, r, frozenset(i for i, c in scara.cajas.items() if c.get("arriba")))),
         *(("Parada", a.removeprefix("Parada: ").capitalize(), b, c) for a, b, c in (filas_parada(u, quietud, r) if u.paradas else ())),
         ("Guion", "Menos de 0,5 MB por minuto", f"{coma(mb, 3)} MB", mb < 0.5),

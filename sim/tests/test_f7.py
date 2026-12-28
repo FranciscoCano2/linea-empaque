@@ -7,7 +7,7 @@ import json
 import math
 import sys
 from collections import Counter
-from itertools import islice
+from itertools import combinations_with_replacement, islice
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -750,6 +750,32 @@ def test_una_linea_que_se_clava_pierde_ritmo():
     clavada = [4.0 * k for k in range(1, 31)]                       # el último, a los 120 s
     assert par.por_minuto(clavada, 60.0, 180.0) == pytest.approx(7.5)
     assert par.por_minuto([10.0, 20.0], 60.0, 180.0) == 0.0
+
+
+@pytest.mark.parametrize("nombre, unidad, ritmo", [("linea-torre", "kits", 10.0), ("linea-rompecabezas", "cajas", 30.0), ("linea-pack", "cajas", 30.0)])
+def test_la_busqueda_mide_cualquier_universo_del_catalogo(nombre, unidad, ritmo, monkeypatch):
+    """Con cantidades fijas cuenta kits; con bandejas distintas entre sí, cajas. Acá salen 30 cajas por minuto, de a tres."""
+    from types import SimpleNamespace as N
+    from linea.escena import linea
+    cfg = json.loads((RAIZ / f"universos/{nombre}.json").read_text(encoding="utf-8"))
+    kits = [{"t": 6.0 * k, "cajas": [{"error": (0.0, 0.0)}] * 3} for k in range(1, 31)]
+    r = N(eventos_delta=[{"tipo": "suelta", "t": 2.0 * k} for k in range(1, 91)], kits=kits, estaciones=[], final=N(encajonados=[(k["t"], 1) for k in kits]),
+          contadores={"entradas": 0, "demora_alta_s": 0.0, "delta_al_retorno": 0})
+    monkeypatch.setattr(linea, "correr_linea", lambda u, observador: r)
+    monkeypatch.setattr(par, "fallas", lambda *_: [])
+    x = par.evaluar(cfg, {}, 0, 180.0)
+    assert x["unidad"] == unidad and x["ritmo"] == x["delta"] == x["scara"] == pytest.approx(ritmo)
+
+
+def test_la_busqueda_ve_las_bandejas_mal_armadas():
+    lleva = lambda *fs: {"cajas": [{"formato": f} for f in fs]}      # noqa: E731
+    pack, torre, planificado, suelto = (uni.cargar(RAIZ / f"universos/linea-{n}.json") for n in ("pack", "torre", "rompecabezas", "sin-planificar"))
+    assert par.mal_armadas(pack, [lleva("F2", "F1", "F3"), lleva("F1", "F1", "F3"), lleva("F1", "F2")]) == 2
+    assert par.mal_armadas(torre, [lleva("F1", "F3", "F4"), lleva("F1", "F2", "F4"), lleva("F3", "F4")]) == 2
+    modulos = {n: a * b for n, a, b in planificado.rompecabezas.tablero.formatos}
+    llena = next(m for m in combinations_with_replacement(modulos, 6) if sum(modulos[f] for f in m) == 48)
+    assert par.mal_armadas(planificado, [lleva(*llena), lleva(*llena[1:])]) == 1
+    assert par.mal_armadas(suelto, [lleva(*llena), lleva(*llena[1:]), lleva(*llena, *llena)]) == 1
 
 
 def test_un_universo_imposible_es_una_falla_y_no_corta_la_busqueda(cfg_torre):

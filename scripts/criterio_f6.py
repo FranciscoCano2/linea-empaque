@@ -4,8 +4,8 @@ Uso (desde la raíz del repo):
     sim/.venv/Scripts/python scripts/criterio_f6.py universos/linea-pack.json [--duracion 35]
 
 Corre el universo mirando cada paso y compara con el guion de salidas/guiones/. `--duracion` sirve
-para comprobaciones cortas. Suma lo que pide F5 del paletizador. Los criterios de F3 y F4, la
-referencia de los universos anteriores, el tiempo de precálculo y los fps van aparte.
+para comprobaciones cortas. Suma lo que piden F3 (que nada se mueva sin estar trabajando), F4 (el SCARA),
+F5 (el paletizador) y C4. La referencia de los universos anteriores, el tiempo de precálculo y los fps van aparte.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ sys.path.insert(0, str(RAIZ / "sim"))
 sys.path.insert(0, str(RAIZ / "scripts"))
 
 from criterio_f1 import clasificacion  # noqa: E402
-from criterio_f3 import ANOMALIAS  # noqa: E402
-from criterio_f4 import LUZ_MIN, NO_VA  # noqa: E402
+from criterio_f3 import ANOMALIAS, Movimiento  # noqa: E402
+from criterio_f4 import LUZ_MIN, NO_VA, Mirada, filas_c4, filas_scara  # noqa: E402
 from criterio_f5 import GIRO_MAX, LUGAR_MAX, SOPORTE_MAX, VUELCA, MiradaPalet  # noqa: E402
 from linea.escena import disposicion  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
@@ -108,9 +108,14 @@ def main() -> int:
     corta = args.duracion is not None
     if corta:
         u = dataclasses.replace(u, duracion=args.duracion)
-    mira = MiradaPacks(u, disposicion.cargar(u.disposicion))
+    disp = disposicion.cargar(u.disposicion)
+    mira, scara, mov = MiradaPacks(u, disp), Mirada(u), Movimiento(u)
+
+    def mirar(*x):
+        for ojo in (mira, scara, mov):
+            ojo(*x)
     t0 = time.perf_counter()
-    r = correr_linea(u, observador=mira)
+    r = correr_linea(u, observador=mirar)
     reloj = time.perf_counter() - t0
     guion = armar_linea(r)
     datos = guion.a_bytes()
@@ -140,6 +145,7 @@ def main() -> int:
     anom = {k: cont[k] for k in (*ANOMALIAS, *FALLAS_PACK) if cont.get(k)}
     luces = {q: f"{f(x[0] * 1000, 1)} mm ({x[1]} y {x[2]}, {f(x[3])} s)" for q, x in mira.luz.items()}
     mb = len(datos) / 1e6 / (u.duracion / 60)
+    quietas = mov.sin_trabajar(r)
 
     filas = [
         ("Completa un palet y lo cambia", f"{len(dejadas)} cajas de envío, {por_palet} por palet; palets cambiados: {', '.join(f(t, 1) + ' s' for t in r.final.palets) or 'ninguno'}",
@@ -163,6 +169,9 @@ def main() -> int:
         ("El paletizador no choca y pasa a 10 mm o más", f"{len(mira.choques)} choques; {luces['paletizador']}; la caja que lleva, {luces['carga']}",
          not mira.choques and min(mira.luz["paletizador"][0], mira.luz["carga"][0]) >= LUZ_MIN if dejadas else None),
         ("Ninguna bandeja ni caja de envío se inclina (< 1°)", f"{f(mira.soportes[0])}° ({mira.soportes[2]}, {f(mira.soportes[1])} s)", mira.soportes[0] < SOPORTE_MAX),
+        *((f"SCARA: {a}", b, ok) for a, b, ok in filas_scara(u, disp, scara, r)),
+        *((f"C4: {a}", b, ok) for a, b, ok in filas_c4(u, r)),
+        ("Nada se mueve sin estar trabajando", ", ".join(f"{n}: {len(v)} (desde {f(v[0], 3)} s)" for n, v in quietas.items()) or "nada", not quietas),
         ("Ninguna falla ni anomalía", f"{fallas or 'sin fallas'}, {anom or 'sin anomalías'}", not fallas and not anom),
         ("Guion < 0,5 MB por minuto", f"{f(mb, 3)} MB", mb < 0.5),
         ("Guion idéntico al repetir", sha[:16], igual),

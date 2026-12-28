@@ -1,6 +1,6 @@
 # F7 · Optimización, catálogo y publicación
 
-> **Estado:** consigna confirmada por el autor el 24/12/2026, con las cuatro decisiones como están.
+> **Estado:** fase cerrada el 28/12/2026 (`docs/informes/2026-12-28-r08-fase-7-optimizacion-catalogo-publicacion.md`). Consigna confirmada por el autor el 24/12/2026, con las cuatro decisiones como están.
 
 ## Objetivo
 
@@ -36,7 +36,7 @@ Pedida por el autor y confirmada el 25/12/2026: `docs/rompecabezas.md`. Son tres
 - [x] Catálogo final y textos (agente: sonnet)
 - [x] Script de build y despliegue de archivos estáticos (agente: sonnet)
 - [x] README con GIF y video corto (se hizo en la sesión principal)
-- [ ] Tarjeta en el portfolio (agente: haiku)
+- [x] Tarjeta en el portfolio (se hizo en la sesión principal)
 
 ## La secuencia de cajas (24/12/2026)
 
@@ -207,17 +207,46 @@ Con el arreglo se recalcularon y midieron otra vez los siete universos. **Los si
 | Cajas de canto | 1,23 → 0,72° | 3,08 → 2,10 mm | 1,42 mm |
 | Parada de emergencia | 0,61° | 1,35 mm | 1,10 mm |
 
-- **Modo pack** se mide con su propio criterio (`scripts/criterio_f6.py`) y cumple los 15 puntos.
-- **Sin planificar** se mide sobre 289 de 587 cajas: las otras 298 apoyan sobre bandejas con huecos y después se corren hasta 3,35 mm.
+- **Modo pack** se mide con su propio criterio (`scripts/criterio_f6.py`). Cumplía los 15 puntos de entonces; desde el 28/12/2026 el criterio incluye los del SCARA y C4, y cumple los 30.
+- **Sin planificar** se mide sobre 289 de 587 cajas: las otras 298 apoyan sobre bandejas con huecos y después se corren hasta 3,35 mm y se inclinan hasta unos 25° (cuenta aproximada).
 - **Parada de emergencia** deja tres puntos sin medir porque dura 3 minutos: el reparto entre los cuatro puestos, el palet completo y la caja que se estaba pesando.
 - **Cajas de canto** es el que menos margen tiene al parar en C4: 1,42 mm de 1,5.
 - En los seis, la caja llena llega al robot en 7,1 s y nada de C4 en adelante frenó a C3.
 
+## Contra la configuración por defecto (28/12/2026)
+
+Hasta el cierre se había comparado solo Kits de tres. Los otros universos se midieron después, porque lo encontró la auditoría:
+
+| Universo | Por defecto | Elegida | Diferencia | Caja más inclinada, por defecto → elegida |
+| --- | --- | --- | --- | --- |
+| Línea completa | 44,6 cajas/min | 47,7 cajas/min | +7 % | 0,3 → 7,8° |
+| Cajas en rachas | 43,5 cajas/min | 46,1 cajas/min | +6 % | 3,7 → 4,3° |
+| Sin planificar | 43,8 cajas/min | 47,0 cajas/min | +7 % | 3,8 → 6,5° |
+| Kits de tres | 14,0 kits/min | 15,0 kits/min | +7 % | sin comparar |
+| Cajas de canto | 9,7 kits/min | 10,6 kits/min | +10 % | 0,0 → 0,0° |
+| Parada de emergencia | 42,4 cajas/min | 46,3 cajas/min | +9 % | 0,3 → 0,1° |
+| Modo pack | — | sin cambios | igual | — |
+
+- **Qué se comparó.** Por defecto, las cajas entran cada 190 mm en promedio; la configuración elegida usa 170 mm. En Cajas de canto, la de defecto es una caja cada 1,9 s y 320 mm, y la elegida, una cada 1,7 s. Las dos usan las mismas secuencias de cajas.
+- **Cuánto se corrió.** Tres secuencias de 5 minutos por configuración; Kits de tres, tres de 10, y Parada de emergencia, una de 3.
+- **Modo pack** quedó con su configuración por decisión del autor (25/12/2026), así que la iguala.
+- **El costo:** en Línea completa y Sin planificar alguna caja se inclina de 6 a 8°. Pasa los 5° que pide la búsqueda, pero no los 20° del criterio, y ninguna se vuelca.
+
+## La mesa de control, plegable (28/12/2026)
+
+A pedido del autor, la mesa de control empieza **comprimida en una barra** al pie de la pantalla, con la reproducción a mano, y la línea ocupa el resto. Desde esa barra se puede:
+
+- **Expandir o comprimir.** Al elegir otra corrida, la mesa queda como estaba.
+- **Pasar a otra ventana,** para llevarla a otra pantalla. Son los mismos paneles y siguen el mismo reloj, aun con la ventana de la línea tapada. Vuelve con "Volver a unir" o al cerrar esa ventana. Si el navegador bloquea las ventanas emergentes, la barra lo avisa.
+- **En el celular** solo se expande y se comprime. Comprimida reemplaza a la vieja solapa "Solo la línea".
+
+La ayuda suma un paso sobre la barra. Expande la mesa cuando explica un panel y, al cerrarse, la deja como estaba; si estaba en otra ventana, la trae de vuelta. La prueba está en `web/pruebas/mesa.js`.
+
 ## Publicación
 
-**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `1eb9511b3d`, con C4). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
+**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `943b408a95`, con C4 y el video). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
 
-Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Falta el enlace desde el portfolio y medir los fps en un celular.
+Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Desde el 26/12/2026 el inicio del portfolio tiene una tarjeta que lleva a la demo, en español y en inglés, y Arya sabe explicarla. Falta medir los fps en un celular.
 
 ## Fuera de alcance
 

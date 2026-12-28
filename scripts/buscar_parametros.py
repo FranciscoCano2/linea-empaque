@@ -1,4 +1,4 @@
-"""Búsqueda de parámetros de la línea (F7): qué velocidades y qué separación dan más kits por minuto sin ninguna falla.
+"""Búsqueda de parámetros de la línea (F7): qué velocidades y qué separación dan más kits (o cajas) por minuto sin ninguna falla.
 
 Uso (desde la raíz del repo):
     # mover uno solo, con los demás como están
@@ -30,12 +30,17 @@ sys.path.insert(0, str(RAIZ / "sim"))
 from linea.optimizador.parametros import ARRANQUE, PARAMETROS, VERSION, actuales, aplicar, evaluar  # noqa: E402
 
 GUARDA = RAIZ / "salidas" / "busqueda"
-CASTIGO = 10.0           # kits por minuto que pierde un candidato con fallas: ninguno le gana a uno sin fallas
+CASTIGO = 100.0          # kits o cajas por minuto que pierde un candidato con fallas: ninguno le gana a uno sin fallas
 
 
 def huella(cfg: dict) -> str:
     """Del código que simula y de la planta. El de la búsqueda no cuenta: no cambia lo que hace la línea."""
-    h = hashlib.sha256((RAIZ / cfg["disposicion"]).read_bytes())
+    h, ruta = hashlib.sha256(), RAIZ / cfg["disposicion"]
+    while ruta is not None:                              # con todas las disposiciones de las que parte
+        datos = ruta.read_bytes()
+        h.update(datos.replace(b"\r\n", b"\n"))
+        base = json.loads(datos).get("base")
+        ruta = ruta.parent / base if base else None
     for p in sorted((RAIZ / "sim" / "linea").rglob("*.py")):
         if p.name != "parametros.py":
             h.update(p.read_bytes().replace(b"\r\n", b"\n"))
@@ -79,7 +84,7 @@ def renglon(c: dict) -> str:
             f"{max((x.get('caja_mm', 0) for x in c['corridas'])):.2f} | {max((x.get('inclina', 0) for x in c['corridas'])):.1f} | {'; '.join(c['fallas']) or 'ninguna'} |")
 
 
-CABEZA = ("| Candidato | Kits/min | Delta | SCARA | % trabajando delta / SCARA | Entrada demorada, s | Al retorno | Caja más corrida, mm | Más inclinada, ° | Fallas |\n"
+CABEZA = ("| Candidato | Ritmo por min | Delta | SCARA | % trabajando delta / SCARA | Entrada demorada, s | Al retorno | Caja más corrida, mm | Más inclinada, ° | Fallas |\n"
           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
 
