@@ -71,7 +71,7 @@ export class Registrador {
   }
 
   /** Medidas de las filas: se toman solo cuando algo cambia de tamaño, no en cada cuadro. */
-  private medir(): void {
+  medir(): void {
     this.ancho = this.papel.clientWidth;
     this.alto = this.papel.clientHeight;
     for (const f of [...this.filas, ...this.senales]) {
@@ -106,7 +106,7 @@ export class Registrador {
 
   private dibujar(t: number): void {
     const { lienzo, ancho: w, alto: h, colores } = this;
-    const dpr = Math.min(devicePixelRatio, 2);
+    const dpr = Math.min((lienzo.ownerDocument.defaultView ?? window).devicePixelRatio, 2); // la mesa puede estar en otra pantalla
     if (lienzo.width !== Math.round(w * dpr) || lienzo.height !== Math.round(h * dpr)) {
       lienzo.width = Math.round(w * dpr);
       lienzo.height = Math.round(h * dpr);

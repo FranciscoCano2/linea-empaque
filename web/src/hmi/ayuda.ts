@@ -31,7 +31,7 @@ const PASOS: Paso[] = [
     texto:
       '<p>Después de la balanza, un empujador junta seis cajas iguales y un túnel las envuelve en film. Desde ahí, la línea trabaja con el pack como si fuera una sola caja.</p>' +
       '<p>Una cámara revisa cada pack. Si le falta una caja o tiene el film roto, otro empujador lo saca a una tolva.</p>',
-    probar: 'En la barra de abajo, las marcas magenta más altas son packs rechazados. Saltá a una con los botones de suceso y seguí la fila “Revisión”: dice el motivo.',
+    probar: 'En la barra de abajo, las marcas magenta más altas son packs rechazados. Saltá a una con los botones de suceso, expandí la mesa y seguí la fila “Revisión”: dice el motivo.',
   },
   {
     titulo: 'Los puestos y la torre de bandejas',
@@ -40,7 +40,15 @@ const PASOS: Paso[] = [
     texto:
       '<p>El delta llena cuatro bandejas a la vez, en el orden que le convenga. Cuando una se completa, un empujador la pasa a la cinta y una horquilla sube la de repuesto.</p>' +
       '<p>Todas las bandejas salen de una sola torre, de a una, por la cinta de abajo. Las que vacía el SCARA se apilan en la otra punta y vuelven a la torre cuando quedan pocas.</p>',
-    probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra avisan cuando quedan pocas; saltá a uno con los botones de suceso y seguí la fila “Torre de bandejas”.',
+    probar: 'Tocá “Ver la torre”: está entre las dos cintas y por debajo, y ese botón deja translúcido lo que la tapa. Los rombos ámbar de la barra avisan cuando quedan pocas; saltá a uno con los botones de suceso, expandí la mesa y seguí la fila “Torre de bandejas”.',
+  },
+  {
+    titulo: 'La mesa de control',
+    donde: '.ventanas',
+    texto:
+      '<p>Es la barra de abajo. Al expandirla se ve qué hace cada parte de la línea, los pesos y cómo van las cajas.</p>' +
+      '<p>En la PC también se puede pasar a otra ventana, para llevarla a otra pantalla y dejar esta entera para la línea. Vuelve con “Volver a unir” o al cerrar esa ventana.</p>',
+    probar: 'Tocá “Expandir”, y después “Comprimir”.',
   },
   {
     titulo: 'Las bandejas en armado',
@@ -153,10 +161,10 @@ export class Ayuda {
   private readonly siguiente = crear('button', 'tecla', 'Siguiente');
   private pasos: Paso[] = [];
   private k = -1; // −1: cerrada
-  private panelDeAntes = '';
+  private mesa?: { ver: (panel: string) => void; devolver: () => void };
   private puesta = '';
 
-  constructor(private readonly app: HTMLElement, private readonly verPanel: (cual: string) => void) {
+  constructor(private readonly app: HTMLElement, private readonly pedirMesa: () => { ver: (panel: string) => void; devolver: () => void }) {
     const cerrar = crear('button', 'enlace', 'Cerrar');
     for (const b of [this.boton, this.anterior, this.siguiente, cerrar]) b.type = 'button';
     this.boton.setAttribute('aria-expanded', 'false');
@@ -183,8 +191,8 @@ export class Ayuda {
   }
 
   private abrir(): void {
+    this.mesa = this.pedirMesa(); // primero: si estaba en otra ventana, vuelve
     this.pasos = PASOS.filter((p) => this.app.querySelector(p.requiere ?? p.donde));
-    this.panelDeAntes = this.app.dataset.ver ?? '';
     this.marca.hidden = this.cuadro.hidden = false;
     this.boton.setAttribute('aria-expanded', 'true');
     this.ir(0);
@@ -194,14 +202,14 @@ export class Ayuda {
     this.k = -1;
     this.marca.hidden = this.cuadro.hidden = true;
     this.boton.setAttribute('aria-expanded', 'false');
-    if (this.panelDeAntes) this.verPanel(this.panelDeAntes);
+    this.mesa?.devolver();
     this.boton.focus();
   }
 
   private ir(k: number): void {
     this.k = k;
     const p = this.pasos[k];
-    if (p.panel) this.verPanel(p.panel);
+    if (p.panel) this.mesa!.ver(p.panel);
     this.titulo.textContent = p.titulo;
     this.cuerpo.innerHTML = p.texto;
     this.probar.textContent = p.probar ?? '';
@@ -224,7 +232,8 @@ export class Ayuda {
   actualizar(): void {
     if (this.k < 0) return;
     const { donde } = this.pasos[this.k];
-    const r = this.app.querySelector(donde)!.getBoundingClientRect();
+    let r = this.app.querySelector(donde)?.getBoundingClientRect();
+    if (!r?.width) r = (this.app.querySelector('.mesa') ?? this.app).getBoundingClientRect(); // comprimieron la mesa durante la ayuda
     const l = donde === '.universo' && this.lista()?.getBoundingClientRect();
     if (l) {
       r.width = Math.max(r.right, l.right) - r.left;

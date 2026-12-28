@@ -1,5 +1,5 @@
 // La HMI: la escena arriba y una mesa de control abajo, con el mando de la reproducción, el
-// registrador de estaciones y el histograma de pesos. Los guiones sin la sección `plc` se ven sin
+// registrador de estaciones y el histograma de pesos. La mesa empieza comprimida en una barra (plegable.ts). Los guiones sin la sección `plc` se ven sin
 // el registrador, y los que no pesan, sin el histograma.
 
 import type { Encabezado, TorreGuion } from '../reproductor/guion';
@@ -12,6 +12,7 @@ import { Acomodo } from './acomodo';
 import { Ayuda } from './ayuda';
 import { Bandejas } from './bandejas';
 import { Pesos } from './pesos';
+import { Plegable } from './plegable';
 import { Registrador } from './registrador';
 import { crear, escribir, minutos } from './util';
 
@@ -56,6 +57,8 @@ export class Mesa {
   private readonly aviso: HTMLElement;
   private readonly diagnostico: HTMLElement;
   private readonly ayuda: Ayuda;
+  private readonly mesa: HTMLElement;
+  private readonly plegable: Plegable;
   private paso = 'marcha';
   private cuadros = 0;
   private desde = performance.now();
@@ -91,7 +94,7 @@ export class Mesa {
     this.tiempo = this.$('.tiempo');
     this.aviso = this.$('.aviso');
     this.diagnostico = this.$('.diagnostico output');
-    const mesa = this.$('.mesa');
+    const mesa = (this.mesa = this.$('.mesa'));
     if (enc.plc) mesa.append((this.registrador = new Registrador(enc.plc, reloj.duracion)).raiz);
     if (enc.pesajes && enc.config) mesa.append((this.pesos = new Pesos(enc)).raiz);
     if (enc.acomodo && enc.config) mesa.append(new Acomodo(enc.acomodo, enc.config, enc.final?.kits_por_caja).raiz);
@@ -102,12 +105,36 @@ export class Mesa {
       this.torre = this.armarTorre(enc.torre);
       this.armarVista();
     }
-    this.armarMando();
+    const teclas = this.armarMando();
     this.armarSolapas();
     this.armarDiagnostico();
-    this.ayuda = new Ayuda(app, (cual) => this.ver(cual));
+    this.plegable = new Plegable(app, mesa, teclas, () => this.registrador?.medir());
+    this.$('.mando').append(this.plegable.botones);
+    this.ayuda = new Ayuda(app, () => this.prestar());
     this.$('.universo ul').before(this.ayuda.boton);
     this.armarUniversos().catch(() => undefined); // sin catálogo queda el nombre del guion
+  }
+
+  /** La ventana donde está la mesa, si no es la de la línea. */
+  get ventana(): Window | null {
+    return this.plegable.ventana;
+  }
+
+  /** Para la ayuda: la mesa vuelve a esta ventana, y cada paso abre el panel que explica. Al terminar queda como estaba. */
+  private prestar(): { ver: (panel: string) => void; devolver: () => void } {
+    this.plegable.unir();
+    const { estado } = this.plegable;
+    const panel = this.mesa.dataset.ver;
+    return {
+      ver: (cual) => {
+        if (this.plegable.estado === 'comprimida') this.plegable.poner('expandida', false);
+        this.ver(cual);
+      },
+      devolver: () => {
+        if (this.plegable.estado !== estado) this.plegable.poner(estado, false);
+        if (panel) this.ver(panel);
+      },
+    };
   }
 
   private $<T extends HTMLElement>(sel: string): T {
@@ -158,15 +185,17 @@ export class Mesa {
     this.escena.append(boton);
   }
 
-  private armarMando(): void {
+  /** Devuelve lo que hace el teclado, que vale también en la otra ventana. */
+  private armarMando(): (e: KeyboardEvent) => void {
     const { reloj, barra } = this;
     const alternar = (): boolean => (reloj.reproduciendo = !reloj.reproduciendo);
     this.marcha.addEventListener('click', alternar);
-    addEventListener('keydown', (e) => {
+    const teclas = (e: KeyboardEvent): void => {
       if (e.code !== 'Space' || (e.target as HTMLElement).closest('button, select, a')) return;
       e.preventDefault();
       alternar();
-    });
+    };
+    addEventListener('keydown', teclas);
     barra.addEventListener('input', () => reloj.saltar(Number(barra.value)));
     const SALTOS: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }; // s
     barra.addEventListener('keydown', (e) => {
@@ -191,9 +220,10 @@ export class Mesa {
       m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? ` ${h.detalle}` : ''}, ${minutos(h.t)}`;
       this.$('.marcas').append(m);
     }
+    return teclas;
   }
 
-  /** En el celular se ve un panel por vez, o ninguno. */
+  /** En el celular se ve un panel por vez. */
   private armarSolapas(): void {
     const paneles: [string, string][] = [];
     if (this.registrador) paneles.push(['estaciones', 'Estaciones']);
@@ -201,7 +231,6 @@ export class Mesa {
     if (this.enc.acomodo) paneles.push(['acomodo', 'Acomodo']);
     if (this.bandejas) paneles.unshift(['en-armado', 'Bandejas']);
     if (!paneles.length) return;
-    paneles.push(['nada', 'Solo la línea']);
     const nav = this.$('.solapas');
     for (const [clave, texto] of paneles) {
       const b = crear('button', '', texto);
@@ -214,8 +243,8 @@ export class Mesa {
   }
 
   private ver(cual: string): void {
-    this.app.dataset.ver = cual;
-    for (const b of this.app.querySelectorAll<HTMLElement>('.solapas button')) b.setAttribute('aria-pressed', String(b.dataset.ver === cual));
+    this.mesa.dataset.ver = cual;
+    for (const b of this.mesa.querySelectorAll<HTMLElement>('.solapas button')) b.setAttribute('aria-pressed', String(b.dataset.ver === cual));
   }
 
   private armarDiagnostico(): void {
@@ -275,9 +304,12 @@ export class Mesa {
     if (Math.abs(Number(this.barra.value) - t) > 0.02) this.barra.value = String(t);
     if (this.barra.getAttribute('aria-valuetext') !== minutos(t)) this.barra.setAttribute('aria-valuetext', minutos(t));
     this.avisar(pasoEn(this.enc.plc, t));
-    this.pesos?.actualizar(t);
-    this.registrador?.actualizar(t);
-    this.bandejas?.actualizar(t);
+    this.plegable.revisar();
+    if (this.plegable.estado !== 'comprimida') {
+      this.pesos?.actualizar(t);
+      this.registrador?.actualizar(t);
+      this.bandejas?.actualizar(t);
+    }
     this.ayuda.actualizar();
 
     this.cuadros++;

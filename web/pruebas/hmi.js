@@ -9,6 +9,7 @@ export function comparar(cuantos = 200) {
   const { reloj, mesa, escena, guion } = window.linea;
   const enc = guion.encabezado;
   const estaba = [reloj.t, reloj.reproduciendo];
+  document.querySelector(".plegar[aria-expanded='false']")?.click(); // comprimida, la mesa no actualiza los paneles
   reloj.reproduciendo = false;
   const texto = (sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent);
   const hasta = (lista, t, f = (x) => x) => lista.filter((x) => f(x) <= t).length;

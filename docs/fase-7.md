@@ -213,6 +213,16 @@ Con el arreglo se recalcularon y midieron otra vez los siete universos. **Los si
 - **Cajas de canto** es el que menos margen tiene al parar en C4: 1,42 mm de 1,5.
 - En los seis, la caja llena llega al robot en 7,1 s y nada de C4 en adelante frenó a C3.
 
+## La mesa de control, plegable (28/12/2026)
+
+A pedido del autor, la mesa de control empieza **comprimida en una barra** al pie de la pantalla, con la reproducción a mano, y la línea ocupa el resto. Desde esa barra se puede:
+
+- **Expandir o comprimir.** Al elegir otra corrida, la mesa queda como estaba.
+- **Pasar a otra ventana,** para llevarla a otra pantalla. Son los mismos paneles y siguen el mismo reloj, aun con la ventana de la línea tapada. Vuelve con "Volver a unir" o al cerrar esa ventana. Si el navegador bloquea las ventanas emergentes, la barra lo avisa.
+- **En el celular** solo se expande y se comprime. Comprimida reemplaza a la vieja solapa "Solo la línea".
+
+La ayuda suma un paso sobre la barra. Expande la mesa cuando explica un panel y, al cerrarse, la deja como estaba; si estaba en otra ventana, la trae de vuelta. La prueba está en `web/pruebas/mesa.js`.
+
 ## Publicación
 
 **En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `943b408a95`, con C4 y el video). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.

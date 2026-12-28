@@ -169,6 +169,20 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
 
 .solo-lector { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
+/* la mesa: comprimida en una barra, expandida o en otra ventana */
+.ventanas { display: flex; gap: 8px; }
+.ventanas .tecla { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.ventanas svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.plegar[aria-expanded='true'] svg { transform: rotate(180deg); }
+.mesa[data-estado='comprimida'] > :not(.mando, .bloqueada) { display: none; }
+#app .mesa[data-estado='comprimida'] { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; }
+.bloqueada { grid-column: 1 / -1; margin: 0; }
+.mesa-afuera { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px; border-top: 1px solid var(--borde); }
+#app[data-mesa='afuera']:not(:has(.escena)) { display: block; overflow-y: auto; }
+#app[data-mesa='afuera'] .mesa { border-top: 0; }
+#app[data-mesa='afuera'] .estaciones { max-height: calc(100dvh - 76px); }
+@media (hover: none) { .separar { display: none !important; } } /* sin mouse no hay ventanas para mover */
+
 /* celular */
 @media (max-width: 760px), (max-height: 520px) {
   #app { --fila: 34px; font-size: 14px; }
@@ -200,7 +214,10 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   #app select.tecla { width: 62px; padding: 0 2px 0 6px; }
   #app .tecla { height: 44px; }
   #app .salto { width: 46px; }
-  .barra { order: 9; flex-basis: 100%; }
+  .barra { order: 9; flex-basis: calc(100% - 60px); }
+  .ventanas { order: 10; }
+  .plegar span, #app:has(.escena) .separar { display: none; }
+  #app .plegar { width: 46px; padding: 0; justify-content: center; }
   .tiempo { flex: 1; min-width: 0; white-space: nowrap; }
   .solapas:not(:empty) { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--borde); }
   .solapas button { height: 40px; background: none; border: 0; border-bottom: 3px solid transparent; }
@@ -212,7 +229,8 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .fila { grid-template-columns: 1fr auto; grid-template-rows: auto auto; align-content: center; line-height: 1.15; }
   .fila .motivo { grid-column: 1 / -1; font-size: 12px; }
   .estado { font-size: 12.5px; }
-  #app:not([data-ver='estaciones']) .estaciones, #app:not([data-ver='pesos']) .pesos, #app:not([data-ver='acomodo']) .acomodo, #app:not([data-ver='en-armado']) .en-armado { display: none; }
+  .mesa:not([data-ver='estaciones']) .estaciones, .mesa:not([data-ver='pesos']) .pesos, .mesa:not([data-ver='acomodo']) .acomodo, .mesa:not([data-ver='en-armado']) .en-armado { display: none; }
+  .mesa[data-estado='comprimida'] > .solapas:not(:empty) { display: none; }
 }
 
 .error { position: fixed; inset: 40% 24px auto; text-align: center; font-size: 17px; }
@@ -225,10 +243,23 @@ button.fila:hover, button.fila[aria-expanded='true'] { background: #fff; }
   .universo ul { right: 12px; width: auto; }
   .cuentas { grid-area: 2 / 2; }
   .mesa { grid-area: 3 / 2; align-content: start; overflow-y: auto; }
+  #app .marcha { width: 86px; }
   .estaciones { max-height: none; }
   .aviso { top: 12px; }
   .diagnostico { top: auto; bottom: 4px; left: 12px; right: auto; flex-direction: column; align-items: flex-start; }
   .diagnostico output { max-width: none; }
+  /* comprimida: la línea a todo el ancho, con la barra abajo */
+  #app[data-mesa='comprimida'] { grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); }
+  [data-mesa='comprimida'] .escena { grid-area: 2 / 1 / 3 / 3; }
+  [data-mesa='comprimida'] .universo { grid-area: 1 / 1; }
+  [data-mesa='comprimida'] .universo ul { right: auto; width: 400px; }
+  [data-mesa='comprimida'] .cuentas { grid-area: 1 / 2; justify-content: flex-end; gap: 16px; }
+  [data-mesa='comprimida'] .mesa { grid-area: 3 / 1 / 4 / 3; }
+  [data-mesa='comprimida'] .mando { flex-wrap: nowrap; }
+  [data-mesa='comprimida'] .barra { order: 0; flex-basis: 0; }
+  [data-mesa='comprimida'] .tiempo { flex: none; }
+  [data-mesa='comprimida'] .aviso { top: 64px; }
+  [data-mesa='comprimida'] .diagnostico { bottom: 62px; }
 }
 
 @media (max-width: 380px) {
