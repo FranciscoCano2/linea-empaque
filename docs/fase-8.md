@@ -1,0 +1,50 @@
+# F8 · Visión real
+
+> **Estado:** propuesta, sin confirmar por el autor.
+
+## Objetivo
+
+Que la línea trabaje con lo que ve una cámara y no con la posición que le da el simulador: imágenes renderizadas, una red entrenada con imágenes sintéticas y sus errores de verdad.
+
+Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo funciona con cajas y packs dañados.
+
+## Punto de partida
+
+- **Hoy la visión es simulada.** Las cámaras informan el formato exacto y la posición real con un poco de ruido.
+- **Son cuatro cámaras:** la 1 ve entrar cada caja, la 2 vuelve a medirla, la 3 mira la zona del delta 20 veces por segundo y la de packs revisa que estén completos y con el film sano.
+- **No hay cajas dañadas.** Hay que crearlas y decidir dónde se rechazan.
+
+## Decisiones a confirmar
+
+1. **Con qué se entrena.** El anteproyecto dice Ultralytics (YOLO), que tiene licencia AGPL; el repo es MIT. **Propuesta:** una red chica propia en PyTorch, que da centro, giro, tamaño y estado. Alcanza porque las cajas son lisas y el fondo es conocido, y el repo sigue siendo MIT.
+   - **La alternativa** es Ultralytics: menos trabajo, pero obliga a revisar la licencia del repo.
+2. **Dónde se entrena.** **Propuesta:** en la placa de video de la PC (RTX 4050), sin cuentas ni subir nada. Colab o Kaggle quedan de respaldo.
+3. **Qué daños.** **Propuesta:** caja aplastada y caja abierta, más los dos defectos de pack que ya existen. La caja dañada se saca con el empujador de la balanza, que ya está.
+4. **Qué cámaras pasan a visión real.** **Propuesta:** la 1, la 3 y la de packs. La 2 usa la misma red que la 1.
+5. **En qué universos.** **Propuesta:** uno nuevo, "Visión real", con cajas dañadas, y Modo pack. Los demás quedan como están, y así se puede comparar.
+
+## Lo que hay que averiguar primero
+
+- **Si el guion se repite igual.** Las imágenes salen de la placa de video y podrían cambiar en algún píxel. Si pasa, se guardan las detecciones de la primera corrida.
+- **Cuánto tarda.** La cámara 3 son unas 15.600 imágenes en 13 minutos. Se mide antes de elegir el tamaño de la red.
+
+## Tareas
+
+- [ ] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
+- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, ruido, desenfoque y cajas pegadas (agente: sonnet)
+- [ ] Cajas dañadas en la simulación y su rechazo (agente: opus)
+- [ ] Red, entrenamiento y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
+- [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
+- [ ] Reproductor: vista de la cámara con las detecciones encima (agente: sonnet)
+- [ ] `scripts/criterio_f8.py` y catálogo (agente: sonnet)
+
+## Criterio de cierre propuesto
+
+- La línea completa la corrida sin fallas con la visión real y cumple los criterios de F3 a F6.
+- Se rechazan todas las cajas y los packs dañados que se inyectan, y como mucho el 1 % de los sanos.
+- El error de posición se mide contra el simulador y queda en el informe.
+- El guion se repite igual y el reproductor mantiene 60 fps en la PC y 30 o más en el celular.
+
+## Fuera de alcance
+
+- DataMatrix y trazabilidad, capas cruzadas y plegado visible del cartón.
