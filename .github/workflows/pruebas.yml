@@ -1,0 +1,73 @@
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulacion:
+    name: Simulación (${{ matrix.parte }})
+    # Windows y Python 3.10, como la PC donde se calculan los guiones
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - parte: F0 y F5
+            pruebas: sim/tests/test_f0.py sim/tests/test_f5.py
+          - parte: F1 y F2
+            pruebas: sim/tests/test_f1.py sim/tests/test_f2.py
+          - parte: F6 y C4
+            pruebas: sim/tests/test_f6.py sim/tests/test_f7_c4.py
+          - parte: F7
+            pruebas: sim/tests/test_f7.py
+          # todo lo que no está arriba: un archivo de pruebas nuevo entra acá solo
+          - parte: resto
+            pruebas: >-
+              sim/tests
+              --ignore=sim/tests/test_f0.py --ignore=sim/tests/test_f5.py
+              --ignore=sim/tests/test_f1.py --ignore=sim/tests/test_f2.py
+              --ignore=sim/tests/test_f6.py --ignore=sim/tests/test_f7_c4.py
+              --ignore=sim/tests/test_f7.py
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          cache: pip
+          cache-dependency-path: sim/requirements.lock
+      - run: python -m pip install -r sim/requirements.lock
+      - run: python -m pytest ${{ matrix.pruebas }} --durations=5
+
+  reproductor:
+    name: Reproductor
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          cache: pip
+          cache-dependency-path: sim/requirements.lock
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: python -m pip install -r sim/requirements.lock
+      # sin estos dos guiones, cuatro pruebas del reproductor se saltean
+      - run: python scripts/precalcular.py universos/f0-prueba.json universos/f1-corto.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web test
+      - run: npm --prefix web run build
