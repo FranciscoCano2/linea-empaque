@@ -37,7 +37,7 @@ También quedaron hechos el repo público, el README con GIF y video, y la tarje
 
 | Criterio | Resultado medido | ¿Cumple? |
 | --- | --- | --- |
-| El catálogo anda desde la URL pública | Los siete universos cargan sin errores en la versión `943b408a95`; los guiones son idénticos a los calculados | Sí |
+| El catálogo anda desde la URL pública | Los siete universos cargan sin errores en la versión `2af0fd2d57`; los archivos publicados son idénticos a los del paquete | Sí |
 | Cada universo iguala o mejora a la configuración por defecto | Seis mejoran de 6 a 10 %; Modo pack iguala. Ver la tabla siguiente | Sí, en ritmo |
 | Cada universo cumple los criterios de F3 a F6 | Los siete, en la corrida publicada. En Parada de emergencia quedan tres puntos sin medir | Sí |
 | Guion idéntico al repetir | Los siete | Sí |
@@ -46,7 +46,7 @@ También quedaron hechos el repo público, el README con GIF y video, y la tarje
 | 60 fps en Chrome de escritorio | De 89 a 112 fps en los siete. Con la mesa nueva, en Línea completa, de 100 a 124 | Sí |
 | 30 fps o más en el celular del autor | Sin medir en F7. En F6 fueron 60 fps, con guiones más livianos | Sin medir |
 
-El criterio del anteproyecto son las dos primeras filas. La página pública todavía no tiene la mesa plegable ni el video corregido: están probados en la PC con las mismas reglas de seguridad que el servidor.
+El criterio del anteproyecto son las dos primeras filas. La versión publicada el 28/12/2026 ya tiene la mesa plegable y el video corregido.
 
 ### Contra la configuración por defecto
 
@@ -100,7 +100,7 @@ La hizo un subagente (Opus) que no escribió el código: 0 hallazgos críticos, 
 
 Cerrar F7 con la separación de 170 mm: rinde más en los seis universos y cumple el criterio completo. Si después molesta ver alguna caja inclinada, 180 mm es la prueba que sigue; en Kits de tres rindió un 4 % más que la de defecto.
 
-Falta volver a publicar, para que la página tenga la mesa plegable y el video corregido. Después sigue F8, visión real: la propuesta está en `docs/fase-8.md`.
+Sigue F8, visión real: la propuesta está en `docs/fase-8.md`.
 
 ## Fuentes
 
@@ -109,7 +109,7 @@ Falta volver a publicar, para que la página tenga la mesa plegable y el video c
 
 ## Qué queda abierto
 
-- **Volver a publicar** la demo y leer los fps en el celular, con los universos de 13 minutos.
+- **Leer los fps en el celular,** con los universos de 13 minutos.
 - **De la auditoría:** la huella que avise si un guion quedó viejo, y que `errores_c2` deje de descartar las bandejas corridas más de 20 mm de costado.
 - **Los criterios de F2 a F5** no se volvieron a medir en los universos que quedan solo para los tests, que cambiaron de secuencia de cajas.
 - **Las paradas de emergencia** no se probaron en Sin planificar.

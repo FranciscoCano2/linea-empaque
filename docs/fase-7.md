@@ -244,9 +244,9 @@ La ayuda suma un paso sobre la barra. Expande la mesa cuando explica un panel y,
 
 ## Publicación
 
-**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `943b408a95`, con C4 y el video). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
+**En línea desde el 26/12/2026** en https://arya.tail6c6463.ts.net/linea/ (versión actual: `2af0fd2d57`, del 28/12/2026, con la mesa plegable y el video corregido). El armado del sitio y los pasos para subirlo están en `docs/publicar.md`.
 
-Comprobado en la página pública: los siete guiones son idénticos a los calculados, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Desde el 26/12/2026 el inicio del portfolio tiene una tarjeta que lleva a la demo, en español y en inglés, y Arya sabe explicarla. Falta medir los fps en un celular.
+Comprobado en la página pública: los archivos son idénticos a los del paquete, los siete universos cargan y se reproducen, la mesa pasa a otra ventana y vuelve, la primera carga tarda unos 2 s y la consola no muestra errores. El resto del portfolio sigue respondiendo. Desde el 26/12/2026 el inicio del portfolio tiene una tarjeta que lleva a la demo, en español y en inglés, y Arya sabe explicarla. Falta medir los fps en un celular.
 
 ## Fuera de alcance
 
