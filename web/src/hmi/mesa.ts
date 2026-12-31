@@ -111,7 +111,13 @@ export class Mesa {
     this.plegable = new Plegable(app, mesa, teclas, () => this.registrador?.medir());
     this.$('.mando').append(this.plegable.botones);
     this.ayuda = new Ayuda(app, () => this.prestar());
-    this.$('.universo ul').before(this.ayuda.boton);
+    // el enlace al código lo pide la licencia (AGPL-3.0, sección 13)
+    const codigo = crear('a', 'enlace', 'Código');
+    codigo.href = 'https://github.com/FranciscoCano2/linea-empaque';
+    codigo.target = '_blank';
+    codigo.rel = 'noopener';
+    codigo.title = 'Código fuente en GitHub, con licencia AGPL-3.0';
+    this.$('.universo ul').before(this.ayuda.boton, codigo);
     this.armarUniversos().catch(() => undefined); // sin catálogo queda el nombre del guion
   }
 

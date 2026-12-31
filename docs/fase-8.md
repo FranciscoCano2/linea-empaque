@@ -1,6 +1,6 @@
 # F8 · Visión real
 
-> **Estado:** propuesta. El autor eligió YOLO el 31/12/2026; falta confirmar la licencia del repo y empezar.
+> **Estado:** en curso. Confirmada por el autor el 31/12/2026, con YOLO-OBB y todo el repo en AGPL-3.0.
 
 ## Objetivo
 
@@ -14,13 +14,13 @@ Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo 
 - **Son cuatro cámaras:** la 1 ve entrar cada caja, la 2 vuelve a medirla, la 3 mira la zona del delta 20 veces por segundo y la de packs revisa que estén completos y con el film sano.
 - **No hay cajas dañadas.** Hay que crearlas y decidir dónde se rechazan.
 
-## Decisiones a confirmar
+## Decisiones
 
 1. **Con qué se entrena. Elegido por el autor (31/12/2026): YOLO-OBB de Ultralytics.** Da posición, tamaño, giro y clase de cada caja, y exporta a ONNX. Se parte de la versión nano, `yolo26n-obb` (2,4 M de parámetros).
-   - **La licencia, sin confirmar.** Es AGPL-3.0. Según Ultralytics, alcanza al código y a los modelos entrenados, y pide abrir el proyecto entero, no solo la parte que usa YOLO. **Propuesta:** pasar todo el repo de MIT a AGPL-3.0. Lo ya publicado con MIT sigue siendo MIT.
+   - **La licencia. Confirmada por el autor (31/12/2026): todo el repo pasa a AGPL-3.0.** Es la de YOLO. Según Ultralytics, alcanza al código y a los modelos entrenados, y pide abrir el proyecto entero, no solo la parte que usa YOLO. Lo ya publicado con MIT sigue siendo MIT.
    - **Separar solo `vision/`** no alcanza, según esa lectura. Además la simulación carga el modelo: lo que ve la cámara decide qué toma el delta, así que no se puede calcular aparte.
    - **La página pública** tiene que enlazar al repo, porque la AGPL pide ofrecer el código a quien usa el programa por la red.
-   - **Si se prefiere seguir en MIT:** una red propia en PyTorch o RF-DETR (Apache 2.0), que da el contorno en vez del giro.
+   - **Descartado, para seguir en MIT:** una red propia en PyTorch o RF-DETR (Apache 2.0), que da el contorno en vez del giro.
 2. **Dónde se entrena.** **Propuesta:** en la placa de video de la PC (RTX 4050), sin cuentas ni subir nada. Colab o Kaggle quedan de respaldo.
 3. **Qué daños.** **Propuesta:** caja aplastada y caja abierta, más los dos defectos de pack que ya existen. La caja dañada se saca con el empujador de la balanza, que ya está.
 4. **Qué cámaras pasan a visión real.** **Propuesta:** la 1, la 3 y la de packs. La 2 usa la misma red que la 1.
@@ -34,7 +34,7 @@ Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo 
 
 ## Tareas
 
-- [ ] Cambio de licencia y enlace al código en la página (agente: haiku)
+- [x] Cambio de licencia y enlace al código en la página (agente: haiku)
 - [ ] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
 - [ ] Generador de imágenes con etiquetas: luz, color de la cinta, ruido, desenfoque y cajas pegadas (agente: sonnet)
 - [ ] Cajas dañadas en la simulación y su rechazo (agente: opus)
