@@ -23,20 +23,28 @@ Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo 
    - **Descartado, para seguir en MIT:** una red propia en PyTorch o RF-DETR (Apache 2.0), que da el contorno en vez del giro.
 2. **Dónde se entrena.** **Propuesta:** en la placa de video de la PC (RTX 4050), sin cuentas ni subir nada. Colab o Kaggle quedan de respaldo.
 3. **Qué daños.** **Propuesta:** caja aplastada y caja abierta, más los dos defectos de pack que ya existen. La caja dañada se saca con el empujador de la balanza, que ya está.
-4. **Qué cámaras pasan a visión real.** **Propuesta:** la 1, la 3 y la de packs. La 2 usa la misma red que la 1.
+4. **Qué cámaras pasan a visión real.** **Propuesta:** las cuatro. La 1, la 2 y la 3 usan la misma red.
 5. **En qué universos.** **Propuesta:** uno nuevo, "Visión real", con cajas dañadas, y Modo pack. Los demás quedan como están, y así se puede comparar.
 
-## Lo que hay que averiguar primero
+## Lo que había que averiguar primero
 
-- **Si el guion se repite igual.** Las imágenes salen de la placa de video y podrían cambiar en algún píxel. Si pasa, se guardan las detecciones de la primera corrida.
-- **Cuánto tarda.** La cámara 3 son unas 15.600 imágenes en 13 minutos. Se mide antes de elegir el tamaño de la red.
-- **Si la posición le alcanza al delta.** Necesita un error de milímetros. Si YOLO no llega, la posición se corrige con la imagen de profundidad.
+Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 en 60 s de línea en régimen (110 s simulados), en la RTX 4050. Todavía sin red.
+
+- **Se repite igual.** Dos procesos separados dan las mismas imágenes, byte a byte, en color y en profundidad. Hay que apagar el suavizado de bordes: junto con las sombras cambiaba 1 nivel en un par de píxeles. Falta comprobar lo mismo con la red.
+- **El tiempo alcanza.** 2,8 ms por imagen de 640 × 192 y 5,5 ms de 1024 × 320. Las 15.600 de 13 minutos serían 44 y 86 s, contra los 30 a 40 minutos de la simulación (estimado con estos tramos). Falta sumar la red.
+- **La posición puede alcanzar.** Con la caja separada a la perfección y la profundidad, el error medio es 0,26 mm y el máximo 0,5 (15 medidas). La visión simulada usa un ruido de 0,3 mm. Es el piso: la red va a sumar el suyo.
+
+**Lo que apareció**
+
+- **La cámara 2 es la que más importa.** En la línea completa el delta toma casi todas las cajas en movimiento, a 0,25 m/s, con lo que midió la cámara 2 y el encoder: de 46 tomadas, 1 estaba quieta. Con rachas, 2 de 36. La cámara 3 solo corrige las que se detienen. Entonces la 2 también pasa a visión real, y hay que medir su error primero. Saca una sola imagen por caja.
+- **Los brazos del delta tapan a la cámara 3, pero no molesta.** Desde arriba se ven enteras el 64 % de las veces en la línea completa y el 88 % con rachas. Las 15 detenciones medidas tuvieron una imagen entera enseguida, así que alcanza con descartar las cajas tapadas. Mirando desde un costado, a 60°, sube a 91 y 99 %: queda de respaldo.
+- **El color delata el formato.** Cada tamaño tiene su color para que se entienda en pantalla. Para que la red mida y no adivine por el color, en las imágenes de entrenamiento se sortea.
 
 ## Tareas
 
 - [x] Cambio de licencia y enlace al código en la página (agente: haiku)
-- [ ] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
-- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, ruido, desenfoque y cajas pegadas (agente: sonnet)
+- [x] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
+- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
 - [ ] Cajas dañadas en la simulación y su rechazo (agente: opus)
 - [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
 - [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
