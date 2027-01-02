@@ -4,7 +4,7 @@
 import type { Encabezado, TorreGuion } from './guion';
 import { ultimoHasta } from './movimientos';
 
-export type TipoHito = 'rechazo' | 'interrumpido' | 'pack' | 'cierre' | 'palet' | 'bandejas' | 'parada' | 'marcha';
+export type TipoHito = 'rechazo' | 'danada' | 'interrumpido' | 'pack' | 'cierre' | 'palet' | 'bandejas' | 'parada' | 'marcha';
 export interface Hito {
   t: number;
   tipo: TipoHito;
@@ -16,9 +16,11 @@ export function hitos(enc: Encabezado): Hito[] {
   const de = (tipo: TipoHito, ts: number[] = []): Hito[] => ts.map((t) => ({ t, tipo }));
   const cortados = new Set(enc.plc?.pesajes_interrumpidos);
   const rechazados = (enc.pesajes ?? []).filter((p) => !p[3]);
+  const danos = new Map(enc.danadas);
   return [
-    ...de('rechazo', rechazados.filter((p) => !cortados.has(p[4])).map((p) => p[0])),
-    ...de('interrumpido', rechazados.filter((p) => cortados.has(p[4])).map((p) => p[0])),
+    ...de('rechazo', rechazados.filter((p) => !cortados.has(p[4]) && !danos.has(p[4])).map((p) => p[0])),
+    ...rechazados.filter((p) => danos.has(p[4])).map((p): Hito => ({ t: p[0], tipo: 'danada', detalle: danos.get(p[4]) })),
+    ...de('interrumpido', rechazados.filter((p) => cortados.has(p[4]) && !danos.has(p[4])).map((p) => p[0])),
     ...(enc.packs ?? []).flatMap(({ revision: r }): Hito[] => (r?.[1] ? [{ t: r[0], tipo: 'pack', detalle: r[1] }] : [])),
     ...de('cierre', enc.final?.cierres_s),
     ...de('palet', enc.final?.palets_s),
@@ -56,6 +58,7 @@ export interface Histograma {
   aceptadas: number[];
   rechazadas: number[];
   interrumpidas: number; // rechazadas por la parada: su peso no vale y no entran en las clases
+  danadas: number; // las rechazó la cámara, pesaran lo que pesaran: tampoco entran
 }
 
 const CLASES = 24;
@@ -67,8 +70,10 @@ export function histograma(enc: Encabezado): (t: number) => Histograma {
   const pesajes = enc.pesajes ?? [];
   const ts = pesajes.map((p) => p[0]);
   const interrumpidas = new Set(enc.plc?.pesajes_interrumpidos ?? []);
+  const danadas = new Set((enc.danadas ?? []).map(([id]) => id));
   const ancho = (2 * EXTREMO) / CLASES;
   const clase = pesajes.map(([, f, gramos, , id]) => {
+    if (danadas.has(id)) return -2;
     if (interrumpidas.has(id)) return -1;
     const z = (gramos - formatos[f].peso_g) / formatos[f].sigma_g;
     return Math.min(Math.max(Math.floor((z + EXTREMO) / ancho), 0), CLASES - 1);
@@ -81,9 +86,11 @@ export function histograma(enc: Encabezado): (t: number) => Histograma {
       aceptadas: new Array<number>(CLASES).fill(0),
       rechazadas: new Array<number>(CLASES).fill(0),
       interrumpidas: 0,
+      danadas: 0,
     };
     for (let k = ultimoHasta(ts, t); k >= 0; k--) {
-      if (clase[k] < 0) h.interrumpidas++;
+      if (clase[k] === -2) h.danadas++;
+      else if (clase[k] < 0) h.interrumpidas++;
       else (pesajes[k][3] ? h.aceptadas : h.rechazadas)[clase[k]]++;
     }
     return h;

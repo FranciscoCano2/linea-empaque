@@ -44,8 +44,9 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 
 `vision/generar.py` pone cajas al azar sobre la línea, sin simular, y saca la imagen con las cámaras de `sim/linea/escena/camaras.py`. Usa el entorno de la simulación. `vision/hoja.py` dibuja las etiquetas encima para revisarlas.
 
-- **La clase es el estado de la caja, no su formato.** Por ahora hay una sola, `caja`. El formato sale de las medidas: los píxeles dan el rectángulo y la profundidad, la altura y los mm. Hace falta la altura, porque las cajas del modo pack tienen la misma base y solo cambian en eso.
+- **La clase es el estado de la caja, no su formato:** `caja`, `abierta` o `aplastada`. Una dañada se etiqueta como sana si el daño no se ve, porque quedó tapado o fuera de la foto: si no, la red aprendería a adivinar. El formato sale de las medidas: los píxeles dan el rectángulo y la profundidad, la altura y los mm. Hace falta la altura, porque las cajas del modo pack tienen la misma base y solo cambian en eso.
 - **Se marca la cara de arriba,** que es donde apoya la ventosa. Una caja se etiqueta si se le ve al menos la mitad de esa cara.
+- **Una de cada cinco cajas está abierta y otra de cada cinco, aplastada.** Son muchas más que en la línea, para que haya de dónde aprender. Cambian el largo y el ángulo de la solapa, la esquina y cuánto se hunde. Las aplastadas salen de 120 formas fijas, sorteadas una vez: sus mallas no se pueden estirar en cada imagen.
 - **Cambia en cada imagen:** tamaño (dos de cada tres son del catálogo y el resto, medidas cualquiera), color, giro, luces y sombras, color de la cinta, movimiento, foco, exposición y ruido. Hay cajas pegadas, cortadas por el borde, tapadas por el delta y cintas vacías.
 - **Cámaras 1 y 2:** 640 × 512, 0,4 mm por píxel sobre la cinta, a 255 mm de altura, donde ya está dibujado su cuerpo. **Cámara 3:** 1024 × 320, 0,68 mm por píxel.
 - **Medido:** 120 ms y 0,7 MB por imagen, con dos corridas a la vez. Dos procesos separados dan los mismos archivos, byte a byte.
@@ -57,12 +58,54 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **La cámara 3 no tiene cuerpo ni soporte en la escena.** Las otras sí. Hay que dibujarla y colgarla de algo.
 - **Las luces se agregan solo para las imágenes** (`agregar_luces`): la simulación no las usa.
 
+## Cajas dañadas
+
+Confirmadas por el autor el 2/1/2027.
+
+![Sana, abierta y aplastada: lo que ve la cámara, arriba, y en perspectiva, abajo](dibujos/cajas-danadas.png)
+
+El dibujo es el boceto de la propuesta, hecho con MuJoCo sobre una cinta sola. En la vista de abajo el orden es el inverso.
+
+1. **Dos daños, con cuerpo de verdad.** La forma que se ve es la que choca.
+   - **Abierta:** la solapa de una punta queda afuera, unos 20 mm, hacia un costado de la cinta. En las cajas de la línea las puntas miran a los costados, así que no cambia el largo que mide el sensor ni el espacio entre cajas.
+   - **Aplastada:** una esquina hundida, entre un tercio y la mitad de la altura. La cara de arriba deja de ser plana y la ventosa no podría tomarla bien.
+2. **El peso no cambia:** la balanza las daría por buenas. Solo las encuentra la cámara.
+3. **Las ve la cámara 1 y las saca el empujador de la balanza,** a la misma tolva. El PLC rechaza si falla el peso o si la cámara informa un daño, y anota el motivo. La cámara 2 solo cuenta las que se escaparon, para medir el error: después del empujador no hay dónde sacarlas, y por el retorno darían vueltas sin fin.
+4. **Cuántas:** 4 de cada 100, mitad de cada tipo, además de las que fallan por peso. Las rechazadas se reponen, como ahora.
+5. **Dónde:** solo en el universo nuevo "Visión real" (`linea-vision`). Los siete actuales no cambian.
+6. **En dos pasos:** primero la línea entera con la cámara simulada informando el daño, para probar el rechazo. Después se cambia por la red.
+
+**Cómo quedó** (`sim/linea/escena/danos.py`)
+
+- **Tres formas por tamaño:** una abierta y dos aplastadas, con la esquina hundida un 35 o un 50 % del alto. Cada una puede venir dada vuelta, así que el daño aparece en cualquier punta o esquina.
+- **Los daños salen de los mismos números que ya se sorteaban.** Con la misma semilla, las cajas que no están dañadas son las mismas que sin daños.
+- **La cámara 1 simulada no se equivoca nunca.** El error lo va a traer la red. `danadas_camara2` cuenta las que pasan.
+- **Señal nueva del PLC:** `camara1_dano`, solo en este universo.
+- **En el reproductor:** las dañadas tienen su contador, su marca con el motivo y un paso en la ayuda. No entran en el histograma de pesos, porque la mayoría pesa bien.
+- **Todavía no se combinan** con el modo pack ni con las cajas de canto: el universo no se puede cargar así.
+- **No está en el catálogo** hasta que la visión sea de verdad.
+
+**Medido el 2/1/2027** en los 13 minutos de `linea-vision` (MuJoCo 3.17.0)
+
+| | Cajas |
+| --- | --- |
+| Pesadas | 671 |
+| Dañadas, y todas a la tolva | 28: 14 abiertas y 14 aplastadas |
+| Sanas con el peso mal, y todas a la tolva | 23 |
+| Sanas a menos de 0,2 g del límite de peso | 4: las 2 que se pasaban, a la tolva, y las otras 2 siguieron |
+| Sanas con el peso bien que terminaron en la tolva | 0 |
+
+- **Ninguna caja perdida, ninguna toma fallida y ninguna estación en falla.** La cámara 2 no vio pasar ninguna dañada.
+- **El ritmo es el de Línea completa:** 93 bandejas encajonadas, 23 cajas de envío cerradas y 22 paletizadas, igual que allá. Son semillas distintas.
+- **El guion** pesa 1,16 MB y tarda 32 minutos en calcularse.
+
 ## Tareas
 
 - [x] Cambio de licencia y enlace al código en la página (agente: haiku)
 - [x] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
 - [x] Generador de imágenes con etiquetas, para cajas sanas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
-- [ ] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador con los packs (agente: opus)
+- [x] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador (agente: opus)
+- [ ] Packs en el generador: sanos, incompletos y con el film roto, con la cámara de packs (agente: opus)
 - [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
 - [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)

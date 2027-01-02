@@ -20,6 +20,7 @@ Clases: **DI** entrada digital, **DO** salida digital, **AI** entrada analógica
 | `compuerta_abrir` | DO | Compuerta arriba |
 | `s0` | DI | Haz después de la compuerta: pasa una caja liberada |
 | `camara1` | DI | Haz de la cámara 1: en el flanco informa formato y pose |
+| `camara1_dano` | DI | La cámara 1 ve un daño en la caja que tiene debajo |
 | `s1` | DI | Haz a la entrada de la balanza |
 | `celda_carga` | AI | Celda de carga de la balanza |
 | `encoder_balanza` | CNT | Encoder de la balanza y la salida |

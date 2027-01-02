@@ -43,6 +43,7 @@ from ..plc.senales import Registro
 from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
+from . import danos
 from .generador import Caja, DefectoPack, Lotes, Tandas, defectos_packs, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
@@ -97,7 +98,8 @@ class Cuerpo:
     qpos: int
     dof: int
     estacion: np.ndarray        # dónde espera cuando no está en la línea
-    grupo: str = ""             # los que son iguales a él: su formato, o en modo pack `suelta(formato)`
+    grupo: str = ""             # los que son iguales a él: su formato, el de una caja dañada o, en modo pack, `suelta(formato)`
+    dano: str = ""              # "abierta" o "aplastada"
 
 
 def suelta(formato: str) -> str:
@@ -111,6 +113,10 @@ class Modelo:
     disposicion: disp_mod.Disposicion
     cuerpos: dict[str, list[Cuerpo]]
     z_cinta: float
+
+    def tomables(self, formato: str) -> list[Cuerpo]:
+        """Los cuerpos de un formato que puede tomar un robot, también los dañados."""
+        return [c for cs in self.cuerpos.values() for c in cs if c.formato == formato and (c.grupo == formato or c.dano)]
 
 
 @dataclass
@@ -190,6 +196,17 @@ def armar_modelo(u: UniversoLinea, agregar=None) -> Modelo:
             nombres[f].append(nombre)
             estaciones[f].append(pos)
         fila += (n + 9) // 10
+    danadas: dict[str, list[str]] = {}           # formato -> sus grupos de cajas dañadas
+    for f in u.generador.grupo if u.generador.danos else ():
+        danadas[f] = [danos.grupo(f, forma) for dano in u.generador.danos for forma in danos.FORMAS[dano]]
+        for g in danadas[f]:
+            formato_de[g], nombres[g], estaciones[g] = f, [], []
+            for i in range(u.generador.grupo_danadas):
+                nombres[g].append(f"{g}_{i:02d}")
+                estaciones[g].append(np.array([-1.0 - 0.2 * (i % 10), -0.5 - 0.25 * (fila + i // 10), 0.3]))
+                danos.agregar_cuerpo(spec, nombres[g][-1], estaciones[g][-1], u.formatos[f].medias, g.removeprefix(f"{f}_"), u.formatos[f].peso,
+                                     COLOR_FORMATO.get(f, [0.8, 0.8, 0.8, 1.0]), [MU_CAJA, 0.005, 0.0001])
+            fila += (u.generador.grupo_danadas + 9) // 10
     grupos_soporte = dict(u.soportes)
     if u.encajonado is not None:
         grupos_soporte[final_mod.CERRADA] = dataclasses.replace(u.soportes["caja_envio"], pared=0.0,
@@ -213,9 +230,10 @@ def armar_modelo(u: UniversoLinea, agregar=None) -> Modelo:
         fila += 2 * ((sop.grupo + 3) // 4)
 
     if disp.delta is not None:
-        agregar_soldaduras(spec, "delta_plataforma", [n for f in u.generador.grupo for n in nombres[f]])
+        agregar_soldaduras(spec, "delta_plataforma", [n for f in u.generador.grupo for g in (f, *danadas.get(f, ())) for n in nombres[g]])
     if u.encajonado is not None:
-        final_mod.agregar(spec, u, disp, nombres, u.lugares_kit())
+        # el SCARA toma cualquier caja de la bandeja, también una dañada que nadie haya visto
+        final_mod.agregar(spec, u, disp, nombres | {f: nombres[f] + [n for g in gs for n in nombres[g]] for f, gs in danadas.items()}, u.lugares_kit())
     if disp.bandejas is not None:
         puestos.agregar(spec, u, disp)
     for g in spec.geoms:
@@ -230,7 +248,8 @@ def armar_modelo(u: UniversoLinea, agregar=None) -> Modelo:
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, nombre)
             j = m.body_jntadr[b]
             geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == b]
-            cuerpos[f].append(Cuerpo(formato_de.get(f, f), b, geoms, m.jnt_qposadr[j], m.jnt_dofadr[j], est, f))
+            cuerpos[f].append(Cuerpo(formato_de.get(f, f), b, geoms, m.jnt_qposadr[j], m.jnt_dofadr[j], est, f,
+                                     danos.TIPO.get(f.removeprefix(f"{formato_de.get(f, f)}_"), "")))
     return Modelo(m, disp, cuerpos, disp.z_cinta)
 
 
@@ -432,6 +451,10 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         u.tolerancia_sigma,
     )
     formato_de_geom = {g: c.formato for cs in mod.cuerpos.values() for c in cs for g in c.geoms}
+    # lo que ve la cámara 1 simulada: nunca se equivoca
+    dano_de_geom = {g: c.dano for cs in mod.cuerpos.values() for c in cs if c.dano for g in c.geoms}
+    if u.generador.danos:
+        cont["danadas_camara2"] = 0             # las que se le escaparon a la cámara 1 o al empujador
     disparo = -math.inf
     ciclo_emp = 2 * emp.t_salida + emp.t_espera
     validar_campo(u, v_bal, emp, disp.cintas[emp.cinta].ancho, tramo_bal.largo)
@@ -574,7 +597,7 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
         j_plat = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "delta_plataforma")
         q_plat, v_plat = m.jnt_qposadr[j_plat], m.jnt_dofadr[j_plat]
         ventosa = Ventosa(m, b_plat, dl.largo_ventosa,
-                          {c.body: np.array(u.formatos[f].medias) for f in u.generador.grupo for c in mod.cuerpos[f]})
+                          {c.body: np.array(u.formatos[f].medias) for f in u.generador.grupo for c in mod.tomables(f)})
         activa_de_cuerpo: dict[int, Activa] = {}
         pose_previa, piezas_delta = None, {}
 
@@ -730,6 +753,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             plano = entrada.desde + entrada.direccion * (u.generador.borde_trasero + hx) + lateral * c.y
             pos = np.array([*plano, mod.z_cinta + hz + 1e-4])
             forma = c.formato if agrup is None else suelta(c.formato)
+            if c.defecto in danos.TIPO:
+                forma = danos.grupo(c.formato, c.defecto)
             cu = grupo.alta(d, c, pos, entrada.angulo + c.giro, v_entrada * ritmo * entrada.direccion, volcada=volt is not None,
                             grupo=forma)
             mujoco.mj_kinematics(m, d)
@@ -927,6 +952,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             g2 = lecturas[1]
             if g2 >= 0 and not camara2.flanco_previo and g2 in formato_de_geom:
                 rastreo.recaptura(formato_de_geom[g2], *pose_medida(m.geom_bodyid[g2]), DISTANCIA_RECAPTURA)
+                if g2 in dano_de_geom:
+                    cont["danadas_camara2"] += 1
             camara2.flanco_previo = g2 >= 0
         if camara_pack is not None:
             g_p = lecturas[-1]
@@ -989,7 +1016,8 @@ def correr_linea(u: UniversoLinea, observador=None, mando_delta=None) -> Resulta
             x_e, v_e = _perfil_empujador(tm - disparos_ret[n_e], e_e)
             d.qpos[q_e], d.qvel[v_e_] = x_e, v_e * ritmo
         n_ev = len(plc.eventos)
-        if plc.scan(tm, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * tm):
+        if plc.scan(tm, haces["s1"].estado, haces["s2"].estado, fmt_cam, celda.lectura(d), v_bal * tm,
+                    dano_de_geom.get(g_cam, "") if fmt_cam is not None else ""):
             if tm - disparo >= ciclo_emp:
                 disparo = tm
                 disparos.append(tm)
@@ -1314,6 +1342,8 @@ def _tablero(u, plc, puerta, acum, ret, rastreo, plan, plc_c2, encaj, perfiles, 
         lee.append((["camara1", "camara2"], lambda: [camara.flanco_previo, camara2.flanco_previo]))
     else:
         lee.append((["camara1"], lambda: [camara.flanco_previo]))
+    if u.generador.danos:
+        lee.append((["camara1_dano"], lambda: [camara.flanco_previo and bool(plc.dano_camara)]))
     if acum is not None:
         miran["c1"] = est.c1(acum, rastreo, ret)
         lee += [([f"motor_{k + 1:02d}" for k in range(len(acu.sensores))], lambda: acum.e.marcha),

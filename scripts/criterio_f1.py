@@ -23,6 +23,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "sim"))
 
 from linea.escena import disposicion as disp_mod  # noqa: E402
+from linea.escena.danos import TIPO  # noqa: E402
 from linea.escena.linea import correr_linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from linea.guion.formato import escribir  # noqa: E402
@@ -185,10 +186,10 @@ def cola(u, r, disp) -> dict:
 
 
 def clasificacion(u, r) -> dict:
-    """Peso real fuera de tolerancia ↔ termina en la tolva."""
+    """Peso real fuera de tolerancia, o caja dañada ↔ termina en la tolva."""
     pes = {e["id"]: e for e in r.eventos if e["tipo"] == "pesaje" and "id" in e}
     res = {"pesadas": 0, "fuera_de_tolerancia": 0, "fuera_en_tolva": 0, "dentro_en_tolva": 0,
-           "cerca_del_limite": 0, "en_transito_al_final": 0}
+           "cerca_del_limite": 0, "en_transito_al_final": 0, "danadas": 0, "danadas_en_tolva": 0}
     malas = []
     for p in r.piezas:
         e = pes.get(p.caja.id)
@@ -197,19 +198,23 @@ def clasificacion(u, r) -> dict:
         res["pesadas"] += 1
         f = u.formatos[p.caja.formato]
         margen = abs(p.caja.peso - f.peso) - u.tolerancia_sigma * f.sigma
-        if abs(margen) < CERCA_LIMITE:
+        danada = p.caja.defecto in TIPO
+        if abs(margen) < CERCA_LIMITE and not danada:
             res["cerca_del_limite"] += 1
             continue
         if not e["aceptada"] and p.destino == "" and e["t"] > u.duracion - 2.0:
             res["en_transito_al_final"] += 1        # decidida, todavía camino al empujador
             continue
         fuera = margen > 0
-        res["fuera_de_tolerancia"] += fuera
         en_tolva = p.destino == "rechazo"
-        if fuera and en_tolva:
-            res["fuera_en_tolva"] += 1
-        elif not fuera and en_tolva:
-            res["dentro_en_tolva"] += 1
+        if danada:
+            fuera = True                            # se rechaza siempre, pese lo que pese
+            res["danadas"] += 1
+            res["danadas_en_tolva"] += en_tolva
+        else:
+            res["fuera_de_tolerancia"] += fuera
+            res["fuera_en_tolva"] += fuera and en_tolva
+            res["dentro_en_tolva"] += not fuera and en_tolva
         if fuera != en_tolva:
             malas.append({"id": p.caja.id, "defecto": p.caja.defecto, "destino": p.destino})
     res["mal_clasificadas"] = malas

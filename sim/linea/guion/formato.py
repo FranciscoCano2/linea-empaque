@@ -342,6 +342,7 @@ def armar_linea(r) -> Guion:
     Con una parada, los perfiles (cintas, mecanismos) van en tiempo de máquina y todo lo demás en
     tiempo real: ver `plc/emergencia.py`.
     """
+    from ..escena import danos
     from ..escena.indexada import PerfilIndexado
     from ..escena.linea import ResultadoLinea
     from ..plc.encajonado import A_CILINDRO, V_CILINDRO
@@ -392,6 +393,11 @@ def armar_linea(r) -> Guion:
             continue
         g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{n}_00")
         formas[n] = {"tipo": "caja", "medias": _r(f.medias), "color": _r(m.geom_rgba[g], 3)}
+        for forma in (x for dano in u.generador.danos for x in danos.FORMAS[dano]):
+            js = danos.forma_js(f.medias, forma, m.geom_rgba[g].tolist())
+            if "partes" in js:
+                js["partes"] = [{k: _r(v, 4) for k, v in p.items()} for p in js["partes"]]
+            formas[danos.grupo(n, forma)] = js | ({"vertices": [_r(v) for v in js["vertices"]], "color": _r(js["color"], 3)} if "vertices" in js else {})
     if u.pack is not None:
         from ..escena.linea import suelta
         for n in u.pack.grupo:
@@ -553,6 +559,9 @@ def armar_linea(r) -> Guion:
 
     claves_delta = np.zeros(0, dtype=CLAVE_DELTA)
     extra = {}
+    if u.generador.danos:
+        # las que rechazó la cámara 1, con lo que les vio
+        extra["danadas"] = [[ev.get("id", -1), ev["dano"]] for ev in r.eventos if ev["tipo"] == "pesaje" and "dano" in ev]
     if u.pack is not None:
         extra["packs"] = [{"t": _r(p["t"]), "id": p["id"], "formato": p["formato"], "cajas": [[c["id"], c["lugar"]] for c in p["cajas"]],
                            "film": p["film"]} | ({"revision": [_r(p["t_revision"]), p["motivo"]]} if p["motivo"] is not None else {})

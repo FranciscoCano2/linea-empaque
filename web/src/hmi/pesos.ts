@@ -96,6 +96,7 @@ export class Pesos {
       `<text x="0" y="${H - 4}">${tr('lighter', 'más liviana')}</text><text x="${px(0)}" y="${H - 4}" text-anchor="middle">nominal</text><text x="${W}" y="${H - 4}" text-anchor="end">${tr('heavier', 'más pesada')}</text></svg>`;
     this.leyenda.innerHTML =
       `<span class="llave aceptadas"></span>${ok} ${ACEPTADAS} <span class="llave rechazadas"></span>${no} ${RECHAZADAS}` +
-      (h.interrumpidas ? `<br>${h.interrumpidas} ${tr('without a valid weight because of the stop', 'sin pesaje válido por la parada')}` : '');
+      (h.interrumpidas ? `<br>${h.interrumpidas} ${tr('without a valid weight because of the stop', 'sin pesaje válido por la parada')}` : '') +
+      (h.danadas ? `<br>${h.danadas} ${tr('more rejected by the camera: they were damaged', 'más rechazadas por la cámara: estaban dañadas')}` : '');
   }
 }
