@@ -20,6 +20,7 @@ import { crear, escribir, minutos } from './util';
 
 const NOMBRE_HITO: Record<TipoHito, string> = {
   rechazo: tr('Box rejected', 'Caja rechazada'),
+  danada: tr('Box rejected by the camera', 'Caja rechazada por la cámara'),
   interrumpido: tr('Weighing interrupted by the stop', 'Pesaje interrumpido por la parada'),
   pack: tr('Pack rejected', 'Pack rechazado'),
   cierre: tr('Case closed', 'Caja de envío cerrada'),
@@ -71,6 +72,7 @@ export class Mesa {
     app.append(this.escena);
     if (enc.packs) app.dataset.modo = 'pack';
     if (enc.torre) app.dataset.modo = 'torre';
+    if (enc.danadas) app.dataset.danadas = '';
     app.insertAdjacentHTML(
       'beforeend',
       `<div class="universo">
@@ -171,11 +173,14 @@ export class Mesa {
       [tr('boxes weighed', 'cajas pesadas'), (t) => c(t).aceptadas + c(t).rechazadas],
       [tr('rejected', 'rechazadas'), (t) => c(t).rechazadas],
     ];
+    if (this.enc.danadas) cuentas.push([tr('of them damaged', 'de ellas, dañadas'), (t) => c(t).danadas ?? 0]);
     if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push([tr('weighings interrupted', 'pesajes interrumpidos'), (t) => c(t).interrumpidas ?? 0, 'extra']);
     if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], [tr('packs rejected', 'packs rechazados'), (t) => c(t).packsRechazados ?? 0]);
     if (this.enc.rompecabezas) {
       const r = cuentasRompecabezas(this.enc.rompecabezas);
-      cuentas.push([tr('trays', 'bandejas'), (t) => r(t).salieron], [tr('different layouts', 'dibujos distintos'), (t) => r(t).dibujos]);
+      cuentas.push([tr('trays', 'bandejas'), (t) => r(t).salieron]);
+      // con las dañadas no entran las dos cuentas al lado del título
+      if (!this.enc.danadas) cuentas.push([tr('different layouts', 'dibujos distintos'), (t) => r(t).dibujos]);
     } else if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], [tr('kits in the last minute', 'kits en el último minuto'), kitsUltimoMinuto(this.enc), 'extra']);
     if (this.enc.final) cuentas.push([tr('cases closed', 'cajas de envío'), (t) => c(t).cajasEnvio ?? 0], [tr('pallets', 'palets'), (t) => c(t).palets ?? 0]);
     for (const [texto, valor, clase] of cuentas) this.agregarCuenta(texto, valor, clase);
@@ -241,7 +246,7 @@ export class Mesa {
       if (h.tipo === 'marcha') continue; // está a la vista en el registrador
       const m = crear('i', `marca ${h.tipo}`);
       m.style.left = `${(100 * h.t) / reloj.duracion}%`;
-      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? tr(`: ${delGuion(h.detalle)}`, ` ${h.detalle}`) : ''}, ${minutos(h.t)}`;
+      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? tr(`: ${delGuion(h.detalle)}`, `${h.tipo === 'danada' ? ':' : ''} ${h.detalle}`) : ''}, ${minutos(h.t)}`;
       this.$('.marcas').append(m);
     }
     return teclas;

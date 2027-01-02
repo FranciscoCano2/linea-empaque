@@ -3,11 +3,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { carreraVentosa, ejesEn, PIEZAS_ROBOT, posesRobot } from '../reproductor/brazos';
 import { angulosEn, PIEZAS_DELTA, posesDelta } from '../reproductor/delta';
 import { ID_SOPORTES } from '../reproductor/guion';
-import type { CintaGuion, Forma, FormaCompuesta, FormaPack, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
+import type { CintaGuion, Forma, FormaCompuesta, FormaConvexa, FormaPack, GeomDelta, GeomFijo, Guion, Mecanismo } from '../reproductor/guion';
 import { piezasActivas, poseEn } from '../reproductor/interpolacion';
 import { carreraEn, posicionCinta } from '../reproductor/movimientos';
 import { cajaEnPack, filmEntero, filmRoto, leerPacks, maximoPorForma, type Packs, type Parte } from '../reproductor/packs';
@@ -402,11 +403,12 @@ function geometriaRedonda(g: Pick<GeomFijo | GeomDelta | Mecanismo, 'tipo' | 'me
 }
 
 /** Caja maciza, o abierta arriba (fondo y cuatro paredes) como las cajas de envío. */
-function geometriaForma(f: Forma | FormaCompuesta): THREE.BufferGeometry {
+function geometriaForma(f: Forma | FormaCompuesta | FormaConvexa): THREE.BufferGeometry {
+  if (f.tipo === 'convexa') return new ConvexGeometry(f.vertices.map((v) => new THREE.Vector3(...v)));
   if (f.tipo === 'compuesta') {
     return mergeGeometries(
-      f.partes.map(({ medias: m, pos, color }) => {
-        const geo = new THREE.BoxGeometry(2 * m[0], 2 * m[1], 2 * m[2]).translate(...pos);
+      f.partes.map(({ medias: m, pos, quat: q = [1, 0, 0, 0], color }) => {
+        const geo = new THREE.BoxGeometry(2 * m[0], 2 * m[1], 2 * m[2]).applyQuaternion(new THREE.Quaternion(q[1], q[2], q[3], q[0])).translate(...pos);
         const c = new Float32Array(3 * geo.getAttribute('position').count).map((_, i) => color[i % 3]);
         return geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
       }),

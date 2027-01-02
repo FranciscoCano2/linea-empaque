@@ -264,6 +264,10 @@ const TEXTOS: Record<string, string> = {
   'Pulsador de rearme': 'Reset button',
   'Pulsador de marcha': 'Start button',
 
+  // cajas dañadas
+  'La cámara 1 ve un daño en la caja que tiene debajo': 'Camera 1 sees damage on the box below it',
+  abierta: 'open',
+  aplastada: 'crushed',
   // por qué se rechazó un pack
   incompleto: 'incomplete',
   'con el film roto': 'torn film',

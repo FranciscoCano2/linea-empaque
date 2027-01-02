@@ -10,13 +10,14 @@ import dataclasses
 import itertools
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..optimizador import acomodo as aco
 from ..optimizador.rompecabezas import REGLAS, Tablero, piezas
 from ..plc.emergencia import Parada, TiempoMaquina
 from ..plc.encajonado import CARRERA, SUELTA_SOBRE
+from .danos import FORMAS
 
 RAIZ = Path(__file__).resolve().parents[3]
 
@@ -125,6 +126,10 @@ class GeneradorLinea:
     repone: bool = False                 # cada tanda agrega las cajas que rechazó la balanza
     rachas: tuple[int, int] | None = None    # cuántas iguales seguidas llegan, como mínimo y como máximo
     lote: int | None = None              # cajas aceptadas de cada lote de un solo formato (modo pack, ver `Lotes`)
+    # cajas dañadas (ver `danos.py`), entre las que no tienen un defecto de peso
+    tasa_danos: float = 0.0
+    danos: dict[str, float] = field(default_factory=dict)        # daño -> qué fracción de las dañadas es de ese tipo
+    grupo_danadas: int = 0               # cuerpos que se reciclan, por formato y forma
 
 
 @dataclass(frozen=True)
@@ -350,6 +355,14 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
     defectos = tuple(Defecto(n, float(v["peso_relativo"]), float(v["proporcion"])) for n, v in d["tipos"].items())
     if defectos and not math.isclose(sum(x.proporcion for x in defectos), 1.0, abs_tol=1e-9):
         raise ValueError("las proporciones de los defectos tienen que sumar 1")
+    dn = g.get("danos", {"tasa": 0.0, "tipos": {}, "grupo": 0})
+    danos = {k: float(v) for k, v in dn["tipos"].items()}
+    if set(danos) - set(FORMAS) or (danos and not math.isclose(sum(danos.values()), 1.0, abs_tol=1e-9)):
+        raise ValueError(f"los daños son {' y '.join(FORMAS)}, con proporciones que suman 1")
+    if danos and ("pack" in cfg or disp.volteador is not None):
+        raise ValueError("las cajas dañadas van acostadas y sueltas: todavía no se combinan con los packs ni con el volteador")
+    if float(d["tasa"]) + float(dn["tasa"]) > 1.0 or (danos and int(dn["grupo"]) < 1):
+        raise ValueError("las tasas de defectos y de daños no pueden sumar más de 1, y hace falta al menos un cuerpo por forma")
     soportes = {}
     for n, s in cfg["soportes"].items():
         med = s["medidas_mm"]
@@ -422,6 +435,9 @@ def _cargar_linea(cfg: dict) -> UniversoLinea:
             repone=bool(g.get("reponer_rechazos", False)),
             lote=None if lote is None else int(lote),
             rachas=None if g.get("rachas") is None else (int(g["rachas"][0]), int(g["rachas"][1])),
+            tasa_danos=float(dn["tasa"]),
+            danos=danos,
+            grupo_danadas=int(dn["grupo"]),
         ),
         tolerancia_sigma=float(cfg["balanza"]["tolerancia_sigma"]),
         asentamiento_pesaje=cfg["balanza"]["asentamiento_ms"] / 1000,

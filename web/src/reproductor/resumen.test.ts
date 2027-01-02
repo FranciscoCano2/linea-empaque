@@ -54,6 +54,20 @@ describe('histograma', () => {
   });
 });
 
+describe('cajas dañadas', () => {
+  // la 0 pesaba bien y la 1 no: a las dos las rechazó la cámara
+  const con = { ...enc, pesajes: [[1, 'F1', 25, 0, 0], ...enc.pesajes!.slice(1)], danadas: [[0, 'abierta'], [1, 'aplastada']] } as unknown as Encabezado;
+  it('tienen su marca, con lo que les vio la cámara', () => {
+    expect(hitos(con).slice(0, 3)).toEqual([{ t: 1, tipo: 'danada', detalle: 'abierta' }, { t: 2, tipo: 'danada', detalle: 'aplastada' }, { t: 3, tipo: 'rechazo' }]);
+  });
+  it('son rechazadas y no entran en el histograma', () => {
+    expect(contadores(con)(10)).toMatchObject({ aceptadas: 0, rechazadas: 3, danadas: 2, interrumpidas: 1 });
+    expect(contadores(enc)(10).danadas).toBeUndefined();
+    const h = histograma(con)(10);
+    expect([h.danadas, h.interrumpidas, h.aceptadas.reduce((a, b) => a + b), h.rechazadas.reduce((a, b) => a + b)]).toEqual([2, 1, 0, 1]);
+  });
+});
+
 describe('pesajes interrumpidos', () => {
   it('se cuentan aparte de los rechazos', () => {
     const en = contadores(enc);

@@ -6,11 +6,11 @@ la salida (disparar el empujador). No ve el simulador: solo flancos de sensores,
 de la celda de carga, el formato que informa la cámara 1 y la posición del encoder.
 
 Recorrido de una caja:
-  1. la cámara 1 informa el formato (cola FIFO de formatos);
+  1. la cámara 1 informa el formato y si ve la caja dañada (cola FIFO);
   2. S1 sube: la caja entra a la balanza y toma el primer formato de la cola;
   3. S1 baja: la caja está entera sobre la balanza; tras un asentamiento corto se promedia
      la celda durante la ventana;
-  4. al cerrar la ventana se decide: aceptada si el peso queda en nominal ± k·σ del formato;
+  4. al cerrar la ventana se decide: aceptada si el peso queda en nominal ± k·σ del formato y la cámara no vio un daño;
   5. una rechazada queda en el registro de seguimiento con la posición del encoder;
      S2 la confirma (flanco de subida donde se la espera) y, cuando el encoder dice que su
      centro llega al empujador, se dispara.
@@ -60,23 +60,25 @@ class Entrada:
         "sin_formato": 0, "ventana_invadida": 0,
         # rechazadas porque se estaban pesando durante una parada de emergencia
         "pesaje_interrumpido": 0})
+    dano_camara: str = ""                # señal: lo que vio la cámara 1 en la última caja; vacío si está sana
     en_parada: bool = False              # señal: la línea frena, está parada o arranca
-    _cola_formatos: list[str] = field(default_factory=list)
+    _cola_formatos: list[tuple[str, str]] = field(default_factory=list)      # formato y daño
     _s1: bool = False
     _s2: bool = False
-    _sobre: str | None = None            # formato de la caja que está entrando a la balanza
+    _sobre: tuple[str, str] | None = None                # formato y daño de la caja que está entrando a la balanza
     _interrumpida: bool = False          # esa caja entró a la balanza durante una parada
     _pesando: dict | None = None
     _seguidas: list[Seguida] = field(default_factory=list)
 
-    def scan(self, t: float, s1: bool, s2: bool, camara: str | None, celda_kg: float, encoder: float) -> bool:
-        """Un scan. `camara` es el formato en el flanco de subida de la cámara 1, si hubo.
+    def scan(self, t: float, s1: bool, s2: bool, camara: str | None, celda_kg: float, encoder: float, dano: str = "") -> bool:
+        """Un scan. `camara` es el formato en el flanco de subida de la cámara 1, si hubo, y `dano`, lo que le vio a esa caja.
         Devuelve True si hay que disparar el empujador en este scan."""
         g = self.geometria
         if camara is not None:
-            self._cola_formatos.append(camara)
+            self._cola_formatos.append((camara, dano))
+            self.dano_camara = dano
             self.contadores["camara"] += 1
-            self.eventos.append({"t": t, "tipo": "camara", "formato": camara})
+            self.eventos.append({"t": t, "tipo": "camara", "formato": camara} | ({"dano": dano} if dano else {}))
 
         # S1
         if s1 and not self._s1:
@@ -96,7 +98,7 @@ class Entrada:
             if self._pesando is not None:
                 self._decidir(t)            # no se pisa un pesaje abierto: se cierra antes
             if self._sobre is not None:
-                self._pesando = {"formato": self._sobre, "desde": t, "suma": 0.0, "n": 0, "s_trasero": encoder,
+                self._pesando = {"formato": self._sobre[0], "dano": self._sobre[1], "desde": t, "suma": 0.0, "n": 0, "s_trasero": encoder,
                                  "invadida": False, "interrumpida": self._interrumpida}
             self._sobre, self._interrumpida = None, False
         self._s1 = s1
@@ -154,7 +156,7 @@ class Entrada:
         f = self.formatos[p["formato"]]
         peso = p["suma"] / max(p["n"], 1)
         completa = p["n"] > 0 and not p["invadida"]
-        ok = completa and not p["interrumpida"] and abs(peso - f.peso) <= self.tolerancia_sigma * f.sigma
+        ok = completa and not p["interrumpida"] and not p["dano"] and abs(peso - f.peso) <= self.tolerancia_sigma * f.sigma
         self.contadores["pesadas"] += 1
         self.contadores["aceptadas" if ok else "rechazadas"] += 1
         ev = {"t": t, "tipo": "pesaje", "formato": p["formato"], "peso_kg": peso, "aceptada": ok}
@@ -164,6 +166,8 @@ class Entrada:
         if p["interrumpida"]:
             self.contadores["pesaje_interrumpido"] += 1
             ev["interrumpida"] = True
+        if p["dano"]:
+            ev["dano"] = p["dano"]
         self.eventos.append(ev)
         if not ok:
             self._seguidas.append(Seguida(p["formato"], p["s_trasero"]))

@@ -159,6 +159,8 @@ export interface Contadores {
   rechazadas: number;
   /** Rechazadas porque una parada interrumpió su pesaje: no cuentan como defecto. */
   interrumpidas?: number;
+  /** De las rechazadas, las que la cámara 1 vio dañadas. Solo si el universo las tiene. */
+  danadas?: number;
   ultimoPeso: { formato: string; gramos: number; aceptada: boolean } | null;
   // solo en modo pack
   packs?: number; // los que pasaron la revisión
@@ -182,7 +184,9 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
   let suma = 0;
   for (const p of pesajes) aceptadasHasta.push((suma += p[3]));
   const cortadas = new Set(enc.plc?.pesajes_interrumpidos);
-  const tCortadas = pesajes.filter((p) => cortadas.has(p[4])).map((p) => p[0]);
+  const danadas = new Set((enc.danadas ?? []).map(([id]) => id));
+  const tCortadas = pesajes.filter((p) => cortadas.has(p[4]) && !danadas.has(p[4])).map((p) => p[0]);
+  const tDanadas = pesajes.filter((p) => danadas.has(p[4])).map((p) => p[0]);
   const tKits = (enc.kits ?? []).map((k) => k[0]);
   const delPulmon = (enc.delta?.eventos ?? []).filter((e) => e[3] === 'pulmon');
   const tPulmon = delPulmon.map((e) => e[0]);
@@ -209,6 +213,7 @@ export function contadores(enc: Encabezado): (t: number) => Contadores {
       aceptadas,
       rechazadas: k + 1 - aceptadas - interrumpidas,
       ...(tCortadas.length && { interrumpidas }),
+      ...(enc.danadas && { danadas: ultimoHasta(tDanadas, t) + 1 }),
       ultimoPeso: u ? { formato: u[1], gramos: u[2], aceptada: u[3] === 1 } : null,
       ...(enc.packs && { packs: ultimoHasta(tBuenos, t) + 1, packsRechazados: ultimoHasta(tMalos, t) + 1 }),
       ...(enc.delta && { kits: ultimoHasta(tKits, t) + 1, enPulmon: pulmonHasta[ultimoHasta(tPulmon, t)] ?? 0 }),

@@ -413,9 +413,9 @@ class FinalDeLinea:
         self.herr = [_HerramientaScara(m, s, self.scara),
                      _Herramienta(m, "paletizador", ESLABONES_PALETIZADOR, p, self.pale)]
         self.placa = None if rc is None else PlacaVentosas(
-            m, self.herr[0].cuerpos[0], puntas_placa(rc), R_CHICA, {c.body: np.array(f.medias) for g, f in u.formatos.items() for c in mod.cuerpos[g]}, "scara")
+            m, self.herr[0].cuerpos[0], puntas_placa(rc), R_CHICA, {c.body: np.array(f.medias) for g, f in u.formatos.items() for c in mod.tomables(g)}, "scara")
         self.en_caja, self.por_cerrar = 0, []                # cajas sueltas por el SCARA en la de envío actual, y en las que siguen
-        self.ventosas_s = {} if rc is not None else {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[g].medias) for g in self.grupos[f] for c in mod.cuerpos[g]},
+        self.ventosas_s = {} if rc is not None else {f: Ventosa(m, b, 0.0, {c.body: np.array(u.formatos[g].medias) for g in self.grupos[f] for c in mod.tomables(g)},
                                       prefijo="scara", punta=np.zeros(3))
                            for f, b in zip(self.puntas, self.herr[0].cuerpos)}
         self.ventosa_p = Ventosa(m, self.herr[1].body, 0.0,

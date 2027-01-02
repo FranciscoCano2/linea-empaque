@@ -1,8 +1,8 @@
 """Genera imágenes de las cámaras con sus etiquetas, para entrenar la red.
 
 Pone cajas al azar sobre las cintas de la línea, sin simular: cambia su tamaño, color, lugar y giro, y también la
-luz, el color de la cinta, el ruido y el desenfoque. La red aprende a marcar la cara de arriba de cada caja. El
-formato no es una clase: sale de las medidas. Así no puede adivinarlo por el color, que es distinto en cada imagen.
+luz, el color de la cinta, el ruido y el desenfoque. La red aprende a marcar la cara de arriba de cada caja y a decir
+si está sana, abierta o aplastada. El formato no es una clase: sale de las medidas. Así no puede adivinarlo por el color, que es distinto en cada imagen.
 
 Escribe en `~/linea-datos/vision/<nombre>/` (ver `rutas.py`): `images` y `labels` (formato YOLO-OBB, partidas en train y val), `data.yaml` y
 `verdad.jsonl`, con la pose real de cada caja para medir el error en mm. Cada imagen depende solo de la semilla, la
@@ -31,13 +31,18 @@ sys.path.insert(0, str(RAIZ / "sim"))
 sys.path.insert(0, str(RAIZ / "vision"))
 
 from linea.cinematica.delta import FueraDeAlcance  # noqa: E402
+from linea.escena import danos  # noqa: E402
 from linea.escena.camaras import Camara, Ojo, agregar_luces, camaras, esquinas, visible  # noqa: E402
 from linea.escena.linea import armar_modelo  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from png import escribir_png  # noqa: E402
 from rutas import DATOS  # noqa: E402
 
-CLASES = ("caja",)
+CLASES = ("caja", "abierta", "aplastada")
+PARTE_DANADAS = 0.2         # de cada daño: muchas más que en la línea, para que la red tenga de dónde aprender
+ABIERTAS = 12               # cuerpos de caja abierta, a los que se les cambia la medida en cada imagen
+DANO_VISIBLE = 0.4          # parte de la solapa o de la esquina hundida: por debajo, la etiqueta dice que está sana
+APLASTADAS = 120            # mallas de caja aplastada: la medida y el golpe de cada una quedan fijos
 # una planta con las cajas acostadas y otra con las cajas de canto: cambia lo que rodea a las cámaras 1 y 2
 UNIVERSOS = ("linea-rompecabezas", "linea-canto")
 # de dónde salen los tamaños del catálogo
@@ -66,17 +71,37 @@ def _entra_bien(c: Camara, centro: np.ndarray, giro: float, medias: np.ndarray) 
     return abs(math.sin(2 * giro)) < math.sin(math.radians(16)) or bool(dentro.all() or not dentro.any())
 
 
+def _se_ve(c: Camara, prof: np.ndarray, puntos: np.ndarray, tol: float = 0.004) -> float:
+    """Qué parte de unos puntos del mundo está en la imagen y sin nada delante."""
+    px, z = c.proyectar(puntos)
+    k = np.floor(px).astype(int)
+    dentro = np.all((k >= 0) & (k < c.pixeles), axis=1)
+    k = np.where(dentro[:, None], k, 0)
+    return float(np.mean(dentro & (np.abs(prof[k[:, 1], k[:, 0]] - z) < tol)))
+
+
+def _grilla(a: np.ndarray, b: np.ndarray, c: np.ndarray, triangulo: bool) -> np.ndarray:
+    """Puntos repartidos en el paralelogramo (o el triángulo) de esquina `a` y lados hacia `b` y `c`."""
+    u, v = (x.ravel()[:, None] for x in np.meshgrid((np.arange(12) + 0.5) / 12, (np.arange(12) + 0.5) / 12))
+    p = a + u * (b - a) + v * (c - a)
+    return p[(u + v < 1).ravel()] if triangulo else p
+
+
 class Escena:
     """La línea de un universo, con sus cajas a disposición para ponerlas donde haga falta."""
 
     def __init__(self, nombre: str, tamanos: list[np.ndarray]) -> None:
         self.u = cargar(RAIZ / "universos" / f"{nombre}.json")
-        self.mod = armar_modelo(self.u, agregar_luces)
-        self.m, self.disp, self.tamanos = self.mod.m, self.mod.disposicion, tamanos
+        self.tamanos = tamanos
+        self.mod = armar_modelo(self.u, self._agregar)
+        self.m, self.disp = self.mod.m, self.mod.disposicion
         self.d = mujoco.MjData(self.m)
         self.ojo = Ojo(self.m)
         self.camaras = camaras(self.disp)
         self.cuerpos = [c for f in self.u.generador.grupo for c in self.mod.cuerpos[f]]
+        de = lambda clase, n: [self.m.body(f"{clase}_{i}") for i in range(n)]  # noqa: E731
+        self.danadas = {c: [(int(self.m.jnt_qposadr[b.jntadr[0]]), range(b.geomadr[0], b.geomadr[0] + b.geomnum[0])) for b in de(c, n)]
+                        for c, n in (("abierta", ABIERTAS), ("aplastada", APLASTADAS))}
         self.qpos0 = self.d.qpos.copy()
         self.luz0 = (self.m.light_pos.copy(), self.m.light_dir.copy(), self.m.light_diffuse.copy(), self.m.vis.headlight.diffuse.copy(),
                      self.m.vis.headlight.ambient.copy())
@@ -87,6 +112,27 @@ class Escena:
         self.plataforma = self.m.jnt_qposadr[self.m.joint("delta_plataforma").id]
         self.piezas = {n[6:]: self.m.body_mocapid[b] for b in range(self.m.nbody)
                        if (n := nombre_de(mujoco.mjtObj.mjOBJ_BODY, b)).startswith("delta_") and self.m.body_mocapid[b] >= 0}
+
+    def _agregar(self, spec: mujoco.MjSpec) -> None:
+        """Las luces y, lejos de las cámaras, las cajas dañadas. Las mallas no se pueden estirar después: se sortean acá."""
+        agregar_luces(spec)
+        rng = np.random.Generator(np.random.PCG64(20270102))
+        self.medias_aplastadas, self.hundidas = [], []
+        kw = dict(contype=0, conaffinity=0)
+        for i in range(ABIERTAS):
+            b = spec.worldbody.add_body(name=f"abierta_{i}", pos=[-4.0, -4.0 - 0.3 * i, 0.3], gravcomp=1.0)
+            b.add_freejoint()
+            for p in danos.partes(self.tamanos[0], [0.8, 0.8, 0.8, 1.0]):
+                b.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=p["medias"], pos=p["pos"], quat=p["quat"], rgba=p["color"], **kw)
+        for i in range(APLASTADAS):
+            medias = self._medidas(rng)
+            v = danos.vertices(medias, int(rng.choice([-1, 1])), rng.uniform(0.25, 0.6), tuple(rng.uniform(-0.3, 0.5, 2)))
+            spec.add_mesh(name=f"aplastada_{i}", uservert=v.ravel().tolist())
+            b = spec.worldbody.add_body(name=f"aplastada_{i}", pos=[-4.5 - 0.3 * (i // 20), -4.0 - 0.3 * (i % 20), 0.3], gravcomp=1.0)
+            b.add_freejoint()
+            b.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"aplastada_{i}", **kw)
+            self.medias_aplastadas.append(medias)
+            self.hundidas.append(_grilla(v[9], v[7], v[8], True))                 # la cara que baja hasta la esquina
 
     # lo que cambia en cada imagen ------------------------------------------------------------------------------
 
@@ -107,7 +153,15 @@ class Escena:
             return np.clip(np.array(CARTONES[rng.integers(len(CARTONES))]) * rng.uniform(0.8, 1.05), 0, 1)
         return np.array(colorsys.hsv_to_rgb(rng.random(), rng.uniform(0.0, 0.95), rng.uniform(0.15, 1.0)))
 
-    def _tamano(self, rng: np.random.Generator) -> np.ndarray:
+    def _caja(self, rng: np.random.Generator) -> tuple[np.ndarray, int, int]:
+        """Medias medidas, clase y, si está aplastada, cuál de las mallas es."""
+        azar = rng.random()
+        if azar < PARTE_DANADAS:
+            k = int(rng.integers(APLASTADAS))
+            return self.medias_aplastadas[k], 2, k
+        return self._medidas(rng), int(azar < 2 * PARTE_DANADAS), -1
+
+    def _medidas(self, rng: np.random.Generator) -> np.ndarray:
         """Medias medidas: casi siempre de un formato del catálogo; si no, uno cualquiera, para que no los memorice."""
         if rng.random() < 0.65:
             return self.tamanos[rng.integers(len(self.tamanos))]
@@ -120,8 +174,8 @@ class Escena:
             return math.radians(rng.normal(0.0, 2.0))
         return math.radians(rng.uniform(-15, 15) if azar < 0.9 else rng.uniform(-90, 90))
 
-    def _fila(self, rng: np.random.Generator, c: Camara, ancho: float) -> list[tuple[np.ndarray, np.ndarray, float]]:
-        """Cajas en fila sobre la cinta: (medias, centro, giro). A veces pegadas, a veces con aire entre una y otra."""
+    def _fila(self, rng: np.random.Generator, c: Camara, ancho: float) -> list[tuple[np.ndarray, np.ndarray, float, int, int]]:
+        """Cajas en fila sobre la cinta: (medias, centro, giro, clase, malla). A veces pegadas, a veces con aire entre una y otra."""
         x_izq, x_der = c.centro[0] - c.campo / 2, c.centro[0] + c.campo / 2
         cajas = []
 
@@ -131,7 +185,7 @@ class Escena:
 
         def primera():
             while True:
-                medias, giro = self._tamano(rng), self._desvio(rng)
+                (medias, *que), giro = self._caja(rng), self._desvio(rng)
                 if (y := lugar(medias, giro)) is not None:
                     break
             if c.nombre == "camara3":
@@ -142,15 +196,15 @@ class Escena:
                 x = c.centro[0] - _alcance(medias, giro)[0] + (RETARDO_CAMARA1 if c.nombre == "camara1" else 0.0) + rng.uniform(-0.01, 0.01)
             else:
                 x = rng.uniform(x_izq + 0.03, x_der - 0.03)
-            return medias, np.array([x, y]), giro
+            return medias, np.array([x, y]), giro, *que
 
         if rng.random() < 0.04:
             return cajas                      # la cinta vacía
         cajas.append(primera())
         for sentido in (1, -1):
-            medias, p, giro = cajas[0]
+            medias, p, giro = cajas[0][:3]
             while len(cajas) < 12:
-                otra, azar = self._tamano(rng), rng.random()
+                (otra, *que), azar = self._caja(rng), rng.random()
                 if c.nombre != "camara3" and azar > 0.75:
                     break
                 if azar < 0.35:
@@ -166,7 +220,7 @@ class Escena:
                 medias, p, giro = otra, q, g2
                 if not x_izq - 0.05 < p[0] < x_der + 0.05:
                     break
-                cajas.append((medias, p, giro))
+                cajas.append((medias, p, giro, *que))
         return cajas
 
     def _delta(self, rng: np.random.Generator) -> np.ndarray:
@@ -197,34 +251,59 @@ class Escena:
         ancho = 0.18 if camara != "camara1" else 0.19
         while True:
             fila = self._fila(rng, c, ancho)
-            if all(_entra_bien(c, np.array([*p, self.mod.z_cinta + med[2]]), g, med) for med, p, g in fila):
+            mallas = [f[4] for f in fila if f[4] >= 0]
+            if all(_entra_bien(c, np.array([*p, self.mod.z_cinta + med[2]]), g, med) for med, p, g, *_ in fila) and len(set(mallas)) == len(mallas):
                 break
         puestas = []
         if camara == "camara3" and rng.random() < 0.3:
-            medias, giro = self._tamano(rng), rng.uniform(-math.pi, math.pi)
+            medias, giro = self._medidas(rng), rng.uniform(-math.pi, math.pi)
             alzada = np.array([*tcp[:2], tcp[2] - medias[2]])                # la que lleva la ventosa
             if _entra_bien(c, alzada, giro, medias):
-                puestas.append((medias, alzada, giro))
+                puestas.append((medias, alzada, giro, 0, -1))
             fila = [f for f in fila if abs(f[1][0] - tcp[0]) > 0.12 or abs(f[1][1] - tcp[1]) > 0.17 or tcp[2] - 2 * medias[2] > self.mod.z_cinta + 2 * f[0][2]]
         # la compuerta: abierta si tiene una caja debajo; si no, en cualquier punto de su carrera
         cp = self.disp.compuerta
-        debajo = any(abs(p[0] - cp.cara[0] - cp.espesor / 2) < _alcance(med, g)[0] + cp.espesor / 2 + 0.002 for med, p, g in fila)
+        debajo = any(abs(p[0] - cp.cara[0] - cp.espesor / 2) < _alcance(med, g)[0] + cp.espesor / 2 + 0.002 for med, p, g, *_ in fila)
         d.qpos[self.compuerta.qposadr[0]] = (1.0 if debajo else rng.choice([0.0, 1.0, rng.random()])) * cp.carrera
-        puestas += [(med, np.array([*p, self.mod.z_cinta + med[2]]), g) for med, p, g in fila]
-        for cu, (medias, p, giro) in zip(self.cuerpos, puestas):
-            g = cu.geoms[0]
-            m.geom_size[g], m.geom_rbound[g] = medias, np.linalg.norm(medias)
-            m.geom_rgba[g, :3] = self._color(rng)
-            d.qpos[cu.qpos:cu.qpos + 7] = [*p, math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2)]
+        puestas += [(med, np.array([*p, self.mod.z_cinta + med[2]]), g, *que) for med, p, g, *que in fila]
+        golpes = {}                                    # de cada dañada, puntos sobre el daño, en su marco
+        sanas, abiertas = iter(self.cuerpos), iter(self.danadas["abierta"])
+        for i, (medias, p, giro, clase, malla) in enumerate(puestas):
+            color = self._color(rng)
+            if clase == 0:
+                cu = next(sanas)
+                q, g = cu.qpos, cu.geoms[0]
+                m.geom_size[g], m.geom_rbound[g] = medias, np.linalg.norm(medias)
+                m.geom_rgba[g, :3] = color
+            elif clase == 1:
+                q, geoms = next(abiertas)
+                for g, parte in zip(geoms, danos.partes(medias, [*color, 1.0], rng.uniform(0.012, 0.030), math.radians(rng.uniform(-35, 75)))):
+                    m.geom_size[g], m.geom_rbound[g] = parte["medias"], np.linalg.norm(parte["medias"])
+                    m.geom_pos[g], m.geom_quat[g], m.geom_rgba[g] = parte["pos"], parte["quat"], parte["color"]
+                # la última parte es la solapa: su cara de arriba
+                (sx, sy, sz), (w, x, _, _), o = parte["medias"], parte["quat"], np.array(parte["pos"])
+                eje, normal = np.array([0.0, w * w - x * x, 2 * w * x]), np.array([0.0, -2 * w * x, w * w - x * x])
+                o = o + normal * sz - eje * sy - [sx, 0.0, 0.0]
+                golpes[i] = _grilla(o, o + [2 * sx, 0.0, 0.0], o + 2 * sy * eje, False)
+            else:
+                q, geoms = self.danadas["aplastada"][malla]
+                m.geom_rgba[geoms[0], :3] = color
+                golpes[i] = self.hundidas[malla]
+            if clase:
+                giro += math.pi * (rng.random() < 0.5)               # la punta dañada, para cualquiera de los dos lados
+                puestas[i] = (medias, p, giro, clase, malla)
+            d.qpos[q:q + 7] = [*p, math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2)]
         mujoco.mj_kinematics(m, d)
         mujoco.mj_comPos(m, d)
         mujoco.mj_camlight(m, d)
         color, prof = self.ojo.mirar(d, c)
         verdad = []
-        for medias, p, giro in puestas:
+        for i, (medias, p, giro, clase, _) in enumerate(puestas):
             v = visible(c, prof, p, _giro(giro), medias)
+            if clase and _se_ve(c, prof, p + golpes[i] @ _giro(giro).T) < DANO_VISIBLE:
+                clase = 0
             if v >= VISIBLE_MINIMO:
-                verdad.append({"clase": 0, "centro": p, "giro": giro, "medias": medias, "visible": v,
+                verdad.append({"clase": clase, "centro": p, "giro": giro, "medias": medias, "visible": v,
                                "esquinas": esquinas(c, p, _giro(giro), medias)})
         return color, prof, verdad
 

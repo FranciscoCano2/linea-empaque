@@ -46,6 +46,21 @@ const PASOS: Paso[] = [
     ),
   },
   {
+    titulo: tr('Damaged boxes', 'Las cajas dañadas'),
+    donde: '.escena',
+    requiere: '[data-danadas] .escena',
+    texto: tr(
+      '<p>Some boxes arrive open or with a crushed corner. They weigh the same as the others, so the scale would let them through.</p>' +
+        '<p>The camera before the scale is the one that sees them, and the same pusher that removes boxes with the wrong weight sends them to the chute.</p>',
+      '<p>Algunas cajas llegan abiertas o con una esquina aplastada. Pesan lo mismo que las demás, así que la balanza las dejaría pasar.</p>' +
+        '<p>Las ve la cámara que está antes de la balanza, y las saca a la tolva el mismo empujador que aparta las que fallan por peso.</p>',
+    ),
+    probar: tr(
+      'Jump from one magenta mark to the next with the event buttons and watch the box under the first camera.',
+      'Saltá de una marca magenta a otra con los botones de suceso y mirá la caja que pasa por la primera cámara.',
+    ),
+  },
+  {
     titulo: tr('The bays and the tray tower', 'Los puestos y la torre de bandejas'),
     donde: '.escena',
     requiere: '[data-modo="torre"] .escena',

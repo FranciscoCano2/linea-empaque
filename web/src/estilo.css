@@ -83,7 +83,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dddd; }
 .barra input { position: absolute; inset: 14px 0 auto; width: 100%; height: 18px; margin: 0; accent-color: var(--tinta); }
 .marcas { position: absolute; left: 8px; right: 8px; top: 0; height: 13px; }
 .marca { position: absolute; bottom: 0; width: 2px; height: 7px; margin-left: -1px; background: var(--tinta-2); }
-.marca.rechazo, .marca.interrumpido { background: var(--rechazadas); }
+.marca.rechazo, .marca.danada, .marca.interrumpido { background: var(--rechazadas); }
 .marca.pack { height: 12px; width: 4px; background: var(--rechazadas); }
 .marca.cierre { height: 4px; }
 .marca.palet { height: 12px; width: 4px; }

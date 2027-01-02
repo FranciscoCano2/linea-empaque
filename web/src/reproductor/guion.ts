@@ -74,7 +74,14 @@ export interface PackGuion {
 /** Varias cajas de colores que se mueven juntas (un palet, la bandeja del cargador). */
 export interface FormaCompuesta {
   tipo: 'compuesta';
-  partes: { medias: [number, number, number]; pos: [number, number, number]; color: [number, number, number, number] }[];
+  partes: { medias: [number, number, number]; pos: [number, number, number]; quat?: [number, number, number, number]; color: [number, number, number, number] }[]; // quat: w, x, y, z
+}
+
+/** Un cuerpo convexo dado por sus vértices (una caja con una esquina aplastada). */
+export interface FormaConvexa {
+  tipo: 'convexa';
+  vertices: [number, number, number][];
+  color: [number, number, number, number];
 }
 
 export interface Mecanismo {
@@ -241,7 +248,7 @@ export interface Encabezado {
   duracion_s: number;
   escena: GeomFijo[];
   cintas: CintaGuion[];
-  formas: Record<string, Forma | FormaPack | FormaCompuesta>;
+  formas: Record<string, Forma | FormaPack | FormaCompuesta | FormaConvexa>;
   max_en_escena: number;
   piezas: PiezaGuion[];
   // desde acá, solo en las líneas (v5)
@@ -249,6 +256,7 @@ export interface Encabezado {
   mecanismos?: Mecanismo[];
   flancos?: Record<string, number[]>;
   pesajes?: Pesaje[];
+  danadas?: [number, string][]; // [id, daño] de las que rechazó la cámara 1, aunque pesaran bien
   metricas?: Record<string, number>;
   // si la línea tiene el delta
   delta?: DeltaGuion;

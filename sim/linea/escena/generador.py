@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
 
+from . import danos
 from .universo import Formato, Generador, GeneradorLinea
 
 
@@ -18,7 +20,7 @@ class Caja:
     giro: float         # rad, desvío de giro alrededor de z
     peso: float         # kg
     formato: str = ""
-    defecto: str = ""   # "" si está sana; si no, el nombre del defecto inyectado
+    defecto: str = ""   # "" si está sana; si no, el nombre del defecto inyectado o la forma del daño (ver `danos.py`)
 
 
 def secuencia(gen: Generador, formato: Formato, velocidad: float, duracion: float) -> list[Caja]:
@@ -60,13 +62,20 @@ def _sortear(rng: np.random.Generator, gen: GeneradorLinea) -> tuple[float, ...]
             rng.uniform(-gen.desvio_giro, gen.desvio_giro), rng.random(), rng.random(), rng.standard_normal())
 
 
-def _peso(gen: GeneradorLinea, f: Formato, acum_defecto: np.ndarray, u_defecto: float, u_tipo: float, z: float) -> tuple[float, str]:
-    """Peso de la caja (kg) y su defecto, si lo tiene."""
+def _estado(gen: GeneradorLinea, f: Formato, acum_defecto: np.ndarray, giro: float, u_defecto: float, u_tipo: float, z: float) -> tuple[float, float, str]:
+    """Giro (rad), peso (kg) y defecto de la caja, si lo tiene. Una dañada pesa como una sana y puede venir dada vuelta. Los
+    daños salen de los mismos números: no cambian qué cajas fallan por peso."""
     peso = f.peso + f.sigma * float(z)
     if gen.defectos and u_defecto < gen.tasa_defectos:
         d = gen.defectos[min(int(np.searchsorted(acum_defecto, u_tipo, side="right")), len(gen.defectos) - 1)]
-        return peso + d.peso_relativo * f.peso, d.nombre
-    return peso, ""
+        return giro, peso + d.peso_relativo * f.peso, d.nombre
+    resto = u_defecto - gen.tasa_defectos
+    if gen.danos and 0.0 <= resto < gen.tasa_danos:
+        acum = np.cumsum(list(gen.danos.values()))
+        dano = list(gen.danos)[min(int(np.searchsorted(acum, u_tipo, side="right")), len(acum) - 1)]
+        forma, vuelta = danos.elegir(dano, resto / gen.tasa_danos)
+        return giro + math.pi * vuelta, peso, forma
+    return giro, peso, ""
 
 
 class Lotes:
@@ -135,7 +144,7 @@ class Lotes:
             t = max(t, self._t + (2 * f.medias[0] + float(hueco)) / self.velocidad)
         if t >= self.duracion:
             return None
-        peso, defecto = _peso(self.gen, f, self._defectos, u_defecto, u_tipo, z)
+        giro, peso, defecto = _estado(self.gen, f, self._defectos, giro, u_defecto, u_tipo, z)
         caja = Caja(self.n, t, float(y), float(giro), float(peso), f.nombre, defecto)
         self.n, self._t, self.sin_decidir = self.n + 1, t, self.sin_decidir + 1
         return caja
@@ -195,7 +204,7 @@ def _base(gen: GeneradorLinea, formatos: dict[str, Formato]) -> Iterator[tuple[F
         if gen.tanda is not None:
             quedan[k] -= 1
         f = formatos[nombres[k]]
-        peso, defecto = _peso(gen, f, acum_defecto, u_defecto, u_tipo, z)
+        giro, peso, defecto = _estado(gen, f, acum_defecto, giro, u_defecto, u_tipo, z)
         yield f, float(hueco), float(y), float(giro), float(peso), defecto
 
 
@@ -284,7 +293,7 @@ class Tandas:
             rng = np.random.Generator(np.random.PCG64([self.gen.semilla, *origen[:2]]))
             _, hueco, y, giro, u_defecto, u_tipo, z = _sortear(rng, self.gen)
             f = self.formatos[origen[2]]
-            peso, defecto = _peso(self.gen, f, self._defectos, u_defecto, u_tipo, z)
+            giro, peso, defecto = _estado(self.gen, f, self._defectos, giro, u_defecto, u_tipo, z)
             self._sigue = (origen, f, float(hueco), float(y), float(giro), float(peso), defecto)
         else:
             f, *resto = next(self._flujo)
