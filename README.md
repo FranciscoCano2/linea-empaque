@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md)
 
-[![Tests](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml)
+[![Tests](https://github.com/FranciscoCano2/packaging-line/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/packaging-line/actions/workflows/pruebas.yml)
 
 A complete pharmaceutical end-of-line packaging cell, simulated with physics: it weighs every box, fills trays with a delta robot, packs them into shipping cases with a SCARA, then closes and palletizes the cases.
 

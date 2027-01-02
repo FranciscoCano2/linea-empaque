@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-[![Pruebas](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml)
+[![Pruebas](https://github.com/FranciscoCano2/packaging-line/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/packaging-line/actions/workflows/pruebas.yml)
 
 Una línea de fin de empaque farmacéutico completa, simulada con física: pesa cada caja, arma bandejas con un robot delta, las encajona con un SCARA, cierra las cajas de envío y las paletiza.
 

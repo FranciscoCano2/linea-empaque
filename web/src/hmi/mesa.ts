@@ -116,7 +116,7 @@ export class Mesa {
     this.ayuda = new Ayuda(app, () => this.prestar());
     // el enlace al código lo pide la licencia (AGPL-3.0, sección 13)
     const codigo = crear('a', 'enlace', tr('Code', 'Código'));
-    codigo.href = 'https://github.com/FranciscoCano2/linea-empaque';
+    codigo.href = 'https://github.com/FranciscoCano2/packaging-line';
     codigo.target = '_blank';
     codigo.rel = 'noopener';
     codigo.title = tr('Source code on GitHub, AGPL-3.0 licence', 'Código fuente en GitHub, con licencia AGPL-3.0');
