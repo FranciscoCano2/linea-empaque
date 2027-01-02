@@ -159,7 +159,8 @@ class ResultadoLinea:
     reloj: TiempoMaquina = field(default_factory=TiempoMaquina)
 
 
-def armar_modelo(u: UniversoLinea) -> Modelo:
+def armar_modelo(u: UniversoLinea, agregar=None) -> Modelo:
+    """`agregar(spec)`, si se pasa, suma cosas a la escena antes de compilar (las luces de las cámaras)."""
     disp = disp_mod.cargar(u.disposicion)
     spec = mujoco.MjSpec()
     spec.modelname = u.nombre
@@ -219,6 +220,8 @@ def armar_modelo(u: UniversoLinea) -> Modelo:
         puestos.agregar(spec, u, disp)
     for g in spec.geoms:
         g.solref = [SOLREF_CONTACTO, 1.0]
+    if agregar is not None:
+        agregar(spec)
     m = spec.compile()
     cuerpos = {}
     for f, ns in nombres.items():
