@@ -53,7 +53,7 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **Los defectos se distinguen.** En 500 imágenes de prueba, antes del ruido, el film roto cambia el color al menos 10 niveles de 255 en las 165 que lo tienen. El hueco se aparta menos de 6 niveles de las cajas en 1 de 155. Con los tres colores de la línea, incluido el casi blanco, el film cambia entre 30 y 44 niveles.
 - **Una rareza del dibujo:** con luz rasante, sobre el film aparece a veces un rayado fino. Es un defecto de las sombras de MuJoCo. Sale igual en packs sanos y rotos, así que no delata nada.
 - **Cámaras 1, 2 y la de packs:** 640 × 512, 0,4 mm por píxel sobre la cinta, a 255 mm de altura, donde ya está dibujado su cuerpo. **Cámara 3:** 1024 × 320, 0,68 mm por píxel.
-- **Medido:** 120 ms y 0,7 MB por imagen, con dos corridas a la vez. Dos procesos separados dan los mismos archivos, byte a byte.
+- **Medido:** 4.000 imágenes en 250 s y 2,7 GB, con cuatro procesos. Con uno o con cuatro salen los mismos archivos, byte a byte.
 - **Los datos van fuera del repo,** en `~/linea-datos/vision`: el repo está en OneDrive, que subiría miles de imágenes a la nube y traba las carpetas mientras sincroniza. Se cambia con la variable `LINEA_DATOS`.
 
 **Para cuando la visión entre en la línea**
@@ -63,6 +63,14 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **En la simulación un pack sellado es una sola caja lisa.** Para la foto hay que dibujarle las seis cajas y el film.
 - **La cámara 3 no tiene cuerpo ni soporte en la escena.** Las otras sí. Hay que dibujarla y colgarla de algo.
 - **Las luces se agregan solo para las imágenes** (`agregar_luces`): la simulación no las usa.
+
+## El entorno de entrenamiento
+
+- **Va en `~/linea-datos/entorno-vision`,** no en `vision/.venv`: el repo está en OneDrive y subiría varios GB a la nube. Las versiones están en `vision/requirements.lock`, con las instrucciones para instalarlo.
+- **Python 3.10, PyTorch 2.9.1 con CUDA 13.0 y Ultralytics 8.4.271.** Son 2 GB de descarga.
+- **Ultralytics trabaja sin conexión** (`aislar_ultralytics`, en `vision/rutas.py`): no manda estadísticas de uso, no baja archivos y no instala paquetes por su cuenta.
+- **`vision/entrenar.py`** parte de `yolo26n-obb.pt`. No usa el mosaico de YOLO: achica las cajas y corta las etiquetas.
+- **La memoria de la PC es lo que limita, no la placa.** Con tres procesos leyendo imágenes, la RAM libre llegó a 0; sin ninguno quedan 3 GB. Guardar las imágenes ya abiertas en el disco compensa buena parte de la velocidad: 26 s por vuelta de prueba en vez de 35.
 
 ## Cajas dañadas
 
@@ -112,7 +120,7 @@ El dibujo es el boceto de la propuesta, hecho con MuJoCo sobre una cinta sola. E
 - [x] Generador de imágenes con etiquetas, para cajas sanas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
 - [x] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador (agente: opus)
 - [x] Packs en el generador: sanos, incompletos y con el film roto, con la cámara de packs (agente: opus)
-- [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
+- [x] Entorno propio, con versiones fijas (agente: haiku)
 - [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
 - [ ] Reproductor: vista de la cámara con las detecciones encima (agente: sonnet)

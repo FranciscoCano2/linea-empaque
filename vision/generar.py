@@ -22,6 +22,7 @@ import math
 import shutil
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import mujoco
@@ -55,6 +56,7 @@ UNIVERSOS = ("linea-rompecabezas", "linea-canto", CON_PACKS)
 # de dónde salen los tamaños del catálogo
 FORMATOS = ("linea-rompecabezas", "linea-torre", "linea-canto", "linea-pack")
 VISIBLE_MINIMO = 0.5        # parte de la cara de arriba: por debajo, la caja no se etiqueta
+TANDA = 50                  # imágenes que hace un proceso de una vez
 CADA_VAL = 10               # una de cada tantas imágenes es de validación
 CARTONES = ([0.93, 0.93, 0.92], [0.78, 0.63, 0.45], [0.66, 0.52, 0.37], [0.85, 0.87, 0.90])
 
@@ -478,36 +480,45 @@ def etiqueta(v: dict, c: Camara) -> str:
     return " ".join([str(v["clase"]), *(f"{x:.6f}" for x in (_recortar(v["esquinas"], c.pixeles) / c.pixeles).ravel())])
 
 
-def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...]) -> None:
-    tamanos = [f.medias for n in FORMATOS for f in cargar(RAIZ / "universos" / f"{n}.json").formatos_entrada.values()]
-    tamanos = [np.array(t) for t in dict.fromkeys(tamanos)]
-    escenas = [Escena(n, tamanos) for n in UNIVERSOS if n == CON_PACKS or set(cuales) != {"camara_pack"}]
+_escenas: list[Escena] = []          # las de este proceso: se arman una sola vez
+
+
+def _tanda(destino: Path, camara: str, cuales: range, semilla: int) -> tuple[list[str], int]:
+    """Escribe unas imágenes de una cámara. Devuelve sus renglones de `verdad.jsonl` y cuántas etiquetas tienen."""
+    if not _escenas:
+        tamanos = [f.medias for n in FORMATOS for f in cargar(RAIZ / "universos" / f"{n}.json").formatos_entrada.values()]
+        tamanos = [np.array(t) for t in dict.fromkeys(tamanos)]
+        _escenas.extend(Escena(n, tamanos) for n in UNIVERSOS)
+    posibles = [e for e in _escenas if camara in e.camaras]
+    renglones, total = [], 0
+    for k in cuales:
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([semilla, NUMERO[camara], k])))
+        e = posibles[int(rng.integers(len(posibles)))]
+        c = e.camaras[camara]
+        color, _, verdad = e.imagen(camara, rng)
+        parte, nombre = "val" if k % CADA_VAL == 0 else "train", f"{camara}-{k:05d}"
+        escribir_png(destino / "images" / parte / f"{nombre}.png", sensor(color, rng, c.campo / c.pixeles[0]))
+        (destino / "labels" / parte / f"{nombre}.txt").write_text("".join(etiqueta(v, c) + "\n" for v in verdad), encoding="utf-8", newline="\n")
+        renglones.append(json.dumps({"imagen": nombre, "universo": e.u.nombre, "cajas": [
+            {"clase": CLASES[v["clase"]], "centro_m": [round(float(x), 6) for x in v["centro"]], "giro_rad": round(v["giro"], 6),
+             "medidas_m": [round(2 * float(x), 6) for x in v["medias"]], "visible": round(v["visible"], 3)} for v in verdad]}))
+        total += len(verdad)
+    return renglones, total
+
+
+def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...], procesos: int) -> None:
     for parte in ("train", "val"):
         for que in ("images", "labels"):
             (destino / que / parte).mkdir(parents=True)
-    total, t0 = 0, time.perf_counter()
-    with (destino / "verdad.jsonl").open("w", encoding="utf-8", newline="\n") as verdades:
-        for camara in cuales:
-            for k in range(por_camara):
-                rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([semilla, NUMERO[camara], k])))
-                posibles = [e for e in escenas if camara in e.camaras]
-                e = posibles[int(rng.integers(len(posibles)))]
-                c = e.camaras[camara]
-                color, _, verdad = e.imagen(camara, rng)
-                parte, nombre = "val" if k % CADA_VAL == 0 else "train", f"{camara}-{k:05d}"
-                escribir_png(destino / "images" / parte / f"{nombre}.png", sensor(color, rng, c.campo / c.pixeles[0]))
-                (destino / "labels" / parte / f"{nombre}.txt").write_text("".join(etiqueta(v, c) + "\n" for v in verdad), encoding="utf-8", newline="\n")
-                verdades.write(json.dumps({"imagen": nombre, "universo": e.u.nombre, "cajas": [
-                    {"clase": CLASES[v["clase"]], "centro_m": [round(float(x), 6) for x in v["centro"]], "giro_rad": round(v["giro"], 6),
-                     "medidas_m": [round(2 * float(x), 6) for x in v["medias"]], "visible": round(v["visible"], 3)} for v in verdad]}) + "\n")
-                total += len(verdad)
+    t0 = time.perf_counter()
+    tandas = [(camara, range(a, min(a + TANDA, por_camara))) for camara in cuales for a in range(0, por_camara, TANDA)]
+    with ProcessPoolExecutor(min(procesos, len(tandas))) as ex:
+        hechas = list(ex.map(_tanda, *zip(*[(destino, camara, r, semilla) for camara, r in tandas])))
+    (destino / "verdad.jsonl").write_text("".join(x + "\n" for renglones, _ in hechas for x in renglones), encoding="utf-8", newline="\n")
     (destino / "data.yaml").write_text("path: .\ntrain: images/train\nval: images/val\nnames:\n" + "".join(f"  {i}: {n}\n" for i, n in enumerate(CLASES)),
                                        encoding="utf-8", newline="\n")
-    n = por_camara * len(cuales)
-    s = time.perf_counter() - t0
-    print(f"{n} imágenes con {total} etiquetas en {s:.0f} s ({1000 * s / n:.0f} ms cada una) -> {destino}")
-    for e in escenas:
-        e.ojo.cerrar()
+    n, s = por_camara * len(cuales), time.perf_counter() - t0
+    print(f"{n} imágenes con {sum(t for _, t in hechas)} etiquetas en {s:.0f} s ({1000 * s / n:.0f} ms cada una) -> {destino}")
 
 
 if __name__ == "__main__":
@@ -516,6 +527,7 @@ if __name__ == "__main__":
     ap.add_argument("--por-camara", type=int, default=1000)
     ap.add_argument("--semilla", type=int, default=20270101)
     ap.add_argument("--camaras", nargs="+", default=list(NUMERO), choices=list(NUMERO))
+    ap.add_argument("--procesos", type=int, default=4, help="a la vez; cada uno reserva 1,6 GB de memoria y ocupa 0,2")
     ap.add_argument("--rehacer", action="store_true", help="borra la carpeta si ya existe")
     a = ap.parse_args()
     destino = DATOS / a.nombre
@@ -523,4 +535,4 @@ if __name__ == "__main__":
         if not a.rehacer:
             sys.exit(f"{destino} ya existe: pasá --rehacer para reemplazarla")
         shutil.rmtree(destino)
-    generar(destino, a.por_camara, a.semilla, tuple(a.camaras))
+    generar(destino, a.por_camara, a.semilla, tuple(a.camaras), a.procesos)
