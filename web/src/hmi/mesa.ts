@@ -2,6 +2,7 @@
 // registrador de estaciones y el histograma de pesos. La mesa empieza comprimida en una barra (plegable.ts). Los guiones sin la sección `plc` se ven sin
 // el registrador, y los que no pesan, sin el histograma.
 
+import { enlace, idioma, recordar, tr } from '../idioma';
 import type { Encabezado, TorreGuion } from '../reproductor/guion';
 import { contadores, enTorre } from '../reproductor/movimientos';
 import { pasoEn } from '../reproductor/plc';
@@ -11,26 +12,27 @@ import { hitos, hitoVecino, kitsUltimoMinuto, type TipoHito } from '../reproduct
 import { Acomodo } from './acomodo';
 import { Ayuda } from './ayuda';
 import { Bandejas } from './bandejas';
+import { delGuion } from './del-guion';
 import { Pesos } from './pesos';
 import { Plegable } from './plegable';
 import { Registrador } from './registrador';
 import { crear, escribir, minutos } from './util';
 
 const NOMBRE_HITO: Record<TipoHito, string> = {
-  rechazo: 'Caja rechazada',
-  interrumpido: 'Pesaje interrumpido por la parada',
-  pack: 'Pack rechazado',
-  cierre: 'Caja de envío cerrada',
-  palet: 'Palet completo',
-  bandejas: 'Quedan pocas bandejas en la torre',
-  parada: 'Parada de emergencia',
-  marcha: 'Vuelve la marcha',
+  rechazo: tr('Box rejected', 'Caja rechazada'),
+  interrumpido: tr('Weighing interrupted by the stop', 'Pesaje interrumpido por la parada'),
+  pack: tr('Pack rejected', 'Pack rechazado'),
+  cierre: tr('Case closed', 'Caja de envío cerrada'),
+  palet: tr('Pallet complete', 'Palet completo'),
+  bandejas: tr('Tower running low on trays', 'Quedan pocas bandejas en la torre'),
+  parada: tr('Emergency stop', 'Parada de emergencia'),
+  marcha: tr('Running again', 'Vuelve la marcha'),
 };
 const PASOS = [
-  ['parada', 'Frena todo'],
-  ['liberada', 'Se suelta el pulsador'],
-  ['rearmada', 'Se rearma'],
-  ['arrancando', 'Vuelve la marcha'],
+  ['parada', tr('Everything stops', 'Frena todo')],
+  ['liberada', tr('The button is released', 'Se suelta el pulsador')],
+  ['rearmada', tr('The line is reset', 'Se rearma')],
+  ['arrancando', tr('Running again', 'Vuelve la marcha')],
 ] as const;
 const VELOCIDADES = [0.25, 0.5, 1, 2, 4];
 
@@ -38,6 +40,7 @@ interface Universo {
   nombre: string;
   titulo: string;
   descripcion: string;
+  en: { titulo: string; descripcion: string };
   duracion_s: number;
 }
 
@@ -71,22 +74,22 @@ export class Mesa {
     app.insertAdjacentHTML(
       'beforeend',
       `<div class="universo">
-         <h1></h1><button type="button" class="enlace" aria-expanded="false" hidden>Cambiar</button>
+         <h1></h1><button type="button" class="enlace" aria-expanded="false" hidden>${tr('Change', 'Cambiar')}</button>
          <ul hidden></ul>
        </div>
        <dl class="cuentas"></dl>
-       <div class="aviso" hidden role="status"><strong>Parada de emergencia</strong><ol></ol></div>
-       <div class="diagnostico"><output hidden></output><button type="button" class="enlace" aria-expanded="false">Diagnóstico</button></div>
-       <section class="mesa" aria-label="Mesa de control">
+       <div class="aviso" hidden role="status"><strong>${tr('Emergency stop', 'Parada de emergencia')}</strong><ol></ol></div>
+       <div class="diagnostico"><output hidden></output><button type="button" class="enlace" aria-expanded="false">${tr('Diagnostics', 'Diagnóstico')}</button></div>
+       <section class="mesa" aria-label="${tr('Control desk', 'Mesa de control')}">
          <div class="mando">
            <button type="button" class="tecla marcha"></button>
-           <button type="button" class="tecla salto" data-hacia="-1" aria-label="Ir al suceso anterior" title="Suceso anterior"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z"/></svg></button>
-           <button type="button" class="tecla salto" data-hacia="1" aria-label="Ir al suceso siguiente" title="Suceso siguiente"><svg viewBox="0 0 16 16"><path d="M13 2v12M3 2l8 6-8 6z"/></svg></button>
-           <div class="barra"><div class="marcas" aria-hidden="true"></div><input type="range" name="tiempo" min="0" max="${reloj.duracion}" step="0.01" value="0" aria-label="Tiempo" /></div>
+           <button type="button" class="tecla salto" data-hacia="-1" aria-label="${tr('Go to the previous event', 'Ir al suceso anterior')}" title="${tr('Previous event', 'Suceso anterior')}"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z"/></svg></button>
+           <button type="button" class="tecla salto" data-hacia="1" aria-label="${tr('Go to the next event', 'Ir al suceso siguiente')}" title="${tr('Next event', 'Suceso siguiente')}"><svg viewBox="0 0 16 16"><path d="M13 2v12M3 2l8 6-8 6z"/></svg></button>
+           <div class="barra"><div class="marcas" aria-hidden="true"></div><input type="range" name="tiempo" min="0" max="${reloj.duracion}" step="0.01" value="0" aria-label="${tr('Time', 'Tiempo')}" /></div>
            <span class="tiempo"></span>
-           <select class="tecla" name="velocidad" aria-label="Velocidad">${VELOCIDADES.map((v) => `<option value="${v}"${v === 1 ? ' selected' : ''}>×${String(v).replace('.', ',')}</option>`).join('')}</select>
+           <select class="tecla" name="velocidad" aria-label="${tr('Speed', 'Velocidad')}">${VELOCIDADES.map((v) => `<option value="${v}"${v === reloj.velocidad ? ' selected' : ''}>×${String(v).replace('.', tr('.', ','))}</option>`).join('')}</select>
          </div>
-         <nav class="solapas" aria-label="Paneles"></nav>
+         <nav class="solapas" aria-label="${tr('Panels', 'Paneles')}"></nav>
        </section>`,
     );
     this.marcha = this.$('.marcha');
@@ -112,13 +115,28 @@ export class Mesa {
     this.$('.mando').append(this.plegable.botones);
     this.ayuda = new Ayuda(app, () => this.prestar());
     // el enlace al código lo pide la licencia (AGPL-3.0, sección 13)
-    const codigo = crear('a', 'enlace', 'Código');
+    const codigo = crear('a', 'enlace', tr('Code', 'Código'));
     codigo.href = 'https://github.com/FranciscoCano2/linea-empaque';
     codigo.target = '_blank';
     codigo.rel = 'noopener';
-    codigo.title = 'Código fuente en GitHub, con licencia AGPL-3.0';
-    this.$('.universo ul').before(this.ayuda.boton, codigo);
+    codigo.title = tr('Source code on GitHub, AGPL-3.0 licence', 'Código fuente en GitHub, con licencia AGPL-3.0');
+    this.$('.universo ul').before(this.ayuda.boton, codigo, this.otroIdioma());
     this.armarUniversos().catch(() => undefined); // sin catálogo queda el nombre del guion
+  }
+
+  /** El enlace a esta misma página en el otro idioma, escrito en ese idioma. */
+  private otroIdioma(): HTMLAnchorElement {
+    const otro = tr('es', 'en');
+    const a = crear('a', 'enlace idioma');
+    a.append(crear('span', '', tr('Español', 'English')), crear('span', 'corto', otro.toUpperCase())); // en el celular, el corto
+    a.ariaLabel = tr('Español', 'English');
+    a.href = enlace(this.enc.universo, otro);
+    a.lang = a.hreflang = otro;
+    a.addEventListener('click', () => {
+      const { t, velocidad, reproduciendo } = this.reloj;
+      recordar(otro, { guion: this.enc.universo, t, velocidad, reproduciendo });
+    });
+    return a;
   }
 
   /** La ventana donde está la mesa, si no es la de la línea. */
@@ -150,16 +168,16 @@ export class Mesa {
   private armarCuentas(): void {
     const c = contadores(this.enc);
     const cuentas: [string, (t: number) => number, string?][] = [
-      ['cajas pesadas', (t) => c(t).aceptadas + c(t).rechazadas],
-      ['rechazadas', (t) => c(t).rechazadas],
+      [tr('boxes weighed', 'cajas pesadas'), (t) => c(t).aceptadas + c(t).rechazadas],
+      [tr('rejected', 'rechazadas'), (t) => c(t).rechazadas],
     ];
-    if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push(['pesajes interrumpidos', (t) => c(t).interrumpidas ?? 0, 'extra']);
-    if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], ['packs rechazados', (t) => c(t).packsRechazados ?? 0]);
+    if (this.enc.plc?.pesajes_interrumpidos.length) cuentas.push([tr('weighings interrupted', 'pesajes interrumpidos'), (t) => c(t).interrumpidas ?? 0, 'extra']);
+    if (this.enc.packs) cuentas.push(['packs', (t) => c(t).packs ?? 0], [tr('packs rejected', 'packs rechazados'), (t) => c(t).packsRechazados ?? 0]);
     if (this.enc.rompecabezas) {
       const r = cuentasRompecabezas(this.enc.rompecabezas);
-      cuentas.push(['bandejas', (t) => r(t).salieron], ['dibujos distintos', (t) => r(t).dibujos]);
-    } else if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], ['kits en el último minuto', kitsUltimoMinuto(this.enc), 'extra']);
-    if (this.enc.final) cuentas.push(['cajas de envío', (t) => c(t).cajasEnvio ?? 0], ['palets', (t) => c(t).palets ?? 0]);
+      cuentas.push([tr('trays', 'bandejas'), (t) => r(t).salieron], [tr('different layouts', 'dibujos distintos'), (t) => r(t).dibujos]);
+    } else if (this.enc.delta) cuentas.push(['kits', (t) => c(t).kits ?? 0], [tr('kits in the last minute', 'kits en el último minuto'), kitsUltimoMinuto(this.enc), 'extra']);
+    if (this.enc.final) cuentas.push([tr('cases closed', 'cajas de envío'), (t) => c(t).cajasEnvio ?? 0], [tr('pallets', 'palets'), (t) => c(t).palets ?? 0]);
     for (const [texto, valor, clase] of cuentas) this.agregarCuenta(texto, valor, clase);
   }
 
@@ -180,12 +198,12 @@ export class Mesa {
 
   /** El botón que acerca la vista a la torre, que desde afuera queda tapada por las cintas. */
   private armarVista(): void {
-    const boton = crear('button', 'tecla vista', 'Ver la torre');
+    const boton = crear('button', 'tecla vista', tr('View the tower', 'Ver la torre'));
     boton.type = 'button';
     let cerca = false;
     boton.addEventListener('click', () => {
       cerca = !cerca;
-      boton.textContent = cerca ? 'Ver toda la línea' : 'Ver la torre';
+      boton.textContent = cerca ? tr('View the whole line', 'Ver toda la línea') : tr('View the tower', 'Ver la torre');
       this.alVerTorre(cerca);
     });
     this.escena.append(boton);
@@ -223,7 +241,7 @@ export class Mesa {
       if (h.tipo === 'marcha') continue; // está a la vista en el registrador
       const m = crear('i', `marca ${h.tipo}`);
       m.style.left = `${(100 * h.t) / reloj.duracion}%`;
-      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? ` ${h.detalle}` : ''}, ${minutos(h.t)}`;
+      m.title = `${NOMBRE_HITO[h.tipo]}${h.detalle ? tr(`: ${delGuion(h.detalle)}`, ` ${h.detalle}`) : ''}, ${minutos(h.t)}`;
       this.$('.marcas').append(m);
     }
     return teclas;
@@ -232,10 +250,10 @@ export class Mesa {
   /** En el celular se ve un panel por vez. */
   private armarSolapas(): void {
     const paneles: [string, string][] = [];
-    if (this.registrador) paneles.push(['estaciones', 'Estaciones']);
-    if (this.pesos) paneles.push(['pesos', 'Pesos']);
-    if (this.enc.acomodo) paneles.push(['acomodo', 'Acomodo']);
-    if (this.bandejas) paneles.unshift(['en-armado', 'Bandejas']);
+    if (this.registrador) paneles.push(['estaciones', tr('Stations', 'Estaciones')]);
+    if (this.pesos) paneles.push(['pesos', tr('Weights', 'Pesos')]);
+    if (this.enc.acomodo) paneles.push(['acomodo', tr('Packing', 'Acomodo')]);
+    if (this.bandejas) paneles.unshift(['en-armado', tr('Trays', 'Bandejas')]);
     if (!paneles.length) return;
     const nav = this.$('.solapas');
     for (const [clave, texto] of paneles) {
@@ -264,14 +282,15 @@ export class Mesa {
   private async armarUniversos(): Promise<void> {
     const titulo = this.$('.universo h1');
     const resp = await fetch('./catalogo.json');
-    const universos = resp.ok ? ((await resp.json()) as Universo[]) : [];
+    const catalogo = resp.ok ? ((await resp.json()) as Universo[]) : [];
+    const universos = catalogo.map((u) => (idioma === 'en' ? { ...u, ...u.en } : u));
     // el nombre del archivo, solo si el catálogo no trae el título: si no, se vería un instante al cargar
     titulo.textContent = universos.find((u) => u.nombre === this.enc.universo)?.titulo ?? this.enc.universo;
     if (!universos.length) return;
     const lista = this.$('.universo ul');
     for (const u of universos) {
       const a = crear('a');
-      a.href = `?guion=${encodeURIComponent(u.nombre)}`;
+      a.href = enlace(u.nombre);
       a.append(crear('b', '', u.titulo), crear('span', '', `${Math.round(u.duracion_s / 60)} min`), crear('p', '', u.descripcion));
       if (u.nombre === this.enc.universo) a.setAttribute('aria-current', 'page');
       const li = crear('li');
@@ -302,11 +321,11 @@ export class Mesa {
     for (const n of this.numeros) escribir(n.el, String(n.valor(t)));
     if (this.torre) {
       const { pocas } = enTorre(this.enc.torre!, t);
-      escribir(this.torre.texto, pocas ? 'quedan pocas bandejas' : 'bandejas en la torre');
+      escribir(this.torre.texto, pocas ? tr('running low on trays', 'quedan pocas bandejas') : tr('trays in the tower', 'bandejas en la torre'));
       this.torre.par.classList.toggle('alerta', pocas);
     }
-    escribir(this.tiempo, `${minutos(t)} de ${minutos(reloj.duracion)}`);
-    escribir(this.marcha, reloj.reproduciendo ? 'Pausar' : 'Reproducir');
+    escribir(this.tiempo, `${minutos(t)} ${tr('of', 'de')} ${minutos(reloj.duracion)}`);
+    escribir(this.marcha, reloj.reproduciendo ? tr('Pause', 'Pausar') : tr('Play', 'Reproducir'));
     if (Math.abs(Number(this.barra.value) - t) > 0.02) this.barra.value = String(t);
     if (this.barra.getAttribute('aria-valuetext') !== minutos(t)) this.barra.setAttribute('aria-valuetext', minutos(t));
     this.avisar(pasoEn(this.enc.plc, t));
@@ -324,7 +343,7 @@ export class Mesa {
       this.cuadros = 0;
       this.desde = ahora;
       if (!this.diagnostico.hidden) {
-        escribir(this.diagnostico, `${this.fpsMedidos.toFixed(0)} fps, ${visibles} cajas en escena, guion de ${(this.bytes / 1000).toFixed(0)} kB`);
+        escribir(this.diagnostico, `${this.fpsMedidos.toFixed(0)} fps, ${visibles} ${tr('boxes in the scene, recording of', 'cajas en escena, guion de')} ${(this.bytes / 1000).toFixed(0)} kB`);
       }
     }
   }

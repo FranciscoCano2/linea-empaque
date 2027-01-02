@@ -1,6 +1,7 @@
 // Histograma de pesos, en desvíos (σ) respecto del nominal de cada formato: así los tres formatos
 // comparten los límites. Muestra lo pesado hasta el instante que se está viendo.
 
+import { REGION, tr } from '../idioma';
 import type { Encabezado } from '../reproductor/guion';
 import { ultimoHasta } from '../reproductor/movimientos';
 import { histograma, type Histograma } from '../reproductor/resumen';
@@ -10,8 +11,10 @@ const W = 288;
 const H = 132;
 const BASE = H - 18;
 const TOPE = 26;
-const UN_DECIMAL = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const UN_DECIMAL = new Intl.NumberFormat(REGION, { maximumFractionDigits: 1 });
 const n1 = (z: number): string => (z < 0 ? '−' : '') + UN_DECIMAL.format(Math.abs(z));
+const ACEPTADAS = tr('accepted', 'aceptadas');
+const RECHAZADAS = tr('rejected', 'rechazadas');
 const suma = (v: number[]): number => v.reduce((s, x) => s + x, 0);
 
 export class Pesos {
@@ -28,8 +31,8 @@ export class Pesos {
   constructor(enc: Encabezado) {
     this.calcular = histograma(enc);
     this.tiempos = (enc.pesajes ?? []).map((p) => p[0]);
-    const titulo = crear('figcaption', '', 'Peso de las cajas');
-    titulo.append(crear('small', '', 'desvíos respecto del peso nominal'));
+    const titulo = crear('figcaption', '', tr('Box weights', 'Peso de las cajas'));
+    titulo.append(crear('small', '', tr('deviations from the nominal weight', 'desvíos respecto del peso nominal')));
     this.detalle.hidden = true;
     this.grafico.append(crear('div', 'dibujo'), this.detalle);
     this.raiz.append(titulo, this.grafico, this.leyenda);
@@ -50,8 +53,11 @@ export class Pesos {
     const { desde, ancho, aceptadas, rechazadas } = this.h;
     const k = this.apuntada;
     const a = desde + k * ancho;
-    const donde = k === 0 ? `Menos de ${n1(a + ancho)} σ` : k === aceptadas.length - 1 ? `Más de ${n1(a)} σ` : `De ${n1(a)} a ${n1(a + ancho)} σ`;
-    this.detalle.replaceChildren(crear('b', '', donde), `${aceptadas[k]} aceptadas, ${rechazadas[k]} rechazadas`);
+    const [menos, mas] = [n1(a + ancho), n1(a)];
+    const donde = k === 0 ? tr(`Below ${menos} σ`, `Menos de ${menos} σ`)
+      : k === aceptadas.length - 1 ? tr(`Above ${mas} σ`, `Más de ${mas} σ`)
+      : tr(`From ${mas} to ${menos} σ`, `De ${mas} a ${menos} σ`);
+    this.detalle.replaceChildren(crear('b', '', donde), `${aceptadas[k]} ${ACEPTADAS}, ${rechazadas[k]} ${RECHAZADAS}`);
     this.detalle.classList.toggle('a-la-izquierda', k >= aceptadas.length / 2);
     this.detalle.style.left = `${(100 * (k + 0.5)) / aceptadas.length}%`;
   }
@@ -79,13 +85,17 @@ export class Pesos {
     const alta = total.indexOf(Math.max(...total));
     const cuantas = total[alta] ? `<text x="${px(h.desde + (alta + 0.5) * h.ancho)}" y="${y(total[alta]) - 4}" text-anchor="middle">${total[alta]}</text>` : '';
     const [ok, no] = [suma(h.aceptadas), suma(h.rechazadas)];
+    const resumen = tr(
+      `Weight histogram: ${ok} boxes accepted and ${no} rejected; the limits are plus and minus ${h.limite} deviations`,
+      `Histograma de pesos: ${ok} cajas aceptadas y ${no} rechazadas; los límites son más y menos ${h.limite} desvíos`,
+    );
     this.grafico.firstElementChild!.innerHTML =
-      `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Histograma de pesos: ${ok} cajas aceptadas y ${no} rechazadas; los límites son más y menos ${h.limite} desvíos">` +
+      `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${resumen}">` +
       total.map((v, k) => barra(k, 0, h.aceptadas[k], 'aceptadas') + barra(k, h.aceptadas[k], v, 'rechazadas')).join('') +
       `<line class="eje" x1="0" x2="${W}" y1="${BASE}" y2="${BASE}"/>${limite(-h.limite)}${limite(h.limite)}${cuantas}` +
-      `<text x="0" y="${H - 4}">más liviana</text><text x="${px(0)}" y="${H - 4}" text-anchor="middle">nominal</text><text x="${W}" y="${H - 4}" text-anchor="end">más pesada</text></svg>`;
+      `<text x="0" y="${H - 4}">${tr('lighter', 'más liviana')}</text><text x="${px(0)}" y="${H - 4}" text-anchor="middle">nominal</text><text x="${W}" y="${H - 4}" text-anchor="end">${tr('heavier', 'más pesada')}</text></svg>`;
     this.leyenda.innerHTML =
-      `<span class="llave aceptadas"></span>${ok} aceptadas <span class="llave rechazadas"></span>${no} rechazadas` +
-      (h.interrumpidas ? `<br>${h.interrumpidas} sin pesaje válido por la parada` : '');
+      `<span class="llave aceptadas"></span>${ok} ${ACEPTADAS} <span class="llave rechazadas"></span>${no} ${RECHAZADAS}` +
+      (h.interrumpidas ? `<br>${h.interrumpidas} ${tr('without a valid weight because of the stop', 'sin pesaje válido por la parada')}` : '');
   }
 }

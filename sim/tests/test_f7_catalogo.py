@@ -22,6 +22,8 @@ def _cargar(nombre):
 def test_no_se_repite_ninguno_y_todos_tienen_titulo_y_descripcion():
     assert len(set(NOMBRES)) == len(NOMBRES) == len({c["titulo"] for c in CATALOGO})
     assert all(c["titulo"] and c["descripcion"] for c in CATALOGO)
+    # la página abre en inglés
+    assert all(c["en"]["titulo"] and c["en"]["descripcion"] for c in CATALOGO)
 
 
 @pytest.mark.parametrize("nombre", NOMBRES)

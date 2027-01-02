@@ -3,7 +3,7 @@
 
 export async function recorrer() {
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-  const boton = [...document.querySelectorAll('.universo .enlace')].find((b) => b.textContent === 'Ayuda');
+  const boton = [...document.querySelectorAll('.universo .enlace')].find((b) => /^(Help|Ayuda)$/.test(b.textContent));
   if (boton.getAttribute('aria-expanded') === 'true') boton.click();
   const pasos = [];
   boton.click();
@@ -20,7 +20,7 @@ export async function recorrer() {
       marca: `${Math.round(m.width)}×${Math.round(m.height)}`,
     });
     const siguiente = cuadro.querySelectorAll('.tecla')[1];
-    fin = siguiente.textContent === 'Terminar';
+    fin = /^(Finish|Terminar)$/.test(siguiente.textContent);
     siguiente.click();
   }
   return { pasos, cerrada: document.querySelector('.ayuda').hidden, foco: document.activeElement === boton };

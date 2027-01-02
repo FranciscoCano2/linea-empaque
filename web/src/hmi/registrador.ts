@@ -2,12 +2,20 @@
 // tiempo. A la izquierda de "ahora" está lo que pasó; a la derecha, velado, lo que viene. Al tocar
 // una estación se abren sus señales en la misma escala de tiempo.
 
+import { tr } from '../idioma';
 import type { PlcGuion } from '../reproductor/guion';
 import { ultimoHasta } from '../reproductor/movimientos';
 import { activa, estados, type Estado } from '../reproductor/plc';
+import { delGuion } from './del-guion';
 import { crear, escribir } from './util';
 
-const NOMBRE: Record<Estado, string> = { trabajando: 'Trabajando', espera: 'Espera', bloqueada: 'Bloqueada', falla: 'Falla', parada: 'Parada' };
+const NOMBRE: Record<Estado, string> = {
+  trabajando: tr('Working', 'Trabajando'),
+  espera: tr('Waiting', 'Espera'),
+  bloqueada: tr('Blocked', 'Bloqueada'),
+  falla: tr('Fault', 'Falla'),
+  parada: tr('Stopped', 'Parada'),
+};
 /** Alto de la franja, en partes de la fila: el estado se distingue también sin el color. */
 const ALTO: Record<Estado, number> = { trabajando: 0.62, espera: 0.1, bloqueada: 0.34, falla: 0.86, parada: 0.86 };
 const ESCALA = 20; // px, alto de la escala de tiempo (igual que --escala en el estilo)
@@ -42,16 +50,17 @@ export class Registrador {
       el.setAttribute('aria-expanded', 'false');
       const estado = crear('span', 'estado');
       const motivo = crear('span', 'motivo');
-      el.append(crear('span', 'nombre', e.titulo), estado, motivo);
+      el.append(crear('span', 'nombre', delGuion(e.titulo)), estado, motivo);
       el.addEventListener('click', () => this.abrir(this.abierta === e.nombre ? null : e.nombre));
       lista.append(el);
       this.filas.push({ el, y: 0, alto: 0, estado, motivo, inicios: e.cambios.map((c) => c[0]) });
       for (const s of plc.senales.filter((x) => x.estacion === e.nombre)) {
         const f = crear('div', 'fila senal');
         f.hidden = true;
-        f.title = s.descripcion;
+        const descripcion = delGuion(s.descripcion);
+        f.title = descripcion;
         const valor = crear('span', 'solo-lector');
-        f.append(crear('span', 'nombre', s.descripcion), valor);
+        f.append(crear('span', 'nombre', descripcion), valor);
         lista.append(f);
         this.senales.push({ el: f, y: 0, alto: 0, estacion: e.nombre, flancos: s.flancos, valor });
       }
@@ -93,11 +102,11 @@ export class Registrador {
         const f = this.filas[k];
         f.el.dataset.estado = e.estado;
         f.estado.textContent = NOMBRE[e.estado];
-        f.motivo.textContent = e.motivo;
+        f.motivo.textContent = delGuion(e.motivo);
       });
     }
     if (t === this.dibujado) return;
-    for (const s of this.senales) if (s.estacion === this.abierta) escribir(s.valor, activa(s.flancos, t) ? ': activa' : ': inactiva');
+    for (const s of this.senales) if (s.estacion === this.abierta) escribir(s.valor, activa(s.flancos, t) ? tr(': on', ': activa') : tr(': off', ': inactiva'));
     if (this.ancho > 0) {
       this.dibujado = t;
       this.dibujar(t);
@@ -128,7 +137,7 @@ export class Registrador {
       if (s) g.fillRect(xs, ESCALA, 1, h);
       if (xs < 22 || xs > w - 22) continue;
       g.fillStyle = colores['tinta-2'];
-      g.fillText(s ? `${s < 0 ? '−' : '+'}${Math.abs(s)} s` : 'ahora', xs, 14);
+      g.fillText(s ? `${s < 0 ? '−' : '+'}${Math.abs(s)} s` : tr('now', 'ahora'), xs, 14);
     }
 
     this.plc.estaciones.forEach(({ cambios }, k) => {

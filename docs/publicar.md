@@ -37,4 +37,6 @@ Los del README (`docs/media/linea.mp4` y `linea.gif`) se graban desde los guione
 2. Abrir `http://localhost:5173/grabar.html` en Chrome.
 3. En la consola del navegador: `await grabar.video()` y `await grabar.gif()`. Tardan menos de medio minuto y quedan en `docs/media/`.
 
+El video lleva los textos en inglés; con `grabar.html?lang=es` salen en español. El GIF no lleva textos.
+
 Las tomas (momento, cámara y texto) están en `web/src/grabar/tomas.ts`. La página no forma parte de la demo publicada.

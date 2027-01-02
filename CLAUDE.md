@@ -107,6 +107,8 @@ linea-empaque/
 
 - Español rioplatense en docs, comentarios, nombres de archivos e identificadores del dominio.
 - Commits chicos, con mensaje en español.
+- **La página abre en inglés** y se puede cambiar a español (`?lang=es`). Todo texto visible va en los dos idiomas: los de la página con `tr(inglés, español)` (`web/src/idioma.ts`), los que escribe el PLC en `web/src/hmi/del-guion.ts` y los de cada universo en `en` de `universos/catalogo.json`.
+- `README.md` está en inglés y `README.es.md` en español: se cambian juntos.
 - Unidades del SI en todo el código (m, kg, s, rad). Las medidas en mm solo en la configuración que ve el usuario.
 
 ## Estado de fases

@@ -1,88 +1,88 @@
-# Línea de empaque
+# Packaging line
 
-**Español** · [English](README.en.md)
+**English** · [Español](README.es.md)
 
-[![Pruebas](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml)
+[![Tests](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/FranciscoCano2/linea-empaque/actions/workflows/pruebas.yml)
 
-Una línea de fin de empaque farmacéutico completa, simulada con física: pesa cada caja, arma bandejas con un robot delta, las encajona con un SCARA, cierra las cajas de envío y las paletiza.
+A complete pharmaceutical end-of-line packaging cell, simulated with physics: it weighs every box, fills trays with a delta robot, packs them into shipping cases with a SCARA, then closes and palletizes the cases.
 
-[![La línea trabajando: el delta arma bandejas, el SCARA las encajona y el paletizador apila las cajas](docs/media/linea.gif)](https://arya.tail6c6463.ts.net/linea/)
+[![The line at work: the delta fills trays, the SCARA packs them and the palletizer stacks the cases](docs/media/linea.gif)](https://arya.tail6c6463.ts.net/linea/)
 
-**[Abrir la demo](https://arya.tail6c6463.ts.net/linea/)** · [Video de 45 segundos](https://arya.tail6c6463.ts.net/linea/linea.mp4)
+**[Open the demo](https://arya.tail6c6463.ts.net/linea/)** · [45-second video](https://arya.tail6c6463.ts.net/linea/linea.mp4)
 
-La demo anda en el navegador, sin instalar nada. Se puede mover la cámara, adelantar el tiempo y ver qué hace cada estación y por qué espera.
+The demo runs in the browser with nothing to install. You can move the camera, skip through time, and see what each station is doing and why it is waiting. The demo is in English and can be switched to Spanish; the code and the docs are in Spanish.
 
-## Qué hace la línea
+## What the line does
 
-1. **Balanza.** Pesa cada caja sin frenarla y manda al rechazo las que están fuera de peso.
-2. **Delta.** Arma cuatro bandejas a la vez. En la corrida principal, cada una es un rompecabezas de 5 a 7 cajas de seis tamaños, y se resuelve con las que van llegando.
-3. **Torre de bandejas.** Repone las vacías de a una y se vuelve a llenar sola.
-4. **SCARA.** Toma la bandeja entera con una placa de 48 ventosas y la apoya en la caja de envío.
-5. **Cerradora y paletizador.** La caja llena pasa a otra cinta, se cierra y se apila unos 9 segundos después.
+1. **Checkweigher.** Weighs each box without stopping it and rejects the ones that are out of tolerance.
+2. **Delta robot.** Fills four trays at once. In the main run, each tray is a puzzle of 5 to 7 boxes in six sizes, solved with whatever boxes arrive.
+3. **Tray tower.** Supplies empty trays one at a time and refills itself.
+4. **SCARA.** Picks up the whole tray load with a 48-cup vacuum plate and sets it down in the shipping case.
+5. **Case closer and palletizer.** The full case moves to another conveyor, is closed, and is stacked about 9 seconds later.
 
-Un PLC virtual coordina todo con máquinas de estado, enclavamientos y parada de emergencia.
+A virtual PLC coordinates everything with state machines, interlocks and an emergency stop.
 
-![La mesa de control, con el estado de cada estación, los pesos y las bandejas en armado](docs/media/mesa.png)
+![The control desk, with the state of each station, the weights and the trays being filled](docs/media/mesa.png)
 
-### Las siete corridas
+### The seven runs
 
-| Corrida | Qué muestra |
+| Run | What it shows |
 | --- | --- |
-| Línea completa | De la caja suelta al palet, con bandejas armadas como rompecabezas |
-| Cajas en rachas | Llegan de a dos a cuatro iguales seguidas |
-| Sin planificar | Las mismas cajas que la primera, puestas en el primer lugar libre |
-| Kits de tres | Siempre una caja chica, una mediana y una grande |
-| Cajas de canto | Un volteador las gira 90° y entran 6 kits por caja de envío en lugar de 4 |
-| Modo pack | Las cajas chicas se juntan de a seis y se envuelven en film |
-| Parada de emergencia | La línea frena con los dos robots cargados, se rearma y sigue |
+| Full line | From loose box to pallet, with trays filled like puzzles |
+| Boxes in streaks | Boxes arrive in streaks of two to four of the same size |
+| No planning | The same boxes as the first run, each placed in the first free spot |
+| Kits of three | Always one small, one medium and one large box |
+| Boxes on edge | A flipper turns boxes 90°, so a case holds 6 kits instead of 4 |
+| Pack mode | Small boxes are grouped in sixes and wrapped in film |
+| Emergency stop | The line stops with both robots loaded, is reset, and carries on |
 
-## Los números
+## The numbers
 
-En la corrida principal, 13 minutos de línea con física a pasos de 1 ms:
+In the main run, 13 minutes of line time with physics at 1 ms steps:
 
 | | |
 | --- | --- |
-| Cajas pesadas | 669, con 43 rechazadas |
-| Bandejas armadas | 96, **todas llenas**, con 71 dibujos distintos |
-| Cajas de envío cerradas | 23 |
-| Mayor error al encajonar | 2,0 mm y 0,7° en 600 cajas |
-| Choques de los robots | 0 |
+| Boxes weighed | 669, of which 43 rejected |
+| Trays filled | 96, **all of them full**, in 71 different layouts |
+| Shipping cases closed | 23 |
+| Largest packing error | 2.0 mm and 0.7° across 600 boxes |
+| Robot collisions | 0 |
 
-Hay 1.683 formas de llenar una bandeja. El algoritmo elige la caja, la bandeja, el lugar y el giro que más acercan a completarla, y nunca deja una caja donde ya no se pueda terminar. En «Sin planificar» casi ninguna bandeja sale llena.
+There are 1,683 ways to fill a tray. The algorithm picks the box, tray, position and rotation that bring a tray closest to completion, and never places a box where the tray could no longer be completed. In "No planning", almost no tray comes out full.
 
-## Arquitectura
+## Architecture
 
-**La simulación corre antes, en una PC, y el navegador solo la reproduce.** Así la demo se sirve como archivos estáticos, sin GPU ni cálculo en el servidor.
+**The simulation runs ahead of time on a PC, and the browser only plays it back.** The demo is therefore served as static files, with no GPU or computation on the server.
 
 ```mermaid
 flowchart LR
-  U["universos/ y modelos/<br/>configuración, semillas y planta"] --> S
-  subgraph PC["Fuera de línea: Python"]
-    S["Física en MuJoCo"] <--> P["PLC virtual"]
-    P <--> C["Cinemática y planificador"]
-    O["Búsqueda de parámetros<br/>Optuna"] -.->|configuración elegida| S
+  U["universos/ and modelos/<br/>configuration, seeds and layout"] --> S
+  subgraph PC["Offline: Python"]
+    S["MuJoCo physics"] <--> P["Virtual PLC"]
+    P <--> C["Kinematics and planner"]
+    O["Parameter search<br/>Optuna"] -.->|chosen configuration| S
   end
-  S --> G["Guion<br/>menos de 0,1 MB por minuto"]
+  S --> G["Recording (.guion)<br/>under 0.1 MB per minute"]
   G --> W
-  subgraph NAV["Navegador: TypeScript y three.js"]
-    W["Reproductor"] --> D["Escena 3D y mesa de control"]
+  subgraph NAV["Browser: TypeScript and three.js"]
+    W["Player"] --> D["3D scene and control desk"]
   end
 ```
 
-| Carpeta | Qué hay |
+| Folder | Contents |
 | --- | --- |
-| `sim/linea/` | Escena y física, PLC, cinemática, optimizador y exportador del guion |
-| `sim/tests/` | Pruebas de la simulación |
-| `universos/`, `modelos/` | Las corridas (configuración y semillas) y la disposición de la planta |
-| `scripts/` | Precálculo, búsqueda de parámetros, criterios de cada fase y publicación |
-| `web/` | El reproductor: lee el guion, interpola, calcula la cinemática directa y dibuja |
-| `docs/` | Diseño, decisiones e informes |
+| `sim/linea/` | Scene and physics, PLC, kinematics, optimizer and recording exporter |
+| `sim/tests/` | Simulation tests |
+| `universos/`, `modelos/` | The runs (configuration and seeds) and the plant layout |
+| `scripts/` | Precomputation, parameter search, acceptance criteria for each phase, and publishing |
+| `web/` | The player: reads the recording, interpolates, computes forward kinematics and draws |
+| `docs/` | Design, decisions and reports |
 
-El guion guarda lo que pasó en la corrida. En la misma PC, la misma configuración da siempre el mismo archivo, byte a byte.
+The recording stores what happened during the run. On the same PC, the same configuration always produces the same file, byte for byte.
 
-## Correrlo
+## Running it
 
-Hace falta Python 3.10 y Node 22.12 o más nuevo (24 o 26; la 23 y la 25 no sirven). Los comandos son para Windows, desde la raíz del repo:
+You need Python 3.10 and Node 22.12 or newer (24 or 26; 23 and 25 are not supported). The commands are for Windows, from the root of the repo:
 
 ```powershell
 py -3.10 -m venv sim/.venv
@@ -92,42 +92,42 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Después, abrir `http://localhost:5173/?guion=linea-corto`. Esa corrida dura un minuto y se calcula en dos o tres. La principal, `universos/linea-rompecabezas.json`, tarda cerca de una hora. Los guiones no están en el repo: hay que calcularlos.
+Then open `http://localhost:5173/?guion=linea-corto`. That run lasts one minute and takes two or three to compute. The main one, `universos/linea-rompecabezas.json`, takes about an hour. Recordings are not in the repo: you have to compute them.
 
-### Pruebas
+### Tests
 
 ```powershell
 sim/.venv/Scripts/python -m pytest sim
 npm --prefix web test
 ```
 
-La primera simula tramos de la línea y tarda varios minutos. En la segunda, cuatro pruebas se saltean si no están calculados `f0-prueba` y `f1-corto`.
+The first command simulates stretches of the line and takes several minutes. In the second, up to five tests are skipped unless `f0-prueba` and `f1-corto` have been computed.
 
-## Qué está simplificado
+## What is simplified
 
-- **Las cámaras son simuladas.** Informan el formato exacto y la posición real con un poco de ruido. No hay imágenes ni IA.
-- **Los robots** son genéricos y siguen su trayectoria sin simular los motores.
-- **El cartón** pasa de plancha a caja dentro del túnel, sin plegarse, y el film de los packs no se encoge.
+- **The cameras are simulated.** They report the exact box format and the true position with a little noise. There are no images and no AI.
+- **The robots** are generic and follow their trajectories without simulating the motors.
+- **The cardboard** goes from flat sheet to case inside the tunnel, without folding, and the film on the packs does not shrink.
 
-## Planificado, todavía no hecho
+## Planned, not done yet
 
-La etapa en curso es **visión real** ([consigna](docs/fase-8.md)). Nada de esto funciona todavía:
+The stage in progress is **real vision** ([brief](docs/fase-8.md), in Spanish). None of this works yet:
 
-- [ ] Imágenes sintéticas con etiquetas para entrenar
-- [ ] Una red entrenada que reemplace a las cámaras simuladas
-- [ ] Cajas dañadas y su rechazo
-- [ ] La vista de la cámara, con las detecciones, en la demo
+- [ ] Labelled synthetic images for training
+- [ ] A trained network to replace the simulated cameras
+- [ ] Damaged boxes and their rejection
+- [ ] The camera view, with detections, in the demo
 
-## Documentación
+## Documentation (in Spanish)
 
-- [Anteproyecto](docs/anteproyecto.md): el diseño y las decisiones.
-- [Línea completa](docs/linea-completa.md), [bandejas como rompecabezas](docs/rompecabezas.md) y [torre de bandejas](docs/torre-unica.md).
-- [Tabla de entradas y salidas](docs/tabla-es.md) del PLC.
-- [Informes](docs/informes/) de cada fase: qué se probó, qué se midió y qué quedó abierto.
-- [Cómo se publica la demo](docs/publicar.md) y cómo se graban el GIF y el video.
+- [Preliminary design](docs/anteproyecto.md): the design and the decisions.
+- [Full line](docs/linea-completa.md), [trays as puzzles](docs/rompecabezas.md) and [tray tower](docs/torre-unica.md).
+- [PLC input and output table](docs/tabla-es.md).
+- [Reports](docs/informes/) for each phase: what was tested, what was measured and what was left open.
+- [How the demo is published](docs/publicar.md) and how the GIF and video are recorded.
 
-## Licencia
+## License
 
-Copyright (C) 2026 Francisco Cano. [AGPL-3.0](LICENSE), sin garantía: se puede usar, modificar y redistribuir, pero hay que publicar el código con la misma licencia, también si se lo ofrece como servicio por la red.
+Copyright (C) 2026 Francisco Cano. [AGPL-3.0](LICENSE), without warranty: you may use, modify and redistribute it, but you must publish the source under the same licence, even if you only offer it as a network service.
 
-Hasta el 31/12/2026 el proyecto se publicó con licencia MIT, y esas versiones la conservan. Cambió porque la visión real se entrena con YOLO de Ultralytics, que es AGPL-3.0.
+Until 31 December 2026 the project was published under the MIT licence, and those versions keep it. It changed because the real vision is trained with Ultralytics YOLO, which is AGPL-3.0.

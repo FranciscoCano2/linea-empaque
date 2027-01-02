@@ -66,7 +66,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: python -m pip install -r sim/requirements.lock
-      # sin estos dos guiones, cuatro pruebas del reproductor se saltean
+      # sin estos dos guiones, hasta cinco pruebas del reproductor se saltean
       - run: python scripts/precalcular.py universos/f0-prueba.json universos/f1-corto.json
       - run: npm --prefix web ci
       - run: npm --prefix web test

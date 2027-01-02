@@ -5,6 +5,7 @@
 import '@fontsource/barlow-semi-condensed/latin-400.css';
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import * as THREE from 'three';
+import { REGION, tr } from '../idioma';
 import { Escena } from '../render/escena';
 import { abrirGuion } from '../reproductor/guion';
 import { armarGif } from './gif';
@@ -88,7 +89,7 @@ function rotular(toma: Toma, s: number): void {
   ctx.fillStyle = '#d9dddd';
   ctx.fillText(toma.detalle, 60, y + 73);
   if (toma.velocidad !== 1) {
-    const rotulo = `Acelerado ×${toma.velocidad.toLocaleString('es')}`;
+    const rotulo = `${tr('Sped up', 'Acelerado')} ×${toma.velocidad.toLocaleString(REGION)}`;
     const w = ctx.measureText(rotulo).width + 28;
     ctx.fillStyle = 'rgb(43 50 54 / 0.88)';
     ctx.fillRect(ANCHO - 36 - w, ALTO - 36 - 40, w, 40);
