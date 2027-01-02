@@ -1,6 +1,7 @@
 // Cómo se muestra la mesa de control: comprimida en una barra, expandida debajo de la escena o en otra
 // ventana. En la otra ventana son los mismos elementos, mudados: siguen el mismo reloj, sin copiar nada.
 
+import { idioma, tr } from '../idioma';
 import { crear } from './util';
 
 export type Estado = 'comprimida' | 'expandida' | 'afuera';
@@ -24,7 +25,10 @@ export class Plegable {
   private readonly separar = crear('button', 'tecla separar');
   /** Lo que queda en lugar de la mesa mientras está en otra ventana. */
   private readonly aviso = crear('div', 'mesa-afuera');
-  private readonly bloqueada = crear('p', 'bloqueada', 'El navegador no dejó abrir la ventana. Permití las ventanas emergentes de este sitio y probá otra vez.');
+  private readonly bloqueada = crear('p', 'bloqueada', tr(
+    'The browser blocked the window. Allow pop-ups for this site and try again.',
+    'El navegador no dejó abrir la ventana. Permití las ventanas emergentes de este sitio y probá otra vez.',
+  ));
 
   constructor(
     private readonly app: HTMLElement,
@@ -35,13 +39,13 @@ export class Plegable {
   ) {
     this.plegar.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11l5-6 5 6"/></svg><span></span>';
     this.separar.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3H2v11h11V8M10 2h4v4M14 2L8 8"/></svg><span></span>';
-    const volver = crear('button', 'tecla', 'Volver a unir');
+    const volver = crear('button', 'tecla', tr('Reattach', 'Volver a unir'));
     for (const b of [this.plegar, this.separar, volver]) b.type = 'button';
     this.plegar.addEventListener('click', () => this.poner(this.estado === 'expandida' ? 'comprimida' : 'expandida'));
     this.separar.addEventListener('click', () => (this.estado === 'afuera' ? this.unir() : this.sacar()));
     volver.addEventListener('click', () => this.unir());
     this.botones.append(this.plegar, this.separar);
-    this.aviso.append(crear('span', '', 'La mesa de control está en otra ventana.'), volver);
+    this.aviso.append(crear('span', '', tr('The control desk is in another window.', 'La mesa de control está en otra ventana.')), volver);
     this.bloqueada.setAttribute('role', 'status');
     mesa.before(this.aviso);
     addEventListener('pagehide', () => this.ventana?.close());
@@ -55,11 +59,12 @@ export class Plegable {
     this.bloqueada.remove();
     const abierta = estado !== 'comprimida';
     this.plegar.setAttribute('aria-expanded', String(abierta));
-    this.plegar.setAttribute('aria-label', `${abierta ? 'Comprimir' : 'Expandir'} la mesa de control`);
-    this.plegar.lastElementChild!.textContent = abierta ? 'Comprimir' : 'Expandir';
+    this.plegar.setAttribute('aria-label', abierta ? tr('Collapse the control desk', 'Comprimir la mesa de control') : tr('Expand the control desk', 'Expandir la mesa de control'));
+    this.plegar.lastElementChild!.textContent = abierta ? tr('Collapse', 'Comprimir') : tr('Expand', 'Expandir');
     this.plegar.hidden = estado === 'afuera';
-    this.separar.lastElementChild!.textContent = estado === 'afuera' ? 'Volver a unir' : 'Otra ventana';
-    this.separar.title = estado === 'afuera' ? 'Devolver la mesa a la ventana de la línea' : 'Pasar la mesa de control a otra ventana';
+    this.separar.lastElementChild!.textContent = estado === 'afuera' ? tr('Reattach', 'Volver a unir') : tr('New window', 'Otra ventana');
+    this.separar.title = estado === 'afuera' ? tr('Return the desk to the line window', 'Devolver la mesa a la ventana de la línea')
+      : tr('Move the control desk to another window', 'Pasar la mesa de control a otra ventana');
     if (recordar) {
       try {
         sessionStorage.setItem(GUARDADO, abierta ? 'expandida' : 'comprimida');
@@ -79,8 +84,8 @@ export class Plegable {
       return;
     }
     const d = w.document;
-    d.documentElement.lang = 'es';
-    d.title = `Mesa de control · ${this.app.querySelector('h1')?.textContent ?? ''}`;
+    d.documentElement.lang = idioma;
+    d.title = `${tr('Control desk', 'Mesa de control')} · ${this.app.querySelector('h1')?.textContent ?? ''}`;
     for (const e of document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>('link[rel="stylesheet"], style')) {
       const copia = d.importNode(e, true);
       if (e instanceof HTMLLinkElement) (copia as HTMLLinkElement).href = e.href; // con la dirección entera

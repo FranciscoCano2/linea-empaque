@@ -1,11 +1,13 @@
 // Criterio de cierre de F3: en 200 instantes repartidos, lo que muestra la HMI coincide con el guion.
 // Desde F7 mira también la torre de bandejas y el panel de las bandejas en armado.
+// Compara con los textos del guion, que están en español: abrir la página con ?lang=es.
 // Con el servidor de desarrollo abierto, en la consola del reproductor:
 //   (await import('/pruebas/hmi.js')).comparar()
 // Lo esperado se calcula acá recorriendo el encabezado, sin usar el código del reproductor. Los
 // saltos van en desorden, así que también prueba ir hacia adelante y hacia atrás.
 
 export function comparar(cuantos = 200) {
+  if (document.documentElement.lang !== 'es') throw new Error('abrir la página con ?lang=es');
   const { reloj, mesa, escena, guion } = window.linea;
   const enc = guion.encabezado;
   const estaba = [reloj.t, reloj.reproduciendo];

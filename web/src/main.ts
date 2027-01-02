@@ -1,5 +1,6 @@
 import './estilo.css';
 import { Mesa } from './hmi/mesa';
+import { idioma, retomar, tr } from './idioma';
 import { Escena } from './render/escena';
 import { abrirGuion } from './reproductor/guion';
 import { Reloj } from './reproductor/reloj';
@@ -9,14 +10,24 @@ const POR_DEFECTO = 'linea-rompecabezas';
 const pedido = new URLSearchParams(location.search).get('guion') ?? POR_DEFECTO;
 const nombre = /^[a-z0-9-]{1,64}$/.test(pedido) ? pedido : POR_DEFECTO;
 
+// index.html está en inglés
+document.documentElement.lang = idioma;
+document.title = tr(document.title, 'Línea de empaque');
+
 async function iniciar(): Promise<void> {
   const app = document.getElementById('app')!;
   const resp = await fetch(`./${encodeURIComponent(nombre)}.guion`);
-  if (!resp.ok) throw new Error(`no se pudo cargar el guion ${nombre} (${resp.status})`);
+  if (!resp.ok) throw new Error(`${tr('could not load the recording', 'no se pudo cargar el guion')} ${nombre} (${resp.status})`);
   const guion = await abrirGuion(await resp.arrayBuffer());
 
   const reloj = new Reloj(guion.encabezado.duracion_s);
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) reloj.reproduciendo = false;
+  const antesDeCambiar = retomar(nombre);
+  if (antesDeCambiar) {
+    reloj.saltar(antesDeCambiar.t);
+    reloj.velocidad = antesDeCambiar.velocidad;
+    reloj.reproduciendo = antesDeCambiar.reproduciendo;
+  }
   const mesa = new Mesa(app, reloj, guion.encabezado, guion.bytes);
   const escena = new Escena(mesa.escena, guion);
   mesa.alVerTorre = (si) => escena.verTorre(si);

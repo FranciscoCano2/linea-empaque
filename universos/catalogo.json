@@ -2,36 +2,64 @@
   {
     "nombre": "linea-rompecabezas",
     "titulo": "Línea completa",
-    "descripcion": "De la caja suelta al palet. El delta llena cada bandeja con 5 a 7 cajas, como un rompecabezas, y el dibujo cambia según qué cajas van llegando."
+    "descripcion": "De la caja suelta al palet. El delta llena cada bandeja con 5 a 7 cajas, como un rompecabezas, y el dibujo cambia según qué cajas van llegando.",
+    "en": {
+      "titulo": "Full line",
+      "descripcion": "From loose box to pallet. The delta fills each tray with 5 to 7 boxes, like a puzzle, and the layout changes with the boxes that arrive."
+    }
   },
   {
     "nombre": "linea-rachas",
     "titulo": "Cajas en rachas",
-    "descripcion": "Las cajas llegan de a dos a cuatro iguales seguidas. El delta reparte cada racha entre las cuatro bandejas para llenarlas igual."
+    "descripcion": "Las cajas llegan de a dos a cuatro iguales seguidas. El delta reparte cada racha entre las cuatro bandejas para llenarlas igual.",
+    "en": {
+      "titulo": "Boxes in streaks",
+      "descripcion": "Boxes arrive in streaks of two to four of the same size. The delta spreads each streak over the four trays and still fills them."
+    }
   },
   {
     "nombre": "linea-sin-planificar",
     "titulo": "Sin planificar",
-    "descripcion": "Las mismas cajas que la línea completa, pero cada una va al primer lugar libre. Quedan huecos en casi todas las bandejas."
+    "descripcion": "Las mismas cajas que la línea completa, pero cada una va al primer lugar libre. Quedan huecos en casi todas las bandejas.",
+    "en": {
+      "titulo": "No planning",
+      "descripcion": "The same boxes as the full line, but each one goes to the first free spot. Almost every tray is left with gaps."
+    }
   },
   {
     "nombre": "linea-torre",
     "titulo": "Kits de tres",
-    "descripcion": "Cada bandeja lleva siempre una caja chica, una mediana y una grande, en fila. Son cinco tamaños y una sola torre repone las bandejas."
+    "descripcion": "Cada bandeja lleva siempre una caja chica, una mediana y una grande, en fila. Son cinco tamaños y una sola torre repone las bandejas.",
+    "en": {
+      "titulo": "Kits of three",
+      "descripcion": "Each tray always holds one small, one medium and one large box, in a row. There are five sizes, and a single tower supplies the trays."
+    }
   },
   {
     "nombre": "linea-canto",
     "titulo": "Cajas de canto",
-    "descripcion": "Con cajas más gruesas conviene ponerlas de canto: un volteador las gira 90° después de la balanza y entran 6 kits por caja de envío en lugar de 4."
+    "descripcion": "Con cajas más gruesas conviene ponerlas de canto: un volteador las gira 90° después de la balanza y entran 6 kits por caja de envío en lugar de 4.",
+    "en": {
+      "titulo": "Boxes on edge",
+      "descripcion": "Thicker boxes fit better on edge: a flipper turns them 90° after the scale, so a case holds 6 kits instead of 4."
+    }
   },
   {
     "nombre": "linea-pack",
     "titulo": "Modo pack",
-    "descripcion": "Las cajas chicas se juntan de a seis y se envuelven en film. Una cámara saca los packs incompletos o con el film roto."
+    "descripcion": "Las cajas chicas se juntan de a seis y se envuelven en film. Una cámara saca los packs incompletos o con el film roto.",
+    "en": {
+      "titulo": "Pack mode",
+      "descripcion": "Small boxes are grouped in sixes and wrapped in film. A camera removes packs that are incomplete or have torn film."
+    }
   },
   {
     "nombre": "linea-emergencia",
     "titulo": "Parada de emergencia",
-    "descripcion": "La línea completa frena con los dos robots llevando cajas. Después se rearma y sigue desde donde quedó."
+    "descripcion": "La línea completa frena con los dos robots llevando cajas. Después se rearma y sigue desde donde quedó.",
+    "en": {
+      "titulo": "Emergency stop",
+      "descripcion": "The full line stops while both robots are carrying boxes. Then it is reset and carries on from where it was."
+    }
   }
 ]
