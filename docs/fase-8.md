@@ -67,7 +67,7 @@ El dibujo es un boceto hecho con MuJoCo, sobre una cinta sola. En la vista de ab
    - **Abierta:** la solapa de una punta queda afuera, unos 20 mm, hacia un costado de la cinta. En las cajas de la línea las puntas miran a los costados, así que no cambia el largo que mide el sensor ni el espacio entre cajas.
    - **Aplastada:** una esquina hundida, entre un tercio y la mitad de la altura. La cara de arriba deja de ser plana y la ventosa no podría tomarla bien.
 2. **El peso no cambia:** la balanza las daría por buenas. Solo las encuentra la cámara.
-3. **Las ve la cámara 1 y las saca el empujador de la balanza,** a la misma tolva. El PLC rechaza si falla el peso o si la cámara informa un daño, y anota el motivo. La cámara 2 queda de segundo control: si ve una dañada, el delta no la toma y la caja vuelve por la cinta de retorno.
+3. **Las ve la cámara 1 y las saca el empujador de la balanza,** a la misma tolva. El PLC rechaza si falla el peso o si la cámara informa un daño, y anota el motivo. La cámara 2 solo cuenta las que se escaparon, para medir el error: después del empujador no hay dónde sacarlas, y por el retorno darían vueltas sin fin.
 4. **Cuántas:** 4 de cada 100, mitad de cada tipo, además de las que fallan por peso. Las rechazadas se reponen, como ahora.
 5. **Dónde:** solo en el universo nuevo "Visión real". Los siete actuales no cambian.
 6. **En dos pasos:** primero la línea entera con la cámara simulada informando el daño, para probar el rechazo. Después se cambia por la red.
