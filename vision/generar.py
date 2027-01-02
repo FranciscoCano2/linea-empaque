@@ -35,6 +35,7 @@ sys.path.insert(0, str(RAIZ / "vision"))
 from linea.cinematica.delta import FueraDeAlcance  # noqa: E402
 from linea.escena import danos, film  # noqa: E402
 from linea.escena.camaras import RETARDO, Camara, Ojo, agregar_luces, camaras, esquinas, visible  # noqa: E402
+from linea.escena.disposicion import cargar as cargar_disposicion  # noqa: E402
 from linea.escena.linea import armar_modelo  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from png import escribir_png  # noqa: E402
@@ -506,6 +507,12 @@ def _tanda(destino: Path, camara: str, cuales: range, semilla: int) -> tuple[lis
     return renglones, total
 
 
+def opticas(cuales: tuple[str, ...]) -> dict:
+    """Lo que hace falta para pasar píxeles a mm: son iguales en todas las plantas."""
+    de = camaras(cargar_disposicion(cargar(RAIZ / "universos" / f"{CON_PACKS}.json").disposicion))
+    return {n: {"altura_m": de[n].altura, "foco_px": de[n].foco, "pixeles": de[n].pixeles} for n in cuales}
+
+
 def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...], procesos: int) -> None:
     for parte in ("train", "val"):
         for que in ("images", "labels"):
@@ -517,6 +524,7 @@ def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...
     (destino / "verdad.jsonl").write_text("".join(x + "\n" for renglones, _ in hechas for x in renglones), encoding="utf-8", newline="\n")
     (destino / "data.yaml").write_text("path: .\ntrain: images/train\nval: images/val\nnames:\n" + "".join(f"  {i}: {n}\n" for i, n in enumerate(CLASES)),
                                        encoding="utf-8", newline="\n")
+    (destino / "camaras.json").write_text(json.dumps(opticas(cuales), indent=1), encoding="utf-8", newline="\n")
     n, s = por_camara * len(cuales), time.perf_counter() - t0
     print(f"{n} imágenes con {sum(t for _, t in hechas)} etiquetas en {s:.0f} s ({1000 * s / n:.0f} ms cada una) -> {destino}")
 
