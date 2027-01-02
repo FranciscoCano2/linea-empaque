@@ -14,10 +14,8 @@ import argparse
 import dataclasses
 import hashlib
 import math
-import struct
 import sys
 import time
-import zlib
 from pathlib import Path
 
 import mujoco
@@ -25,9 +23,11 @@ import numpy as np
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "sim"))
+sys.path.insert(0, str(RAIZ / "vision"))
 
 from linea.escena import linea  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
+from png import escribir_png  # noqa: E402
 
 DESTINO = RAIZ / "salidas" / "prueba-camara"
 ALTURA = 0.75               # m, de la cinta a la cámara
@@ -60,33 +60,15 @@ def estados(nombre: str, duracion: float, desde: float) -> None:
                         cajas=[c + [(-1, -1)] * (largo - len(c)) for c in cajas])
 
 
-def _png(ruta: Path, img: np.ndarray) -> None:
-    alto, ancho, _ = img.shape
-    crudo = b"".join(b"\0" + fila.tobytes() for fila in img)
-    partes = ((b"IHDR", struct.pack(">IIBBBBB", ancho, alto, 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(crudo)), (b"IEND", b""))
-    ruta.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(
-        struct.pack(">I", len(x)) + n + x + struct.pack(">I", zlib.crc32(n + x)) for n, x in partes))
-
-
-def _modelo(nombre: str):
-    """El de la línea, con una luz que hace sombra: la escena no trae ninguna."""
-    armar = linea.disp_mod.armar
-
-    def con_luz(spec, disp):
-        spec.worldbody.add_light(pos=[2.2, -0.8, 2.6], dir=[0.1, 0.4, -1.0], diffuse=[0.6, 0.6, 0.6], castshadow=True)
-        return armar(spec, disp)
-
-    linea.disp_mod.armar = con_luz
-    try:
-        return linea.armar_modelo(_universo(1.0, nombre))
-    finally:
-        linea.disp_mod.armar = armar
+def _luz(spec: mujoco.MjSpec) -> None:
+    """Una luz que hace sombra: la escena no trae ninguna."""
+    spec.worldbody.add_light(pos=[2.2, -0.8, 2.6], dir=[0.1, 0.4, -1.0], diffuse=[0.6, 0.6, 0.6], castshadow=True)
 
 
 def render(nombre: str) -> None:
     from OpenGL import GL
 
-    mod = _modelo(nombre)
+    mod = linea.armar_modelo(_universo(1.0, nombre), _luz)
     m, disp = mod.m, mod.disposicion
     est = np.load(DESTINO / f"{nombre}.npz")
     qpos, mpos, mquat, cajas = (est[k] for k in ("qpos", "mpos", "mquat", "cajas"))
@@ -126,7 +108,7 @@ def render(nombre: str) -> None:
                         tiempos[tipo] += time.perf_counter() - t0
                         h[tipo].update(img.tobytes())
                         if tipo == "color" and vuelta == 0 and k % (len(qpos) // 4) == 0:
-                            _png(DESTINO / f"{ancho}-{k:04d}.png", img)
+                            escribir_png(DESTINO / f"{ancho}-{k:04d}.png", img)
                 huellas.append({t: x.hexdigest()[:16] for t, x in h.items()})
             for tipo in tiempos:
                 ms = 1000 * tiempos[tipo] / 2 / len(qpos)
@@ -181,7 +163,7 @@ ASIENTO = 0.2               # s quieta antes de medirla, como el PLC (ASIENTO_CO
 
 def tapadas(nombre: str) -> None:
     """Cuánto tapa el delta las cajas quietas de la zona, y cuánto tarda en verse bien cada una."""
-    mod = _modelo(nombre)
+    mod = linea.armar_modelo(_universo(1.0, nombre), _luz)
     m, disp = mod.m, mod.disposicion
     est = np.load(DESTINO / f"{nombre}.npz")
     qpos, mpos, mquat, cajas = (est[k] for k in ("qpos", "mpos", "mquat", "cajas"))

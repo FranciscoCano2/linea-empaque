@@ -40,12 +40,29 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **Los brazos del delta tapan a la cámara 3, pero no molesta.** Desde arriba se ven enteras el 64 % de las veces en la línea completa y el 88 % con rachas. Las 15 detenciones medidas tuvieron una imagen entera enseguida, así que alcanza con descartar las cajas tapadas. Mirando desde un costado, a 60°, sube a 91 y 99 %: queda de respaldo.
 - **El color delata el formato.** Cada tamaño tiene su color para que se entienda en pantalla. Para que la red mida y no adivine por el color, en las imágenes de entrenamiento se sortea.
 
+## El generador de imágenes
+
+`vision/generar.py` pone cajas al azar sobre la línea, sin simular, y saca la imagen con las cámaras de `sim/linea/escena/camaras.py`. Usa el entorno de la simulación. `vision/hoja.py` dibuja las etiquetas encima para revisarlas.
+
+- **La clase es el estado de la caja, no su formato.** Por ahora hay una sola, `caja`. El formato sale de las medidas: los píxeles dan el rectángulo y la profundidad, la altura y los mm. Hace falta la altura, porque las cajas del modo pack tienen la misma base y solo cambian en eso.
+- **Se marca la cara de arriba,** que es donde apoya la ventosa. Una caja se etiqueta si se le ve al menos la mitad de esa cara.
+- **Cambia en cada imagen:** tamaño (dos de cada tres son del catálogo y el resto, medidas cualquiera), color, giro, luces y sombras, color de la cinta, movimiento, foco, exposición y ruido. Hay cajas pegadas, cortadas por el borde, tapadas por el delta y cintas vacías.
+- **Cámaras 1 y 2:** 640 × 512, 0,4 mm por píxel sobre la cinta, a 255 mm de altura, donde ya está dibujado su cuerpo. **Cámara 3:** 1024 × 320, 0,68 mm por píxel.
+- **Medido:** 120 ms y 0,7 MB por imagen, con dos corridas a la vez. Dos procesos separados dan los mismos archivos, byte a byte.
+- **Los datos van fuera del repo,** en `~/linea-datos/vision`: el repo está en OneDrive, que subiría miles de imágenes a la nube y traba las carpetas mientras sincroniza. Se cambia con la variable `LINEA_DATOS`.
+
+**Para cuando la visión entre en la línea**
+
+- **La cámara 1 tiene que sacar la foto 20 mm después** de que la caja corta el haz. En ese momento la compuerta abierta todavía tapa la cola de las cajas de 84 mm.
+- **La cámara 3 no tiene cuerpo ni soporte en la escena.** Las otras sí. Hay que dibujarla y colgarla de algo.
+- **Las luces se agregan solo para las imágenes** (`agregar_luces`): la simulación no las usa.
+
 ## Tareas
 
 - [x] Cambio de licencia y enlace al código en la página (agente: haiku)
 - [x] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
-- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
-- [ ] Cajas dañadas en la simulación y su rechazo (agente: opus)
+- [x] Generador de imágenes con etiquetas, para cajas sanas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
+- [ ] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador con los packs (agente: opus)
 - [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
 - [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
