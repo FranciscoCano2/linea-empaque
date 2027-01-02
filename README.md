@@ -111,7 +111,7 @@ La primera simula tramos de la línea y tarda varios minutos. En la segunda, cua
 
 ## Planificado, todavía no hecho
 
-La próxima etapa es **visión real**. Es una [propuesta](docs/fase-8.md) sin confirmar, y nada de esto existe hoy en el repo:
+La etapa en curso es **visión real** ([consigna](docs/fase-8.md)). Nada de esto funciona todavía:
 
 - [ ] Imágenes sintéticas con etiquetas para entrenar
 - [ ] Una red entrenada que reemplace a las cámaras simuladas
@@ -128,4 +128,6 @@ La próxima etapa es **visión real**. Es una [propuesta](docs/fase-8.md) sin co
 
 ## Licencia
 
-[MIT](LICENSE)
+Copyright (C) 2026 Francisco Cano. [AGPL-3.0](LICENSE), sin garantía: se puede usar, modificar y redistribuir, pero hay que publicar el código con la misma licencia, también si se lo ofrece como servicio por la red.
+
+Hasta el 31/12/2026 el proyecto se publicó con licencia MIT, y esas versiones la conservan. Cambió porque la visión real se entrena con YOLO de Ultralytics, que es AGPL-3.0.

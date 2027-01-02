@@ -4,7 +4,7 @@ Simulación de una línea de fin de empaque farmacéutico: pesaje e inspección 
 
 - Anteproyecto completo: `docs/anteproyecto.md` (copia del doc vivo: https://claude.ai/artifact/JR6BLfpYjZKfipaCBUjEDE). Si hay diferencias, manda el doc vivo.
 - Repo: https://github.com/FranciscoCano2/linea-empaque (público).
-- Fase actual: ninguna en curso. Sigue **F8 · Visión real**, con la consigna propuesta en `docs/fase-8.md` (falta que la confirme el autor). F7 cerrada: `docs/informes/2026-12-28-r08-fase-7-optimizacion-catalogo-publicacion.md`. F6 cerrada: `docs/informes/2026-12-24-r07-fase-6-modo-pack.md`. F5 cerrada: `docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`. F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
+- Fase actual: **F8 · Visión real**, con YOLO-OBB: `docs/fase-8.md`. F7 cerrada: `docs/informes/2026-12-28-r08-fase-7-optimizacion-catalogo-publicacion.md`. F6 cerrada: `docs/informes/2026-12-24-r07-fase-6-modo-pack.md`. F5 cerrada: `docs/informes/2026-12-23-r06-fase-5-paletizador-acomodo.md`. F4 cerrada: `docs/informes/2026-12-23-r05-fase-4-scara-caja-envio.md`. F3 cerrada: `docs/informes/2026-12-22-r04-fase-3-plc-hmi.md`. F2 cerrada: `docs/informes/2026-12-22-r03-fase-2-delta.md`. F1 cerrada: `docs/informes/2026-12-21-r02-fase-1-cintas-balanza.md`. F0 cerrada: `docs/informes/2026-12-12-r01-fase-0-viabilidad-precalculo.md`.
 - **Cambio de plan del autor (22/12/2026):** primero la línea completa en versión simple, de punta a punta, y después mejorar cada parte. Lo adelantado de F4 y F5 está en `docs/linea-completa.md`.
 - La **línea mínima (v0.1)** descripta en el anteproyecto quedó cerrada en F6 (24/12/2026). F7 y F8 la mejoran.
 
@@ -66,6 +66,7 @@ Nombre: `AAAA-MM-DD-rNN-tema.md`, con `rNN` correlativo dentro de `docs/informes
 - El servidor (arya) no tiene GPU y solo sirve archivos estáticos con Caddy: el build del reproductor y los guiones.
 - **Universos reproducibles:** cada universo es una configuración fija más semillas. El mismo universo da siempre el mismo guion. Toda comparación entre candidatos usa las mismas secuencias de cajas.
 - Gasto cero: solo herramientas y datos gratuitos.
+- Licencia AGPL-3.0 para todo el repo (por YOLO). La página pública enlaza al código.
 - Cajas lisas, sin marcas. Formatos definidos solo por medidas y peso. Sin marcas reales de medicamentos ni de robots.
 - Robots propios y genéricos, armados con primitivas, con IK analítica. En la v0.1 son cinemáticos.
 - El delta toma siempre desde arriba.

@@ -1,6 +1,6 @@
 # F8 · Visión real
 
-> **Estado:** propuesta, sin confirmar por el autor.
+> **Estado:** en curso. Confirmada por el autor el 31/12/2026, con YOLO-OBB y todo el repo en AGPL-3.0.
 
 ## Objetivo
 
@@ -14,26 +14,40 @@ Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo 
 - **Son cuatro cámaras:** la 1 ve entrar cada caja, la 2 vuelve a medirla, la 3 mira la zona del delta 20 veces por segundo y la de packs revisa que estén completos y con el film sano.
 - **No hay cajas dañadas.** Hay que crearlas y decidir dónde se rechazan.
 
-## Decisiones a confirmar
+## Decisiones
 
-1. **Con qué se entrena.** El anteproyecto dice Ultralytics (YOLO), que tiene licencia AGPL; el repo es MIT. **Propuesta:** una red chica propia en PyTorch, que da centro, giro, tamaño y estado. Alcanza porque las cajas son lisas y el fondo es conocido, y el repo sigue siendo MIT.
-   - **La alternativa** es Ultralytics: menos trabajo, pero obliga a revisar la licencia del repo.
+1. **Con qué se entrena. Elegido por el autor (31/12/2026): YOLO-OBB de Ultralytics.** Da posición, tamaño, giro y clase de cada caja, y exporta a ONNX. Se parte de la versión nano, `yolo26n-obb` (2,4 M de parámetros).
+   - **La licencia. Confirmada por el autor (31/12/2026): todo el repo pasa a AGPL-3.0.** Es la de YOLO. Según Ultralytics, alcanza al código y a los modelos entrenados, y pide abrir el proyecto entero, no solo la parte que usa YOLO. Lo ya publicado con MIT sigue siendo MIT.
+   - **Separar solo `vision/`** no alcanza, según esa lectura. Además la simulación carga el modelo: lo que ve la cámara decide qué toma el delta, así que no se puede calcular aparte.
+   - **La página pública** tiene que enlazar al repo, porque la AGPL pide ofrecer el código a quien usa el programa por la red.
+   - **Descartado, para seguir en MIT:** una red propia en PyTorch o RF-DETR (Apache 2.0), que da el contorno en vez del giro.
 2. **Dónde se entrena.** **Propuesta:** en la placa de video de la PC (RTX 4050), sin cuentas ni subir nada. Colab o Kaggle quedan de respaldo.
 3. **Qué daños.** **Propuesta:** caja aplastada y caja abierta, más los dos defectos de pack que ya existen. La caja dañada se saca con el empujador de la balanza, que ya está.
-4. **Qué cámaras pasan a visión real.** **Propuesta:** la 1, la 3 y la de packs. La 2 usa la misma red que la 1.
+4. **Qué cámaras pasan a visión real.** **Propuesta:** las cuatro. La 1, la 2 y la 3 usan la misma red.
 5. **En qué universos.** **Propuesta:** uno nuevo, "Visión real", con cajas dañadas, y Modo pack. Los demás quedan como están, y así se puede comparar.
 
-## Lo que hay que averiguar primero
+## Lo que había que averiguar primero
 
-- **Si el guion se repite igual.** Las imágenes salen de la placa de video y podrían cambiar en algún píxel. Si pasa, se guardan las detecciones de la primera corrida.
-- **Cuánto tarda.** La cámara 3 son unas 15.600 imágenes en 13 minutos. Se mide antes de elegir el tamaño de la red.
+Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 en 60 s de línea en régimen (110 s simulados), en la RTX 4050. Todavía sin red.
+
+- **Se repite igual.** Dos procesos separados dan las mismas imágenes, byte a byte, en color y en profundidad. Hay que apagar el suavizado de bordes: junto con las sombras cambiaba 1 nivel en un par de píxeles. Falta comprobar lo mismo con la red.
+- **El tiempo alcanza.** 2,8 ms por imagen de 640 × 192 y 5,5 ms de 1024 × 320. Las 15.600 de 13 minutos serían 44 y 86 s, contra los 30 a 40 minutos de la simulación (estimado con estos tramos). Falta sumar la red.
+- **La posición puede alcanzar.** Con la caja separada a la perfección y la profundidad, el error medio es 0,26 mm y el máximo 0,5 (15 medidas). La visión simulada usa un ruido de 0,3 mm. Es el piso: la red va a sumar el suyo.
+
+**Lo que apareció**
+
+- **La cámara 2 es la que más importa.** En la línea completa el delta toma casi todas las cajas en movimiento, a 0,25 m/s, con lo que midió la cámara 2 y el encoder: de 46 tomadas, 1 estaba quieta. Con rachas, 2 de 36. La cámara 3 solo corrige las que se detienen. Entonces la 2 también pasa a visión real, y hay que medir su error primero. Saca una sola imagen por caja.
+- **Los brazos del delta tapan a la cámara 3, pero no molesta.** Desde arriba se ven enteras el 64 % de las veces en la línea completa y el 88 % con rachas. Las 15 detenciones medidas tuvieron una imagen entera enseguida, así que alcanza con descartar las cajas tapadas. Mirando desde un costado, a 60°, sube a 91 y 99 %: queda de respaldo.
+- **El color delata el formato.** Cada tamaño tiene su color para que se entienda en pantalla. Para que la red mida y no adivine por el color, en las imágenes de entrenamiento se sortea.
 
 ## Tareas
 
-- [ ] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
-- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, ruido, desenfoque y cajas pegadas (agente: sonnet)
+- [x] Cambio de licencia y enlace al código en la página (agente: haiku)
+- [x] Prueba corta: renderizar una cámara, medir el tiempo y si se repite igual (agente: opus)
+- [ ] Generador de imágenes con etiquetas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
 - [ ] Cajas dañadas en la simulación y su rechazo (agente: opus)
-- [ ] Red, entrenamiento y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
+- [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
+- [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
 - [ ] Reproductor: vista de la cámara con las detecciones encima (agente: sonnet)
 - [ ] `scripts/criterio_f8.py` y catálogo (agente: sonnet)
@@ -44,6 +58,10 @@ Criterio del anteproyecto: la visión real reemplaza a la simulada y el rechazo 
 - Se rechazan todas las cajas y los packs dañados que se inyectan, y como mucho el 1 % de los sanos.
 - El error de posición se mide contra el simulador y queda en el informe.
 - El guion se repite igual y el reproductor mantiene 60 fps en la PC y 30 o más en el celular.
+
+## Fuentes
+
+Leídas el 31/12/2026: [licencia de Ultralytics](https://www.ultralytics.com/license), [YOLO-OBB](https://docs.ultralytics.com/tasks/obb) y [el paquete](https://pypi.org/project/ultralytics/) (8.4.271). La página de la licencia no dice nada de los modelos en ONNX ni de las detecciones. Es la lectura del proveedor, no un consejo legal.
 
 ## Fuera de alcance
 

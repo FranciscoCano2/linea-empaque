@@ -111,7 +111,7 @@ The first command simulates stretches of the line and takes several minutes. In 
 
 ## Planned, not done yet
 
-The next stage is **real vision**. It is an unconfirmed [proposal](docs/fase-8.md) (in Spanish), and none of this exists in the repo today:
+The stage in progress is **real vision** ([brief](docs/fase-8.md), in Spanish). None of this works yet:
 
 - [ ] Labelled synthetic images for training
 - [ ] A trained network to replace the simulated cameras
@@ -128,4 +128,6 @@ The next stage is **real vision**. It is an unconfirmed [proposal](docs/fase-8.m
 
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 Francisco Cano. [AGPL-3.0](LICENSE), without warranty: you may use, modify and redistribute it, but you must publish the source under the same licence, even if you only offer it as a network service.
+
+Until 31 December 2026 the project was published under the MIT licence, and those versions keep it. It changed because the real vision is trained with Ultralytics YOLO, which is AGPL-3.0.
