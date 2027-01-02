@@ -2,7 +2,8 @@
 
 Pone cajas al azar sobre las cintas de la línea, sin simular: cambia su tamaño, color, lugar y giro, y también la
 luz, el color de la cinta, el ruido y el desenfoque. La red aprende a marcar la cara de arriba de cada caja y a decir
-si está sana, abierta o aplastada. El formato no es una clase: sale de las medidas. Así no puede adivinarlo por el color, que es distinto en cada imagen.
+si está sana, abierta o aplastada; de los packs, el contorno y si están sanos, incompletos o con el film roto. El
+formato no es una clase: sale de las medidas. Así no puede adivinarlo por el color, que es distinto en cada imagen.
 
 Escribe en `~/linea-datos/vision/<nombre>/` (ver `rutas.py`): `images` y `labels` (formato YOLO-OBB, partidas en train y val), `data.yaml` y
 `verdad.jsonl`, con la pose real de cada caja para medir el error en mm. Cada imagen depende solo de la semilla, la
@@ -31,24 +32,29 @@ sys.path.insert(0, str(RAIZ / "sim"))
 sys.path.insert(0, str(RAIZ / "vision"))
 
 from linea.cinematica.delta import FueraDeAlcance  # noqa: E402
-from linea.escena import danos  # noqa: E402
-from linea.escena.camaras import Camara, Ojo, agregar_luces, camaras, esquinas, visible  # noqa: E402
+from linea.escena import danos, film  # noqa: E402
+from linea.escena.camaras import RETARDO, Camara, Ojo, agregar_luces, camaras, esquinas, visible  # noqa: E402
 from linea.escena.linea import armar_modelo  # noqa: E402
 from linea.escena.universo import cargar  # noqa: E402
 from png import escribir_png  # noqa: E402
 from rutas import DATOS  # noqa: E402
 
-CLASES = ("caja", "abierta", "aplastada")
+CLASES = ("caja", "abierta", "aplastada", "pack", "incompleto", "film_roto")
+PACK, INCOMPLETO, FILM_ROTO = 3, 4, 5
+PACKS_SANOS = 0.7           # en las cámaras 2 y 3: a C1 llegan después de la revisión
+FILMS = 48                  # pedazos de film para repartir: uno por pack sano, seis por pack roto
+NUMERO = {"camara1": 1, "camara2": 2, "camara3": 3, "camara_pack": 4}       # para la semilla de cada imagen
 PARTE_DANADAS = 0.2         # de cada daño: muchas más que en la línea, para que la red tenga de dónde aprender
 ABIERTAS = 12               # cuerpos de caja abierta, a los que se les cambia la medida en cada imagen
 DANO_VISIBLE = 0.4          # parte de la solapa o de la esquina hundida: por debajo, la etiqueta dice que está sana
 APLASTADAS = 120            # mallas de caja aplastada: la medida y el golpe de cada una quedan fijos
-# una planta con las cajas acostadas y otra con las cajas de canto: cambia lo que rodea a las cámaras 1 y 2
-UNIVERSOS = ("linea-rompecabezas", "linea-canto")
+# una planta con las cajas acostadas, otra con las cajas de canto y la de los packs: cambia lo que rodea a las cámaras. En la
+# última, las cámaras 2 y 3 ven packs
+CON_PACKS = "linea-pack"
+UNIVERSOS = ("linea-rompecabezas", "linea-canto", CON_PACKS)
 # de dónde salen los tamaños del catálogo
 FORMATOS = ("linea-rompecabezas", "linea-torre", "linea-canto", "linea-pack")
 VISIBLE_MINIMO = 0.5        # parte de la cara de arriba: por debajo, la caja no se etiqueta
-RETARDO_CAMARA1 = 0.02      # m que avanza la caja desde que corta el haz hasta la foto
 CADA_VAL = 10               # una de cada tantas imágenes es de validación
 CARTONES = ([0.93, 0.93, 0.92], [0.78, 0.63, 0.45], [0.66, 0.52, 0.37], [0.85, 0.87, 0.90])
 
@@ -93,6 +99,7 @@ class Escena:
     def __init__(self, nombre: str, tamanos: list[np.ndarray]) -> None:
         self.u = cargar(RAIZ / "universos" / f"{nombre}.json")
         self.tamanos = tamanos
+        self.de_pack = [np.array(f.medias) for f in self.u.formatos_entrada.values()] if self.u.pack is not None else []
         self.mod = armar_modelo(self.u, self._agregar)
         self.m, self.disp = self.mod.m, self.mod.disposicion
         self.d = mujoco.MjData(self.m)
@@ -102,6 +109,11 @@ class Escena:
         de = lambda clase, n: [self.m.body(f"{clase}_{i}") for i in range(n)]  # noqa: E731
         self.danadas = {c: [(int(self.m.jnt_qposadr[b.jntadr[0]]), range(b.geomadr[0], b.geomadr[0] + b.geomnum[0])) for b in de(c, n)]
                         for c, n in (("abierta", ABIERTAS), ("aplastada", APLASTADAS))}
+        # lo que se corre dentro de su cuerpo en cada imagen: si al compilar coincidía con él, MuJoCo ignora el cambio
+        for b in range(self.m.nbody):
+            if (mujoco.mj_id2name(self.m, mujoco.mjtObj.mjOBJ_BODY, b) or "").startswith(("film_", "abierta_")):
+                self.m.geom_sameframe[self.m.body_geomadr[b]:self.m.body_geomadr[b] + self.m.body_geomnum[b]] = mujoco.mjtSameFrame.mjSAMEFRAME_NONE
+        self.films = [] if self.u.pack is None else [(b.geomadr[0], int(self.m.jnt_qposadr[b.jntadr[0]])) for b in de("film", FILMS)]
         self.qpos0 = self.d.qpos.copy()
         self.luz0 = (self.m.light_pos.copy(), self.m.light_dir.copy(), self.m.light_diffuse.copy(), self.m.vis.headlight.diffuse.copy(),
                      self.m.vis.headlight.ambient.copy())
@@ -133,6 +145,13 @@ class Escena:
             b.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"aplastada_{i}", **kw)
             self.medias_aplastadas.append(medias)
             self.hundidas.append(_grilla(v[9], v[7], v[8], True))                 # la cara que baja hasta la esquina
+        if self.u.pack is not None:
+            # entero o, si está roto, un pedazo por caja
+            spec.add_material(name="film", specular=0.8, shininess=0.7, rgba=film.COLOR)
+            for i in range(FILMS):
+                b = spec.worldbody.add_body(name=f"film_{i}", pos=[-4.0 - 0.3 * (i // 12), 4.0 + 0.3 * (i % 12), 0.3], gravcomp=1.0)
+                b.add_freejoint()
+                b.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.02, 0.02, 0.02], material="film", rgba=film.COLOR, **kw)
 
     # lo que cambia en cada imagen ------------------------------------------------------------------------------
 
@@ -153,13 +172,19 @@ class Escena:
             return np.clip(np.array(CARTONES[rng.integers(len(CARTONES))]) * rng.uniform(0.8, 1.05), 0, 1)
         return np.array(colorsys.hsv_to_rgb(rng.random(), rng.uniform(0.0, 0.95), rng.uniform(0.15, 1.0)))
 
-    def _caja(self, rng: np.random.Generator) -> tuple[np.ndarray, int, int]:
-        """Medias medidas, clase y, si está aplastada, cuál de las mallas es."""
+    def _caja(self, rng: np.random.Generator, packs: bool) -> tuple[np.ndarray, int, int]:
+        """Una caja o, con `packs`, un pack: medias medidas, clase y, si es una aplastada, cuál de las mallas es."""
+        if packs:
+            clase = PACK if rng.random() < PACKS_SANOS else int(rng.choice([INCOMPLETO, FILM_ROTO]))
+            return self._medidas_pack(rng) * [self.u.pack.fila, self.u.pack.filas, 1], clase, -1
         azar = rng.random()
         if azar < PARTE_DANADAS:
             k = int(rng.integers(APLASTADAS))
             return self.medias_aplastadas[k], 2, k
         return self._medidas(rng), int(azar < 2 * PARTE_DANADAS), -1
+
+    def _hay_packs(self, c: Camara) -> bool:
+        return self.u.pack is not None and c.nombre != "camara1"
 
     def _medidas(self, rng: np.random.Generator) -> np.ndarray:
         """Medias medidas: casi siempre de un formato del catálogo; si no, uno cualquiera, para que no los memorice."""
@@ -178,6 +203,7 @@ class Escena:
         """Cajas en fila sobre la cinta: (medias, centro, giro, clase, malla). A veces pegadas, a veces con aire entre una y otra."""
         x_izq, x_der = c.centro[0] - c.campo / 2, c.centro[0] + c.campo / 2
         cajas = []
+        packs = self._hay_packs(c)
 
         def lugar(medias, giro):
             libre = ancho / 2 - _alcance(medias, giro)[1]
@@ -185,7 +211,7 @@ class Escena:
 
         def primera():
             while True:
-                (medias, *que), giro = self._caja(rng), self._desvio(rng)
+                (medias, *que), giro = self._caja(rng, packs), self._desvio(rng)
                 if (y := lugar(medias, giro)) is not None:
                     break
             if c.nombre == "camara3":
@@ -193,7 +219,7 @@ class Escena:
             elif rng.random() < 0.8:
                 # la foto se dispara cuando el frente de la caja corta el haz, debajo de la cámara. La cámara 1 espera que
                 # avance un poco más: si no, la compuerta le tapa la cola
-                x = c.centro[0] - _alcance(medias, giro)[0] + (RETARDO_CAMARA1 if c.nombre == "camara1" else 0.0) + rng.uniform(-0.01, 0.01)
+                x = c.centro[0] - _alcance(medias, giro)[0] + RETARDO.get(c.nombre, 0.0) + rng.uniform(-0.01, 0.01)
             else:
                 x = rng.uniform(x_izq + 0.03, x_der - 0.03)
             return medias, np.array([x, y]), giro, *que
@@ -204,7 +230,7 @@ class Escena:
         for sentido in (1, -1):
             medias, p, giro = cajas[0][:3]
             while len(cajas) < 12:
-                (otra, *que), azar = self._caja(rng), rng.random()
+                (otra, *que), azar = self._caja(rng, packs), rng.random()
                 if c.nombre != "camara3" and azar > 0.75:
                     break
                 if azar < 0.35:
@@ -241,8 +267,111 @@ class Escena:
                 self.d.mocap_pos[self.piezas[n]], self.d.mocap_quat[self.piezas[n]] = pos, q
         return tcp
 
+    def _ver(self, c: Camara) -> tuple[np.ndarray, np.ndarray]:
+        mujoco.mj_kinematics(self.m, self.d)
+        mujoco.mj_comPos(self.m, self.d)
+        mujoco.mj_camlight(self.m, self.d)
+        return self.ojo.mirar(self.d, c)
+
+    def _medidas_pack(self, rng: np.random.Generator) -> np.ndarray:
+        """Medias de las cajas de un pack: casi siempre de un formato de la línea."""
+        if rng.random() < 0.65:
+            return self.de_pack[rng.integers(len(self.de_pack))]
+        return np.array([rng.uniform(0.040, 0.056), rng.uniform(0.036, 0.050), rng.uniform(0.012, 0.060)]) / 2
+
+    def _armar_pack(self, rng: np.random.Generator, clase: int, p: np.ndarray, giro: float, medias: np.ndarray, cuerpos, films) -> tuple[np.ndarray, np.ndarray, list]:
+        """Pone las cajas y el film. Devuelve el centro y las medias de su contorno, y los lugares vacíos."""
+        m, d, pk = self.m, self.d, self.u.pack
+        caja, R = medias / [pk.fila, pk.filas, 1], _giro(giro)
+        # con las cajas del color de la cinta, el hueco de la que falta no se vería
+        color = self._color(rng)
+        while np.abs(m.geom_rgba[self.cintas, :3] - color).mean(1).min() < 0.15:
+            color = self._color(rng)
+        faltan = list(rng.choice(pk.cajas, 1 if rng.random() < 0.85 else 2, replace=False)) if clase == INCOMPLETO else []
+        sueltas = clase == FILM_ROTO and rng.random() < 0.5         # en la línea llegan alineadas; después de un golpe, no
+        transparente = np.array([*np.clip(np.array(film.COLOR[:3]) * rng.uniform(0.85, 1.05), 0, 1), rng.uniform(0.2, 0.42)])
+        puestas = []
+        for n in range(pk.cajas):
+            if n in faltan:
+                continue
+            q, med = film.caja_en_pack(caja, n, pk.fila, pk.filas)
+            g = giro
+            if sueltas:
+                # nunca se meten una en otra: se separan desde el centro
+                q, g = q * (1 + rng.uniform(0.0, 0.08)), giro + math.radians(rng.uniform(-2, 2))
+            donde = p + R @ q
+            cu = next(cuerpos)
+            k = cu.geoms[0]
+            m.geom_size[k], m.geom_rbound[k], m.geom_rgba[k, :3] = med, np.linalg.norm(med), color * rng.uniform(0.96, 1.04)
+            d.qpos[cu.qpos:cu.qpos + 7] = [*donde, math.cos(g / 2), 0.0, 0.0, math.sin(g / 2)]
+            puestas.append((donde, g))
+            if clase == FILM_ROTO:
+                self._poner_film(next(films), donde, g, *film.roto(caja, n, pk.fila, pk.filas, rng.uniform(0.3, 0.9)), transparente)
+        if clase != FILM_ROTO:
+            self._poner_film(next(films), p, giro, np.zeros(3), film.entero(caja, pk.fila, pk.filas), transparente)
+        if sueltas:
+            # el contorno de las cajas, en la dirección del pack
+            e = np.array([R.T @ (o + _giro(g) @ (caja * s) - p) for o, g in puestas for s in ([1, 1, 1], [1, -1, 1], [-1, 1, 1], [-1, -1, 1])])
+            a, b = e.min(0), e.max(0)
+            p = p + R @ np.array([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0])
+            medias = np.array([(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, caja[2]])
+        return p, medias, faltan
+
+    def _pack(self, c: Camara, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, list[dict]]:
+        """La cámara de packs: uno por vez, porque el túnel no entrega otro hasta que termina la revisión."""
+        self.d.qpos[:] = self.qpos0
+        self._apariencia(rng)
+        if rng.random() < 0.04:
+            return *self._ver(c), []                                # la cinta vacía
+        clase = PACK + int(rng.integers(3))
+        while True:
+            medias = self._medidas_pack(rng) * [self.u.pack.fila, self.u.pack.filas, 1]
+            giro = math.radians(rng.normal(0.0, 1.0) if rng.random() < 0.7 else rng.uniform(-12, 12))
+            largo, ancho = _alcance(medias, giro)
+            libre = 0.098 - ancho
+            if libre < 0:
+                continue
+            x = RETARDO[c.nombre] - largo + rng.uniform(-0.01, 0.01) if rng.random() < 0.8 else rng.uniform(-0.06, 0.13)
+            p = np.array([c.centro[0] + x, c.centro[1] + float(np.clip(rng.normal(0.0, 0.006), -libre, libre)), self.mod.z_cinta + medias[2]])
+            if _entra_bien(c, p, giro, medias):
+                break
+        contorno, tamano, faltan = self._armar_pack(rng, clase, p, giro, medias, iter(self.cuerpos), iter(self.films))
+        img, prof = self._ver(c)
+        return img, prof, self._etiquetar(c, prof, [(clase, contorno, giro, tamano)], {}, {0: [(p, medias, n) for n in faltan]})
+
+    def _etiquetar(self, c: Camara, prof: np.ndarray, puestas: list, golpes: dict, huecos: dict) -> list[dict]:
+        """La verdad de lo que se ve. `puestas`: (clase, centro, giro, medias). Si el defecto no está a la vista, va como sano."""
+        verdad = []
+        for i, (clase, p, giro, medias) in enumerate(puestas):
+            R = _giro(giro)
+            v = visible(c, prof, p, R, medias)
+            if i in golpes and _se_ve(c, prof, p + golpes[i] @ R.T) < DANO_VISIBLE:
+                clase = 0
+            if huecos.get(i) and max(self._hueco_a_la_vista(c, prof, o, R, med, n) for o, med, n in huecos[i]) < DANO_VISIBLE:
+                clase = PACK
+            if v >= VISIBLE_MINIMO:
+                verdad.append({"clase": clase, "centro": p, "giro": giro, "medias": medias, "visible": v, "esquinas": esquinas(c, p, R, medias)})
+        return verdad
+
+    def _poner_film(self, cual: tuple[int, int], p: np.ndarray, giro: float, centro: np.ndarray, medias: np.ndarray, color: np.ndarray) -> None:
+        g, q = cual
+        self.m.geom_size[g], self.m.geom_rbound[g], self.m.geom_pos[g], self.m.geom_rgba[g] = medias, np.linalg.norm(medias), centro, color
+        self.d.qpos[q:q + 7] = [*p, math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2)]
+
+    def _hueco_a_la_vista(self, c: Camara, prof: np.ndarray, p: np.ndarray, R: np.ndarray, medias: np.ndarray, n: int) -> float:
+        """Qué parte del lugar vacío está en la imagen y sin nada delante. Se ve el fondo, o el film que lo tapa."""
+        caja = medias / [self.u.pack.fila, self.u.pack.filas, 1]
+        o = film.caja_en_pack(caja, n, self.u.pack.fila, self.u.pack.filas)[0] + [0.0, 0.0, caja[2]]
+        px, z = c.proyectar(p + _grilla(o - caja * [1, 1, 0], o + caja * [1, -1, 0], o + caja * [-1, 1, 0], False) @ R.T)
+        k = np.floor(px).astype(int)
+        dentro = np.all((k >= 0) & (k < c.pixeles), axis=1)
+        k = np.where(dentro[:, None], k, 0)
+        return float(np.mean(dentro & (prof[k[:, 1], k[:, 0]] > z - 0.004)))
+
     def imagen(self, camara: str, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, list[dict]]:
-        """Color, profundidad y la verdad de cada caja que se ve."""
+        """Color, profundidad y la verdad de cada caja, o pack, que se ve."""
+        if camara == "camara_pack":
+            return self._pack(self.camaras[camara], rng)
         m, d, c = self.m, self.d, self.camaras[camara]
         d.qpos[:] = self.qpos0
         self._apariencia(rng)
@@ -256,19 +385,25 @@ class Escena:
                 break
         puestas = []
         if camara == "camara3" and rng.random() < 0.3:
-            medias, giro = self._medidas(rng), rng.uniform(-math.pi, math.pi)
+            packs = self._hay_packs(c)
+            medias, clase, _ = self._caja(rng, True) if packs else (self._medidas(rng), 0, -1)
+            giro = rng.uniform(-math.pi, math.pi)
             alzada = np.array([*tcp[:2], tcp[2] - medias[2]])                # la que lleva la ventosa
             if _entra_bien(c, alzada, giro, medias):
-                puestas.append((medias, alzada, giro, 0, -1))
-            fila = [f for f in fila if abs(f[1][0] - tcp[0]) > 0.12 or abs(f[1][1] - tcp[1]) > 0.17 or tcp[2] - 2 * medias[2] > self.mod.z_cinta + 2 * f[0][2]]
+                puestas.append((medias, alzada, giro, PACK if clase else 0, -1))              # a un pack roto no lo puede levantar
+            fila = [f for f in fila if abs(f[1][0] - tcp[0]) > (0.15 if packs else 0.12) or abs(f[1][1] - tcp[1]) > 0.17 or tcp[2] - 2 * medias[2] > self.mod.z_cinta + 2 * f[0][2]]
         # la compuerta: abierta si tiene una caja debajo; si no, en cualquier punto de su carrera
         cp = self.disp.compuerta
         debajo = any(abs(p[0] - cp.cara[0] - cp.espesor / 2) < _alcance(med, g)[0] + cp.espesor / 2 + 0.002 for med, p, g, *_ in fila)
         d.qpos[self.compuerta.qposadr[0]] = (1.0 if debajo else rng.choice([0.0, 1.0, rng.random()])) * cp.carrera
         puestas += [(med, np.array([*p, self.mod.z_cinta + med[2]]), g, *que) for med, p, g, *que in fila]
-        golpes = {}                                    # de cada dañada, puntos sobre el daño, en su marco
-        sanas, abiertas = iter(self.cuerpos), iter(self.danadas["abierta"])
+        golpes, huecos = {}, {}                        # de cada dañada, puntos sobre el daño, en su marco; de cada pack, lo que falta
+        sanas, abiertas, films = iter(self.cuerpos), iter(self.danadas["abierta"]), iter(self.films)
         for i, (medias, p, giro, clase, malla) in enumerate(puestas):
+            if clase >= PACK:
+                contorno, tamano, faltan = self._armar_pack(rng, clase, p, giro, medias, sanas, films)
+                puestas[i], huecos[i] = (tamano, contorno, giro, clase, malla), [(p, medias, n) for n in faltan]
+                continue
             color = self._color(rng)
             if clase == 0:
                 cu = next(sanas)
@@ -293,19 +428,8 @@ class Escena:
                 giro += math.pi * (rng.random() < 0.5)               # la punta dañada, para cualquiera de los dos lados
                 puestas[i] = (medias, p, giro, clase, malla)
             d.qpos[q:q + 7] = [*p, math.cos(giro / 2), 0.0, 0.0, math.sin(giro / 2)]
-        mujoco.mj_kinematics(m, d)
-        mujoco.mj_comPos(m, d)
-        mujoco.mj_camlight(m, d)
-        color, prof = self.ojo.mirar(d, c)
-        verdad = []
-        for i, (medias, p, giro, clase, _) in enumerate(puestas):
-            v = visible(c, prof, p, _giro(giro), medias)
-            if clase and _se_ve(c, prof, p + golpes[i] @ _giro(giro).T) < DANO_VISIBLE:
-                clase = 0
-            if v >= VISIBLE_MINIMO:
-                verdad.append({"clase": clase, "centro": p, "giro": giro, "medias": medias, "visible": v,
-                               "esquinas": esquinas(c, p, _giro(giro), medias)})
-        return color, prof, verdad
+        color, prof = self._ver(c)
+        return color, prof, self._etiquetar(c, prof, [(clase, p, giro, medias) for medias, p, giro, clase, _ in puestas], golpes, huecos)
 
 
 def _filtro(img: np.ndarray, nucleo: np.ndarray, eje: int) -> np.ndarray:
@@ -357,7 +481,7 @@ def etiqueta(v: dict, c: Camara) -> str:
 def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...]) -> None:
     tamanos = [f.medias for n in FORMATOS for f in cargar(RAIZ / "universos" / f"{n}.json").formatos_entrada.values()]
     tamanos = [np.array(t) for t in dict.fromkeys(tamanos)]
-    escenas = [Escena(n, tamanos) for n in UNIVERSOS]
+    escenas = [Escena(n, tamanos) for n in UNIVERSOS if n == CON_PACKS or set(cuales) != {"camara_pack"}]
     for parte in ("train", "val"):
         for que in ("images", "labels"):
             (destino / que / parte).mkdir(parents=True)
@@ -365,8 +489,9 @@ def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...
     with (destino / "verdad.jsonl").open("w", encoding="utf-8", newline="\n") as verdades:
         for camara in cuales:
             for k in range(por_camara):
-                rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([semilla, int(camara[-1]), k])))
-                e = escenas[int(rng.integers(len(escenas)))]
+                rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([semilla, NUMERO[camara], k])))
+                posibles = [e for e in escenas if camara in e.camaras]
+                e = posibles[int(rng.integers(len(posibles)))]
                 c = e.camaras[camara]
                 color, _, verdad = e.imagen(camara, rng)
                 parte, nombre = "val" if k % CADA_VAL == 0 else "train", f"{camara}-{k:05d}"
@@ -380,7 +505,7 @@ def generar(destino: Path, por_camara: int, semilla: int, cuales: tuple[str, ...
                                        encoding="utf-8", newline="\n")
     n = por_camara * len(cuales)
     s = time.perf_counter() - t0
-    print(f"{n} imágenes con {total} cajas en {s:.0f} s ({1000 * s / n:.0f} ms cada una) -> {destino}")
+    print(f"{n} imágenes con {total} etiquetas en {s:.0f} s ({1000 * s / n:.0f} ms cada una) -> {destino}")
     for e in escenas:
         e.ojo.cerrar()
 
@@ -390,7 +515,7 @@ if __name__ == "__main__":
     ap.add_argument("nombre", help="carpeta dentro de los datos de visión")
     ap.add_argument("--por-camara", type=int, default=1000)
     ap.add_argument("--semilla", type=int, default=20270101)
-    ap.add_argument("--camaras", nargs="+", default=["camara1", "camara2", "camara3"])
+    ap.add_argument("--camaras", nargs="+", default=list(NUMERO), choices=list(NUMERO))
     ap.add_argument("--rehacer", action="store_true", help="borra la carpeta si ya existe")
     a = ap.parse_args()
     destino = DATOS / a.nombre

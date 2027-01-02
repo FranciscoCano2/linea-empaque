@@ -16,7 +16,10 @@ from .disposicion import Disposicion
 
 BAJO_LA_CAMARA = 0.255      # m sobre la cinta: la lente de las cámaras 1 y 2, justo debajo de su cuerpo
 ALTURA_CAMARA3 = 0.75       # m sobre la cinta
-MM_POR_PIXEL = 0.4e-3       # m sobre la cinta, en las cámaras 1 y 2
+MM_POR_PIXEL = 0.4e-3       # m sobre la cinta, en las cámaras 1, 2 y la de packs
+# m que avanza lo que se mira desde que corta el haz hasta la foto: si no, la compuerta abierta tapa la cola de la caja, y
+# el túnel, la del pack
+RETARDO = {"camara1": 0.02, "camara_pack": 0.05}
 
 
 @dataclass(frozen=True)
@@ -56,13 +59,16 @@ class Camara:
 
 
 def camaras(disp: Disposicion) -> dict[str, Camara]:
-    """Las cámaras 1, 2 y 3 de una disposición."""
+    """Las cámaras de una disposición: la 1 y, según la planta, la 2 y la 3 o la de packs."""
     out = {"camara1": Camara("camara1", disp.camara1, disp.z_cinta, BAJO_LA_CAMARA, 640 * MM_POR_PIXEL, (640, 512))}
     if disp.camara2 is not None:
         out["camara2"] = Camara("camara2", disp.camara2, disp.z_cinta, BAJO_LA_CAMARA, 640 * MM_POR_PIXEL, (640, 512))
     if disp.camara3 is not None:
         x0, x1, y0, y1 = disp.camara3
         out["camara3"] = Camara("camara3", np.array([(x0 + x1) / 2, (y0 + y1) / 2]), disp.z_cinta, ALTURA_CAMARA3, x1 - x0, (1024, 320))
+    if disp.agrupadora is not None:
+        out["camara_pack"] = Camara("camara_pack", disp.agrupadora.camara, disp.z_cinta, BAJO_LA_CAMARA, 640 * MM_POR_PIXEL, (640, 512),
+                                    disp.cintas[disp.agrupadora.revision].angulo)
     return out
 
 
