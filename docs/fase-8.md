@@ -53,7 +53,7 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **Los defectos se distinguen.** En 500 imágenes de prueba, antes del ruido, el film roto cambia el color al menos 10 niveles de 255 en las 165 que lo tienen. El hueco se aparta menos de 6 niveles de las cajas en 1 de 155. Con los tres colores de la línea, incluido el casi blanco, el film cambia entre 30 y 44 niveles.
 - **Una rareza del dibujo:** con luz rasante, sobre el film aparece a veces un rayado fino. Es un defecto de las sombras de MuJoCo. Sale igual en packs sanos y rotos, así que no delata nada.
 - **Cámaras 1, 2 y la de packs:** 640 × 512, 0,4 mm por píxel sobre la cinta, a 255 mm de altura, donde ya está dibujado su cuerpo. **Cámara 3:** 1024 × 320, 0,68 mm por píxel.
-- **Medido:** 120 ms y 0,7 MB por imagen, con dos corridas a la vez. Dos procesos separados dan los mismos archivos, byte a byte.
+- **Medido:** 4.000 imágenes en 250 s y 2,7 GB, con cuatro procesos. Con uno o con cuatro salen los mismos archivos, byte a byte.
 - **Los datos van fuera del repo,** en `~/linea-datos/vision`: el repo está en OneDrive, que subiría miles de imágenes a la nube y traba las carpetas mientras sincroniza. Se cambia con la variable `LINEA_DATOS`.
 
 **Para cuando la visión entre en la línea**
@@ -63,6 +63,35 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **En la simulación un pack sellado es una sola caja lisa.** Para la foto hay que dibujarle las seis cajas y el film.
 - **La cámara 3 no tiene cuerpo ni soporte en la escena.** Las otras sí. Hay que dibujarla y colgarla de algo.
 - **Las luces se agregan solo para las imágenes** (`agregar_luces`): la simulación no las usa.
+
+## El entorno de entrenamiento
+
+- **Va en `~/linea-datos/entorno-vision`,** no en `vision/.venv`: el repo está en OneDrive y subiría varios GB a la nube. Las versiones están en `vision/requirements.lock`, con las instrucciones para instalarlo.
+- **Python 3.10, PyTorch 2.9.1 con CUDA 13.0 y Ultralytics 8.4.271.** Son 2 GB de descarga.
+- **Ultralytics trabaja sin conexión** (`aislar_ultralytics`, en `vision/rutas.py`): no manda estadísticas de uso, no baja archivos y no instala paquetes por su cuenta.
+- **`vision/entrenar.py`** parte de `yolo26n-obb.pt`. No usa el mosaico de YOLO: achica las cajas y corta las etiquetas.
+- **La memoria de la PC es lo que limita, no la placa.** Con tres procesos leyendo imágenes, la RAM libre llegó a 0; sin ninguno quedan 3 GB. Guardar las imágenes ya abiertas en el disco compensa buena parte de la velocidad: 26 s por vuelta de prueba en vez de 35.
+
+## Primer entrenamiento
+
+Hecho el 2/1/2027 con `vision/entrenar.py v1`: 30 vueltas a 3.600 imágenes en 51 minutos. Medido con `vision/medir.py v1 --red v1` en las otras 400, que no se usaron para aprender. Tienen 949 cajas y packs. Son más difíciles que la línea: luz, tamaño, giro y color al azar, con cajas pegadas y tapadas.
+
+| | Cámara 1 | Cámara 2 | Cámara 3 | Packs |
+| --- | --- | --- | --- | --- |
+| Error del centro, mediana | 0,16 mm | 0,20 mm | 0,29 mm | 0,26 mm |
+| Error del centro, 95 de cada 100 | 0,54 mm | 0,76 mm | 0,92 mm | 0,51 mm |
+| Error del centro, el peor | 7,0 mm | 6,8 mm | 2,9 mm | 0,6 mm |
+| Error de giro, 95 de cada 100 | 0,73° | 0,62° | 0,71° | 0,46° |
+| Defectuosas que tomó por sanas | 3 de 67 | 3 de 63 | 14 de 181 | 0 de 63 |
+| Sanas que tomó por defectuosas | 1 de 122 | 1 de 113 | 4 de 306 | 1 de 34 |
+
+El error de posición se mide en las que se ven enteras, con la altura verdadera de la caja. El de estado, en todas.
+
+- **La posición ya sirve en la mayoría.** La visión simulada usa un ruido de 0,3 mm.
+- **Los errores de 7 mm son de medida.** En uno la red sumó la tapa de la caja vecina, del mismo color; en el otro cortó la caja 12 mm antes. Comparar lo medido con la tabla de formatos tendría que descubrirlos. Falta probarlo.
+- **Los packs casi no fallan.** En su cámara no se le pasó ningún defecto.
+- **Las cajas dañadas todavía no alcanzan el criterio,** que pide rechazarlas todas. De las que se ven enteras en la cámara 1 falló 1 abierta de 17. Falta medirlo con las cajas y la luz de la línea.
+- **Si la red marca dos veces la misma caja, queda la más segura.** Es lo que va a hacer el PLC. Sin eso contaba 22 cajas repetidas.
 
 ## Cajas dañadas
 
@@ -112,8 +141,9 @@ El dibujo es el boceto de la propuesta, hecho con MuJoCo sobre una cinta sola. E
 - [x] Generador de imágenes con etiquetas, para cajas sanas: luz, color de la cinta, color de las cajas, ruido, desenfoque y cajas pegadas (agente: sonnet)
 - [x] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador (agente: opus)
 - [x] Packs en el generador: sanos, incompletos y con el film roto, con la cámara de packs (agente: opus)
-- [ ] Entorno propio en `vision/.venv`, con versiones fijas (agente: haiku)
-- [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
+- [x] Entorno propio, con versiones fijas (agente: haiku)
+- [x] Primer entrenamiento de YOLO-OBB, con sus métricas en imágenes no vistas (agente: opus)
+- [ ] Export a ONNX, y medir con las cajas y la luz de la línea (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
 - [ ] Reproductor: vista de la cámara con las detecciones encima (agente: sonnet)
 - [ ] `scripts/criterio_f8.py` y catálogo (agente: sonnet)
