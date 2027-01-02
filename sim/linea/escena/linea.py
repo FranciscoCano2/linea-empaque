@@ -44,6 +44,7 @@ from . import disposicion as disp_mod
 from .balanza import Balanza
 from .cinta import Cintas
 from . import danos
+from .film import lugar
 from .generador import Caja, DefectoPack, Lotes, Tandas, defectos_packs, flujo_linea
 from .indexada import PerfilIndexado
 from .sensores import Cercania, Haz
@@ -1192,7 +1193,7 @@ def _en_tolva_packs(disp, x: float, y: float) -> bool:
 
 def _lugar(n: int, pk) -> tuple[float, float]:
     """Lugar `n` de la grilla del pack, en cajas desde su centro: a lo largo y a lo ancho."""
-    return n // pk.filas - (pk.fila - 1) / 2, n % pk.filas - (pk.filas - 1) / 2
+    return lugar(n, pk.fila, pk.filas)
 
 
 def _revision(u: UniversoLinea, disp, acum) -> Revision:

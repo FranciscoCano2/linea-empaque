@@ -20,10 +20,11 @@ from rutas import DATOS  # noqa: E402
 
 
 def dibujar(img: np.ndarray, etiquetas: str) -> np.ndarray:
-    """El contorno de cada etiqueta: magenta si está sana, rojo si está abierta y amarillo si está aplastada. El primer lado, en verde."""
+    """El contorno de cada etiqueta: magenta si está sano, rojo si es una caja abierta o un film roto y amarillo si es una caja
+    aplastada o un pack incompleto. El primer lado, en verde."""
     img, (alto, ancho) = img.copy(), img.shape[:2]
     for fila in etiquetas.splitlines():
-        color = ((255, 0, 255), (255, 0, 0), (255, 255, 0))[int(fila.split()[0])]
+        color = ((255, 0, 255), (255, 0, 0), (255, 255, 0), (255, 0, 255), (255, 255, 0), (255, 0, 0))[int(fila.split()[0])]
         e = np.array(fila.split()[1:], dtype=float).reshape(4, 2) * (ancho, alto)
         for k in range(4):
             t = np.linspace(0, 1, 800)[:, None]
