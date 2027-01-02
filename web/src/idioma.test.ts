@@ -49,6 +49,15 @@ describe('textos del guion en inglés', () => {
   });
 
   // los motivos de falla casi no aparecen en los guiones: se leen del PLC
+  it('están los motivos de falla de cada máquina', () => {
+    const plc = new URL('../../sim/linea/plc/', import.meta.url);
+    const motivos = readdirSync(plc).filter((n) => n.endsWith('.py')).flatMap((n) =>
+      [...readFileSync(new URL(n, plc), 'utf8').matchAll(/yield from (?:self\.)?_(?:fallar|en_falla|revisar|hasta|arrimar)\([^"]*?"([^"]+ [^"]+)"\)/g)].map((m) =>
+        m[1].replace('{cual}', 'baja').replace(/\{(self|p)\.nombre\}/, 'puesto 1')));
+    expect(motivos.length).toBeGreaterThan(20);
+    expect(motivos.filter((m) => alIngles(m) === null)).toEqual([]);
+  });
+
   it('están los motivos fijos de las estaciones', () => {
     const py = readFileSync(new URL('../../sim/linea/plc/estaciones.py', import.meta.url), 'utf8');
     const motivos = [
