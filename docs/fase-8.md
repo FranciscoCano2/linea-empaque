@@ -72,6 +72,27 @@ Medido el 31/12/2026 con `scripts/prueba_camara.py`: imágenes de la cámara 3 e
 - **`vision/entrenar.py`** parte de `yolo26n-obb.pt`. No usa el mosaico de YOLO: achica las cajas y corta las etiquetas.
 - **La memoria de la PC es lo que limita, no la placa.** Con tres procesos leyendo imágenes, la RAM libre llegó a 0; sin ninguno quedan 3 GB. Guardar las imágenes ya abiertas en el disco compensa buena parte de la velocidad: 26 s por vuelta de prueba en vez de 35.
 
+## Primer entrenamiento
+
+Hecho el 2/1/2027 con `vision/entrenar.py v1`: 30 vueltas a 3.600 imágenes en 51 minutos. Medido con `vision/medir.py v1 --red v1` en las otras 400, que no se usaron para aprender. Tienen 949 cajas y packs. Son más difíciles que la línea: luz, tamaño, giro y color al azar, con cajas pegadas y tapadas.
+
+| | Cámara 1 | Cámara 2 | Cámara 3 | Packs |
+| --- | --- | --- | --- | --- |
+| Error del centro, mediana | 0,16 mm | 0,20 mm | 0,29 mm | 0,26 mm |
+| Error del centro, 95 de cada 100 | 0,54 mm | 0,76 mm | 0,92 mm | 0,51 mm |
+| Error del centro, el peor | 7,0 mm | 6,8 mm | 2,9 mm | 0,6 mm |
+| Error de giro, 95 de cada 100 | 0,73° | 0,62° | 0,71° | 0,46° |
+| Defectuosas que tomó por sanas | 3 de 67 | 3 de 63 | 14 de 181 | 0 de 63 |
+| Sanas que tomó por defectuosas | 1 de 122 | 1 de 113 | 4 de 306 | 1 de 34 |
+
+El error de posición se mide en las que se ven enteras, con la altura verdadera de la caja. El de estado, en todas.
+
+- **La posición ya sirve en la mayoría.** La visión simulada usa un ruido de 0,3 mm.
+- **Los errores de 7 mm son de medida.** En uno la red sumó la tapa de la caja vecina, del mismo color; en el otro cortó la caja 12 mm antes. Comparar lo medido con la tabla de formatos tendría que descubrirlos. Falta probarlo.
+- **Los packs casi no fallan.** En su cámara no se le pasó ningún defecto.
+- **Las cajas dañadas todavía no alcanzan el criterio,** que pide rechazarlas todas. De las que se ven enteras en la cámara 1 falló 1 abierta de 17. Falta medirlo con las cajas y la luz de la línea.
+- **Si la red marca dos veces la misma caja, queda la más segura.** Es lo que va a hacer el PLC. Sin eso contaba 22 cajas repetidas.
+
 ## Cajas dañadas
 
 Confirmadas por el autor el 2/1/2027.
@@ -121,7 +142,8 @@ El dibujo es el boceto de la propuesta, hecho con MuJoCo sobre una cinta sola. E
 - [x] Cajas dañadas en la simulación y su rechazo, y sumarlas al generador (agente: opus)
 - [x] Packs en el generador: sanos, incompletos y con el film roto, con la cámara de packs (agente: opus)
 - [x] Entorno propio, con versiones fijas (agente: haiku)
-- [ ] Entrenamiento de YOLO-OBB y export a ONNX, con sus métricas en imágenes no vistas (agente: opus)
+- [x] Primer entrenamiento de YOLO-OBB, con sus métricas en imágenes no vistas (agente: opus)
+- [ ] Export a ONNX, y medir con las cajas y la luz de la línea (agente: opus)
 - [ ] Reemplazo de la visión simulada, con el respaldo a un parámetro de distancia (agente: opus)
 - [ ] Reproductor: vista de la cámara con las detecciones encima (agente: sonnet)
 - [ ] `scripts/criterio_f8.py` y catálogo (agente: sonnet)
